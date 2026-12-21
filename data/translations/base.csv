@@ -529,3 +529,13 @@ BIOME_CRATERES_SECS,Dry Craters,Cratères secs,Trockene Krater
 BIOME_BANQUISE,Sea Ice,Banquise,Meereis
 BIOME_BANQUISE_ACIDE,Acid Sea Ice,Banquise acide,Saures Meereis
 BIOME_BANQUISE_GRISE,Grey Sea Ice,Banquise grise,Graues Meereis
+CLIMAT_CATEGORIE,Climate,Climat,Klima
+CLIMATE_MEAN_MODE,Mean temperature,Température moyenne,Mitteltemperatur
+CLIMATE_MEAN_FIXED,Set by the temperature slider,Fixée par le curseur de température,Durch den Temperaturregler festgelegt
+CLIMATE_MEAN_PHYSICAL,Computed from star and greenhouse effect,Calculée (étoile et effet de serre),Berechnet (Stern und Treibhauseffekt)
+CLIMATE_OBLIQUITY,Axial tilt : {val},Obliquité : {val},Achsneigung : {val}
+CLIMATE_ROTATION_PERIOD,Day length : {val},Durée du jour : {val},Tageslänge : {val}
+CLIMATE_STELLAR_FLUX,Stellar flux (Earth = 100%) : {val},Flux stellaire (Terre = 100 %) : {val},Sternenfluss (Erde = 100 %) : {val}
+CLIMATE_GREENHOUSE,Greenhouse effect (Earth = 100%) : {val},Effet de serre (Terre = 100 %) : {val},Treibhauseffekt (Erde = 100 %) : {val}
+BIOME_RIPISYLVE,Riparian Forest,Ripisylve,Auwald
+BIOME_PLAINE_INONDABLE,Floodplain,Plaine inondable,Überschwemmungsebene

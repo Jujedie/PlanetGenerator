@@ -84,9 +84,59 @@ func write_climate_from_rgba32f(climate_rgba32f: PackedByteArray) -> bool:
 		"precipitation.r32f",
 		precipitation,
 		4,
-		"R32F normalized humidity/precipitation 0..1"
+		"R32F humidity index P / (P + 1000 mm), 0..1"
 	)
 	return temperature_ok and precipitation_ok
+
+
+## Champs climatiques physiques du lot L10 : vent de surface (ClimateTexture
+## B/A, repère image) et climate_physics (précipitation en mm/an, demi-amplitude
+## saisonnière, eau précipitable, ascendance). Ils servent notamment aux nuages
+## dynamiques en jeu (lot L17).
+func write_climate_physics_from_rgba32f(climate_rgba32f: PackedByteArray,
+		physics_rgba32f: PackedByteArray) -> bool:
+	if not _started:
+		return false
+	var pixel_count := _dimensions.x * _dimensions.y
+	if climate_rgba32f.size() != pixel_count * 16 or physics_rgba32f.size() != pixel_count * 16:
+		push_warning("[PGRuntimeDataWriter] Invalid climate physics payload; physical climate layers skipped")
+		return false
+	var climate := climate_rgba32f.to_float32_array()
+	var physics := physics_rgba32f.to_float32_array()
+	var wind := PackedFloat32Array()
+	wind.resize(pixel_count * 2)
+	var layers := {
+		"precipitation_mm": PackedFloat32Array(),
+		"seasonal_amplitude_c": PackedFloat32Array(),
+		"precipitable_water_mm": PackedFloat32Array(),
+		"vertical_motion_cm_s": PackedFloat32Array(),
+	}
+	for key in layers.keys():
+		(layers[key] as PackedFloat32Array).resize(pixel_count)
+	var precipitation_mm: PackedFloat32Array = layers["precipitation_mm"]
+	var amplitude: PackedFloat32Array = layers["seasonal_amplitude_c"]
+	var water: PackedFloat32Array = layers["precipitable_water_mm"]
+	var vertical: PackedFloat32Array = layers["vertical_motion_cm_s"]
+	for index in range(pixel_count):
+		var base := index * 4
+		# Repère image (+y vers le sud) -> composantes est / nord.
+		wind[index * 2] = climate[base + 2]
+		wind[index * 2 + 1] = -climate[base + 3]
+		precipitation_mm[index] = physics[base]
+		amplitude[index] = physics[base + 1]
+		water[index] = physics[base + 2]
+		vertical[index] = physics[base + 3]
+	var ok := _write_layer("wind_ms", "wind.rg32f", wind.to_byte_array(), 8,
+		"RG32F surface wind m/s: R = eastward, G = northward")
+	ok = _write_layer("precipitation_mm", "precipitation_mm.r32f", precipitation_mm.to_byte_array(), 4,
+		"R32F annual precipitation in mm/year") and ok
+	ok = _write_layer("seasonal_amplitude_c", "seasonal_amplitude.r32f", amplitude.to_byte_array(), 4,
+		"R32F seasonal half-amplitude in degrees Celsius (warmest month = temperature + amplitude)") and ok
+	ok = _write_layer("precipitable_water_mm", "precipitable_water.r32f", water.to_byte_array(), 4,
+		"R32F column precipitable water in mm") and ok
+	ok = _write_layer("vertical_motion_cm_s", "vertical_motion.r32f", vertical.to_byte_array(), 4,
+		"R32F large-scale vertical motion in cm/s, positive = ascent") and ok
+	return ok
 
 
 func write_u32_layer(layer_key: String, filename: String, payload: PackedByteArray,

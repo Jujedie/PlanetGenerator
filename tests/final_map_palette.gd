@@ -470,7 +470,7 @@ func _validate_final_map_shader() -> bool:
 		and shader.contains("humidity_sample_step = sample_step * 3")
 		and shader.contains("mix(fallback_humidity, filtered_humidity, 0.94)")
 		and shader.contains("landColorDither")
-		and precipitation_shader.contains("local_detail * 0.012")
+		and precipitation_shader.contains("imageStore(climate_physics")
 		and final_map_phase_script.contains(
 			"lerpf(river_threshold, major_river_threshold, 0.35)"
 		)

@@ -15,7 +15,7 @@ const IGNORED_KEYS := ["seed", "export_worker_count"]
 ## Familles de planètes et catégories de curseurs qui s'y appliquent.
 const FAMILIES := [
 	{"name": "terran", "planet_type": 0,
-		"categories": ["GENERAL", "EROSION", "EAU", "NUAGE", "REGION", "OCEAN", "RESSOURCES"]},
+		"categories": ["GENERAL", "CLIMAT", "EROSION", "EAU", "NUAGE", "REGION", "OCEAN", "RESSOURCES"]},
 	{"name": "airless", "planet_type": 3, "categories": ["CRATER"]},
 	{"name": "gas_giant", "planet_type": 6, "categories": ["GAS"]},
 ]

@@ -13,8 +13,12 @@ const TYPE_STERILE = 5      # Stérile
 const TYPE_GAZEUZE = 6      # Gazeuze (Non utilisé pour l'instant)
 
 # NOTE SUR LES DONNÉES :
-# Température : En degrés Celsius (approximatif pour la logique du jeu)
-# Précipitation : 0.0 (Sec) à 1.0 (Humide/Saturé)
+# Température : moyenne annuelle de l'air en surface, en degrés Celsius.
+# Précipitation : indice I = P / (P + 1000 mm), P étant la précipitation
+# annuelle en mm/an (lot L10) : 100 mm -> 0,091 ; 250 -> 0,2 ; 500 -> 0,333 ;
+# 1000 -> 0,5 ; 2000 -> 0,667 ; 3000 -> 0,75. Les plages des biomes terrestres
+# suivent le diagramme de Whittaker ; les contraintes saisonnières de Köppen
+# (limite des arbres, calottes, gel, aridité) sont dans BIOME_CLIMATE_FLAGS.
 
 static var BIOMES = [
 	# ==========================================================================
@@ -37,34 +41,34 @@ static var BIOMES = [
 	PGBiome.new("Delta Fluvial", Color.hex(0x4c9ca7FF), Color.hex(0x547c72FF), [12, 35], [0.65, 1.0], [-50, 5], true, [TYPE_TERRAN], true),
 
 	# --- TERRES : CLIMATS FROIDS (Polaires & Alpins) ---
-	PGBiome.new("Calotte Glaciaire", Color.hex(0xcbd1d1FF), Color.hex(0xe8eef0FF), [-273, -15], [0.4, 1.0], [-ALTITUDE_MAX, ALTITUDE_MAX], false, [TYPE_TERRAN]),
-	PGBiome.new("Désert Polaire", Color.hex(0xa8cbc4FF), Color.hex(0xd3d9d7FF), [-273, -15], [0.0, 0.4], [-ALTITUDE_MAX, ALTITUDE_MAX], false, [TYPE_TERRAN]),
-	PGBiome.new("Toundra", Color.hex(0x5f8c7bFF), Color.hex(0x8d9279FF), [-15, 2], [0.0, 0.3], [-ALTITUDE_MAX, 2500], false, [TYPE_TERRAN]),
-	PGBiome.new("Toundra Alpine", Color.hex(0x557d8cFF), Color.hex(0x858d91FF), [-30, 5], [0.0, 0.35], [2200, ALTITUDE_MAX], false, [TYPE_TERRAN]),
-	PGBiome.new("Taïga (Forêt Boréale)", Color.hex(0x075b52FF), Color.hex(0x344f3eFF), [-15, 14], [0.25, 1.0], [-ALTITUDE_MAX, ALTITUDE_MAX], false, [TYPE_TERRAN]),
-	PGBiome.new("Prairie Alpine (Alpage)", Color.hex(0x80a344FF), Color.hex(0x81935aFF), [-5, 18], [0.0, 0.4], [1500, ALTITUDE_MAX], false, [TYPE_TERRAN]),
-	PGBiome.new("Forêt de montagne", Color.hex(0x2f6650FF), Color.hex(0x405b47FF), [-12, 18], [0.3, 1.0], [800, ALTITUDE_MAX], false, [TYPE_TERRAN]),
+	PGBiome.new("Calotte Glaciaire", Color.hex(0xcbd1d1FF), Color.hex(0xe8eef0FF), [-273, -6], [0.0, 1.0], [-ALTITUDE_MAX, ALTITUDE_MAX], false, [TYPE_TERRAN]),
+	PGBiome.new("Désert Polaire", Color.hex(0xa8cbc4FF), Color.hex(0xd3d9d7FF), [-273, -8], [0.0, 0.2], [-ALTITUDE_MAX, ALTITUDE_MAX], false, [TYPE_TERRAN]),
+	PGBiome.new("Toundra", Color.hex(0x5f8c7bFF), Color.hex(0x8d9279FF), [-22, 3], [0.0, 0.444], [-ALTITUDE_MAX, 2500], false, [TYPE_TERRAN]),
+	PGBiome.new("Toundra Alpine", Color.hex(0x557d8cFF), Color.hex(0x858d91FF), [-30, 6], [0.0, 0.6], [1800, ALTITUDE_MAX], false, [TYPE_TERRAN]),
+	PGBiome.new("Taïga (Forêt Boréale)", Color.hex(0x075b52FF), Color.hex(0x344f3eFF), [-10, 7], [0.2, 0.667], [-ALTITUDE_MAX, ALTITUDE_MAX], false, [TYPE_TERRAN]),
+	PGBiome.new("Prairie Alpine (Alpage)", Color.hex(0x80a344FF), Color.hex(0x81935aFF), [-5, 15], [0.167, 0.6], [1500, ALTITUDE_MAX], false, [TYPE_TERRAN]),
+	PGBiome.new("Forêt de montagne", Color.hex(0x2f6650FF), Color.hex(0x405b47FF), [-8, 18], [0.333, 0.8], [800, ALTITUDE_MAX], false, [TYPE_TERRAN]),
 
 	# --- TERRES : CLIMATS TEMPÉRÉS ---
-	PGBiome.new("Forêt Tempérée (Décidue)", Color.hex(0x72a938FF), Color.hex(0x587447FF), [5, 25], [0.35, 0.78], [-ALTITUDE_MAX, ALTITUDE_MAX], false, [TYPE_TERRAN]),
-	PGBiome.new("Forêt de Séquoias", Color.hex(0x3f813dFF), Color.hex(0x405e45FF), [5, 24], [0.55, 0.85], [-ALTITUDE_MAX, ALTITUDE_MAX], false, [TYPE_TERRAN]),
-	PGBiome.new("Forêt Humide (Rainforest)", Color.hex(0x1f6f3aFF), Color.hex(0x31563bFF), [5, 30], [0.68, 1.0], [-ALTITUDE_MAX, ALTITUDE_MAX], false, [TYPE_TERRAN]),
-	PGBiome.new("Prairie Verdoyante", Color.hex(0xd5df45FF), Color.hex(0x83985bFF), [8, 25], [0.3, 0.62], [-ALTITUDE_MAX, ALTITUDE_MAX], false, [TYPE_TERRAN]),
-	PGBiome.new("Maquis Méditerranéen", Color.hex(0x7c647bFF), Color.hex(0x8c825dFF), [12, 32], [0.2, 0.5], [-ALTITUDE_MAX, ALTITUDE_MAX], false, [TYPE_TERRAN]),
-	PGBiome.new("Steppes sèches", Color.hex(0xc5a934FF), Color.hex(0xb59a61FF), [-5, 22], [0.0, 0.28], [-ALTITUDE_MAX, ALTITUDE_MAX], false, [TYPE_TERRAN]),
-	PGBiome.new("Steppes tempérées", Color.hex(0xa4ad39FF), Color.hex(0x9d985dFF), [-5, 22], [0.28, 0.5], [-ALTITUDE_MAX, ALTITUDE_MAX], false, [TYPE_TERRAN]),
+	PGBiome.new("Forêt Tempérée (Décidue)", Color.hex(0x72a938FF), Color.hex(0x587447FF), [4, 20], [0.375, 0.667], [-ALTITUDE_MAX, ALTITUDE_MAX], false, [TYPE_TERRAN]),
+	PGBiome.new("Forêt de Séquoias", Color.hex(0x3f813dFF), Color.hex(0x405e45FF), [5, 18], [0.6, 0.833], [-ALTITUDE_MAX, ALTITUDE_MAX], false, [TYPE_TERRAN]),
+	PGBiome.new("Forêt Humide (Rainforest)", Color.hex(0x1f6f3aFF), Color.hex(0x31563bFF), [15, 30], [0.545, 0.714], [-ALTITUDE_MAX, ALTITUDE_MAX], false, [TYPE_TERRAN]),
+	PGBiome.new("Prairie Verdoyante", Color.hex(0xd5df45FF), Color.hex(0x83985bFF), [3, 22], [0.231, 0.474], [-ALTITUDE_MAX, ALTITUDE_MAX], false, [TYPE_TERRAN]),
+	PGBiome.new("Maquis Méditerranéen", Color.hex(0x7c647bFF), Color.hex(0x8c825dFF), [12, 22], [0.231, 0.474], [-ALTITUDE_MAX, ALTITUDE_MAX], false, [TYPE_TERRAN]),
+	PGBiome.new("Steppes sèches", Color.hex(0xc5a934FF), Color.hex(0xb59a61FF), [-5, 22], [0.13, 0.286], [-ALTITUDE_MAX, ALTITUDE_MAX], false, [TYPE_TERRAN]),
+	PGBiome.new("Steppes tempérées", Color.hex(0xa4ad39FF), Color.hex(0x9d985dFF), [-5, 20], [0.231, 0.375], [-ALTITUDE_MAX, ALTITUDE_MAX], false, [TYPE_TERRAN]),
 	PGBiome.new("Marécage Tempéré", Color.hex(0x397c65FF), Color.hex(0x425f50FF), [5, 100], [0.72, 1.0], [-ALTITUDE_MAX, ALTITUDE_MAX], true, [TYPE_TERRAN], true),
 
 	# --- TERRES : CLIMATS CHAUDS & ARIDES ---
-	PGBiome.new("Jungle Tropicale", Color.hex(0x006b28FF), Color.hex(0x285236FF), [18, 65], [0.64, 1.0], [-ALTITUDE_MAX, ALTITUDE_MAX], false, [TYPE_TERRAN]),
-	PGBiome.new("Savane", Color.hex(0x9d9a25FF), Color.hex(0xa88c49FF), [18, 60], [0.40, 0.58], [-ALTITUDE_MAX, ALTITUDE_MAX], false, [TYPE_TERRAN]),
-	PGBiome.new("Brousse (Bush)", Color.hex(0x7f8f32FF), Color.hex(0x717d4cFF), [16, 60], [0.52, 0.72], [-ALTITUDE_MAX, ALTITUDE_MAX], false, [TYPE_TERRAN]),
+	PGBiome.new("Jungle Tropicale", Color.hex(0x006b28FF), Color.hex(0x285236FF), [20, 65], [0.643, 1.0], [-ALTITUDE_MAX, ALTITUDE_MAX], false, [TYPE_TERRAN]),
+	PGBiome.new("Savane", Color.hex(0x9d9a25FF), Color.hex(0xa88c49FF), [20, 60], [0.333, 0.6], [-ALTITUDE_MAX, ALTITUDE_MAX], false, [TYPE_TERRAN]),
+	PGBiome.new("Brousse (Bush)", Color.hex(0x7f8f32FF), Color.hex(0x717d4cFF), [18, 60], [0.231, 0.444], [-ALTITUDE_MAX, ALTITUDE_MAX], false, [TYPE_TERRAN]),
 	# Les biomes arides forment un continuum climatique sans trou. Le relief
 	# sépare les ergs sableux de basse altitude des déserts rocheux élevés,
 	# au lieu de faire concourir trois définitions presque identiques.
-	PGBiome.new("Désert semi-aride", Color.hex(0xc9954bFF), Color.hex(0xc4935bFF), [10, 55], [0.30, 0.44], [-200, 4500], false, [TYPE_TERRAN]),
-	PGBiome.new("Désert de Sable", Color.hex(0xd6af6aFF), Color.hex(0xd9b772FF), [20, 62], [0.0, 0.32], [-200, 2400], false, [TYPE_TERRAN]),
-	PGBiome.new("Désert Rocheux (Badlands)", Color.hex(0xa85f36FF), Color.hex(0xa96746FF), [12, 65], [0.18, 0.40], [600, 5000], false, [TYPE_TERRAN]),
+	PGBiome.new("Désert semi-aride", Color.hex(0xc9954bFF), Color.hex(0xc4935bFF), [8, 55], [0.091, 0.286], [-200, 4500], false, [TYPE_TERRAN]),
+	PGBiome.new("Désert de Sable", Color.hex(0xd6af6aFF), Color.hex(0xd9b772FF), [15, 62], [0.0, 0.167], [-200, 2400], false, [TYPE_TERRAN]),
+	PGBiome.new("Désert Rocheux (Badlands)", Color.hex(0xa85f36FF), Color.hex(0xa96746FF), [5, 65], [0.0, 0.231], [600, 5000], false, [TYPE_TERRAN]),
 	# Un désert extrême requiert chaleur ET aridité. L'ancienne humidité 0..1
 	# transformait toute région dépassant 45 °C, même humide, en désert.
 	PGBiome.new("Désert Extrême", Color.hex(0x80442fFF), Color.hex(0x98523bFF), [58, 200], [0.0, 0.24], [-200, 5000], false, [TYPE_TERRAN]),
@@ -187,8 +191,58 @@ static var BIOMES = [
 	# ==========================================================================
 	PGBiome.new("Banquise", Color.hex(0xb9d3e0FF), Color.hex(0xdfe9eeFF), [-273, -12], [0.0, 1.0], [-ALTITUDE_MAX, 0], true, [TYPE_TERRAN]),
 	PGBiome.new("Banquise Acide", Color.hex(0xa9bf9aFF), Color.hex(0xc6d3baFF), [-273, -45], [0.0, 1.0], [-ALTITUDE_MAX, 0], true, [TYPE_TOXIC]),
-	PGBiome.new("Banquise Grise", Color.hex(0x9da5a0FF), Color.hex(0xbfc4bdFF), [-273, -12], [0.0, 1.0], [-ALTITUDE_MAX, 0], true, [TYPE_DEAD])
+	PGBiome.new("Banquise Grise", Color.hex(0x9da5a0FF), Color.hex(0xbfc4bdFF), [-273, -12], [0.0, 1.0], [-ALTITUDE_MAX, 0], true, [TYPE_DEAD]),
+
+	# ==========================================================================
+	# MILIEUX LIÉS AUX RIVIÈRES (lot L10), en fin de liste pour ne pas décaler
+	# les identifiants existants. Terrestres : ils bordent le réseau fluvial
+	# selon son débit (voir biome_classify.glsl), jusque dans les déserts
+	# (forêts-galeries, plaines d'inondation de type Sudd ou Okavango).
+	# ==========================================================================
+	PGBiome.new("Ripisylve", Color.hex(0x2e8b3eFF), Color.hex(0x3d6b3cFF), [-5, 45], [0.0, 1.0], [-ALTITUDE_MAX, 3500], false, [TYPE_TERRAN]),
+	PGBiome.new("Plaine Inondable", Color.hex(0x5aa58aFF), Color.hex(0x58775aFF), [0, 45], [0.0, 1.0], [-ALTITUDE_MAX, 2500], false, [TYPE_TERRAN])
 ]
+
+# Contraintes climatiques de Köppen-Geiger appliquées par biome_classify.glsl
+# (champ 56 du SSBO des biomes). Mois le plus chaud Tw = T + A et le plus
+# froid Tc = T - A, A étant la demi-amplitude saisonnière (climate_physics.G) ;
+# seuil d'aridité Pth = 20 T + 280 mm.
+const CLIMATE_FLAG_TREES := 1        # Tw >= 10 °C et P >= Pth (forêts)
+const CLIMATE_FLAG_ICE := 2          # Tw < 0 °C (EF, calotte)
+const CLIMATE_FLAG_TUNDRA := 4       # 0 <= Tw < 10 °C (ET)
+const CLIMATE_FLAG_ARID := 8         # P < Pth (BS ou BW)
+const CLIMATE_FLAG_HYPERARID := 16   # P < Pth / 2 (BW)
+const CLIMATE_FLAG_TROPICAL := 32    # Tc >= 18 °C (climats A)
+const CLIMATE_FLAG_RIPARIAN := 64    # bord d'une rivière
+const CLIMATE_FLAG_WETLAND := 128    # grande rivière en plaine (inondation)
+const CLIMATE_FLAG_NOT_ICE := 256    # Tw >= 0 °C
+const CLIMATE_FLAG_MEDITERRANEAN := 512  # subsidence subtropicale, Tc >= -3 °C (Cs)
+
+static var BIOME_CLIMATE_FLAGS: Dictionary = {
+	"Calotte Glaciaire": CLIMATE_FLAG_ICE,
+	"Désert Polaire": CLIMATE_FLAG_NOT_ICE,
+	"Toundra": CLIMATE_FLAG_TUNDRA,
+	"Toundra Alpine": CLIMATE_FLAG_TUNDRA,
+	"Taïga (Forêt Boréale)": CLIMATE_FLAG_TREES,
+	"Prairie Alpine (Alpage)": CLIMATE_FLAG_NOT_ICE,
+	"Forêt de montagne": CLIMATE_FLAG_TREES,
+	"Forêt Tempérée (Décidue)": CLIMATE_FLAG_TREES,
+	"Forêt de Séquoias": CLIMATE_FLAG_TREES,
+	"Forêt Humide (Rainforest)": CLIMATE_FLAG_TREES,
+	"Prairie Verdoyante": CLIMATE_FLAG_NOT_ICE,
+	"Maquis Méditerranéen": CLIMATE_FLAG_MEDITERRANEAN,
+	"Steppes sèches": CLIMATE_FLAG_ARID,
+	"Steppes tempérées": CLIMATE_FLAG_NOT_ICE,
+	"Jungle Tropicale": CLIMATE_FLAG_TREES | CLIMATE_FLAG_TROPICAL,
+	"Savane": CLIMATE_FLAG_TROPICAL,
+	"Brousse (Bush)": CLIMATE_FLAG_ARID,
+	"Désert semi-aride": CLIMATE_FLAG_ARID,
+	"Désert de Sable": CLIMATE_FLAG_HYPERARID,
+	"Désert Rocheux (Badlands)": CLIMATE_FLAG_ARID,
+	"Désert Extrême": CLIMATE_FLAG_HYPERARID,
+	"Ripisylve": CLIMATE_FLAG_RIPARIAN,
+	"Plaine Inondable": CLIMATE_FLAG_WETLAND,
+}
 
 
 # Stable localization keys for biome names. Simulation keeps the canonical
@@ -222,6 +276,8 @@ static var BIOME_TRANSLATION_KEYS: Dictionary = {
 	"Marécage Tempéré": "BIOME_MARECAGE_TEMPERE",
 	"Jungle Tropicale": "BIOME_JUNGLE_TROPICALE",
 	"Savane": "BIOME_SAVANE",
+	"Ripisylve": "BIOME_RIPISYLVE",
+	"Plaine Inondable": "BIOME_PLAINE_INONDABLE",
 	"Brousse (Bush)": "BIOME_BROUSSE_BUSH",
 	"Désert semi-aride": "BIOME_DESERT_SEMI_ARIDE",
 	"Désert de Sable": "BIOME_DESERT_DE_SABLE",
@@ -793,7 +849,8 @@ static func build_biomes_gpu_buffer(planet_type: int = 0, is_vegetation : bool =
 		var is_saltwater: int = 1 if (biome.get_water_need() and not biome.isEauDouce()) else 0
 		buffer.encode_u32(offset + 52, is_saltwater)
 		
-		# padding (8 bytes) pour alignement 64 bytes - déjà à 0
+		# climate_flags (4 bytes, lot L10) + padding (4 bytes)
+		buffer.encode_u32(offset + 56, int(BIOME_CLIMATE_FLAGS.get(biome.get_nom(), 0)))
 		
 		offset += biome_size
 	

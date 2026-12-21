@@ -4,10 +4,11 @@ extends RefCounted
 ## Single source of truth for Planet Generator public parameters.
 ## Both frontends and code-facing templates use these definitions for defaults and validation.
 
-const CATEGORY_ORDER := ["GENERAL", "EROSION", "CRATER", "EAU", "NUAGE", "REGION", "OCEAN", "GAS", "RESSOURCES"]
+const CATEGORY_ORDER := ["GENERAL", "CLIMAT", "EROSION", "CRATER", "EAU", "NUAGE", "REGION", "OCEAN", "GAS", "RESSOURCES"]
 
 const CATEGORY_LABELS := {
 	"GENERAL": "GENERAL_PROPRIETE_CATEGORIE",
+	"CLIMAT": "CLIMAT_CATEGORIE",
 	"EROSION": "EROSION_TECTONIQUE_CATEGORIE",
 	"CRATER": "CRATER_CATEGORIE",
 	"EAU": "EAU_CATEGORIE",
@@ -88,6 +89,15 @@ const DEFINITIONS := [
 	{"key":"gas_giant_advection_dt", "category":"GAS", "kind":"slider", "label":"GAS_GIANT_ADVECTION_DT", "default":1.4, "min":0.4, "max":2.5, "step":0.05},
 	{"key":"gas_giant_advection_iterations", "category":"GAS", "kind":"slider", "label":"GAS_GIANT_ADVECTION_ITERATIONS", "default":40.0, "min":12.0, "max":120.0, "step":4.0},
 	{"key":"gas_giant_target_sharpen", "category":"GAS", "kind":"slider", "label":"GAS_GIANT_TARGET_SHARPEN", "default":1.18, "min":1.0, "max":1.5, "step":0.01},
+
+	# Lot L10 : climat physique (PGClimateModel). `physical_mean_temperature`
+	# vaut 0 (la moyenne suit avg_temperature) ou 1 (moyenne calculée depuis le
+	# flux stellaire et l'effet de serre ; avg_temperature est alors ignoré).
+	{"key":"physical_mean_temperature", "category":"CLIMAT", "kind":"option", "label":"CLIMATE_MEAN_MODE", "default":0, "options":[["CLIMATE_MEAN_FIXED",0],["CLIMATE_MEAN_PHYSICAL",1]], "randomize":false},
+	{"key":"obliquity_deg", "category":"CLIMAT", "kind":"slider", "label":"CLIMATE_OBLIQUITY", "unit":"°", "default":23.44, "min":0.0, "max":90.0, "step":0.5},
+	{"key":"rotation_period_hours", "category":"CLIMAT", "kind":"slider", "label":"CLIMATE_ROTATION_PERIOD", "unit":" h", "default":24.0, "min":4.0, "max":240.0, "step":1.0},
+	{"key":"stellar_flux", "category":"CLIMAT", "kind":"slider", "label":"CLIMATE_STELLAR_FLUX", "unit":"%", "display_scale":100.0, "default":1.0, "min":0.5, "max":2.0, "step":0.01},
+	{"key":"greenhouse_factor", "category":"CLIMAT", "kind":"slider", "label":"CLIMATE_GREENHOUSE", "unit":"%", "display_scale":100.0, "default":1.0, "min":0.1, "max":10.0, "step":0.05},
 
 	{"key":"petrole_probability", "category":"RESSOURCES", "kind":"slider", "label":"PETROLE_PROBABILITY", "unit":"%", "display_scale":100.0, "default":0.025, "min":0.001, "max":1.0, "step":0.001},
 	{"key":"petrole_deposit_size", "category":"RESSOURCES", "kind":"slider", "label":"PETROLE_DEPOSIT_SIZE", "unit":" km²", "default":200.0, "min":1.0, "max":400.0, "step":1.0},
