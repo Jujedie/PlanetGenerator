@@ -11,6 +11,7 @@
 - Presets `complete`/`development` (or `custom` keys `heightmap_16`, `heightmap_exr`) export the surface elevation as `heightmaps/heightmap_16.png` (16-bit greyscale, quantized with `heightmaps/heightmap_16.json`, ≤ 0.5 m error) and `heightmaps/heightmap.exr` (float32 metres). Never for gas giants.
 - `PlanetGenerationResult.has_heightmap()`, `get_heightmap_paths()`, `get_heightmap_metadata()`, `load_heightmap_image()`; capability `heightmap_export`.
 - New `PGHeightmapCodec` (16-bit PNG encoder/decoder; Godot's `Image` only handles 8-bit PNG).
+
 ## Non publié — lot L8 (grands rayons à cellule fixe de 1 km²)
 - Planet radius now goes up to 12 742 km (twice the Earth). A cell always covers 1 km², so the grid follows the radius (Earth: 31 939 × 15 970 cells).
 - Beyond the monolithic envelope (~1630 km), generation is tiled: the unchanged monolithic pipeline runs on a grid k times coarser (Mars k=3, Earth k=6), then 2048² tiles of 1 km² cells are derived on the GPU (`tiled_detail_*.glsl`) and stored on disk. Ocean ratio exact via a global height histogram, sink-free D8 drainage that follows the coarse drainage tree, results independent of the tile size.
