@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://dmtnpqx1265k"
+path="res://.godot/imported/final_composite_clouds.glsl-b9989053c574c0f7b2cd19d11c983dc0.res"
+
+[deps]
+
+source_file="res://addons/planet_generator/runtime/shaders/compute/final_composite_clouds.glsl"
+dest_files=["res://.godot/imported/final_composite_clouds.glsl-b9989053c574c0f7b2cd19d11c983dc0.res"]
+
+[params]
+

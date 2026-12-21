@@ -1,5 +1,12 @@
 # Planet Generator Addon — Changelog
 
+## Non publié — lot L13 (rendu de la carte finale et géantes gazeuses)
+- `final_map` : relief ombré en pentes physiques (m/m, taille réelle des cellules et rayon réel, plus aucun pas relatif à la largeur de l'image), ombrage multidirectionnel à quatre azimuts pondérés, occlusion ambiante légère, ombrage bathymétrique qui s'efface avec la profondeur.
+- Petites cuvettes inondées (moins d'environ 40 km², audit V3) rendues en zones humides ; lacs d'eau douce plus sombres que les hauts-fonds côtiers. La donnée `water_mask` est inchangée.
+- Terres polaires froides et sèches en gravier gris (désert polaire) au lieu d'un sable beige ; calotte de glace terrestre dès -6/-15 °C.
+- Nouveau contrat d'éclairage partagé `runtime/shaders/common/surface_lighting.glslinc` (soleil nord-ouest 45°, ombre portée des nuages, composition) et `PGSurfaceCompositor` (`final_composite_clouds.glsl`) : compose `final_map` avec une couche de nuages RGBA8 en alpha droit et leurs ombres. Prévu pour les nuages au runtime (lot L17).
+- Géantes gazeuses : jets zonaux symétriques dont le nombre suit l'échelle de Rhines (rotation `rotation_period_hours`, rayon), vortex durables (grand anticyclone, ovales blancs) tournant selon l'hémisphère, régime polaire distinct, palette pilotée par `avg_temperature`.
+
 ## Non publié — lot L13 (export de la hauteur)
 - Presets `complete`/`development` (or `custom` keys `heightmap_16`, `heightmap_exr`) export the surface elevation as `heightmaps/heightmap_16.png` (16-bit greyscale, quantized with `heightmaps/heightmap_16.json`, ≤ 0.5 m error) and `heightmaps/heightmap.exr` (float32 metres). Never for gas giants.
 - `PlanetGenerationResult.has_heightmap()`, `get_heightmap_paths()`, `get_heightmap_metadata()`, `load_heightmap_image()`; capability `heightmap_export`.

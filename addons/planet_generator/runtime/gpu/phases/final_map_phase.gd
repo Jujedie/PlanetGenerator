@@ -93,7 +93,9 @@ func _run_final_map_shader(params: Dictionary, w: int, h: int) -> void:
 	buffer_bytes.encode_float(24, min_elevation)      # min_elevation
 	buffer_bytes.encode_float(28, max_elevation)      # max_elevation
 	buffer_bytes.encode_float(32, water_relief_factor) # water_relief_factor
-	buffer_bytes.encode_float(36, 0.0)                # padding1
+	# Rayon réel : les pentes du rendu sont calculées en m/m avec la taille
+	# physique des cellules (0 = déduit de la grille dans le shader).
+	buffer_bytes.encode_float(36, float(params.get("planet_radius", 0.0))) # planet_radius_km
 	buffer_bytes.encode_float(40, 0.0)                # padding2
 	buffer_bytes.encode_float(44, 0.0)                # padding3
 	

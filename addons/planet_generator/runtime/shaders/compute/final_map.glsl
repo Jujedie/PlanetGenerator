@@ -2,6 +2,7 @@
 #version 450
 
 #include "res://addons/planet_generator/runtime/shaders/common/planet_geometry.glslinc"
+#include "res://addons/planet_generator/runtime/shaders/common/surface_lighting.glslinc"
 
 // ============================================================================
 // FINAL MAP SHADER - Combinaison des couches visuelles
@@ -53,7 +54,7 @@ layout(set = 1, binding = 0, std140) uniform FinalMapParams {
     float min_elevation;        // Élévation minimale pour normalisation
     float max_elevation;        // Élévation maximale pour normalisation
     float water_relief_factor;  // Facteur de réduction du relief sur l'eau (défaut: 0.2)
-    float padding1;
+    float planet_radius_km;     // Rayon réel (km) ; 0 = déduit de la grille (cellules de 1 km²)
 } params;
 
 // === SET 2: BIOMES SSBO (VEGETATION COLORS) ===
@@ -158,78 +159,145 @@ float displayElevation(ivec2 pos, int w, int h) {
     return center * 0.125;
 }
 
-float calculateTopoShading(ivec2 pos, int w, int h) {
-    // Échantillonner une distance géographique comparable sur les aperçus et
-    // les exports 4K. À haute résolution, le gradient d'un seul pixel devenait
-    // trop faible et le relief disparaissait sous les couleurs climatiques.
-    int relief_step = clamp(
-        int(floor(max(float(w) / 1880.0, float(h) / 940.0) + 0.5)),
-        1,
-        4
-    );
-    float h_left = displayElevation(pos + ivec2(-relief_step, 0), w, h);
-    float h_right = displayElevation(pos + ivec2(relief_step, 0), w, h);
-    float h_up = displayElevation(pos + ivec2(0, -relief_step), w, h);
-    float h_down = displayElevation(pos + ivec2(0, relief_step), w, h);
-    
-    // Les hauteurs sont en mètres : normaliser le gradient évite que quelques
-    // centaines de mètres entre pixels produisent des murs noirs artificiels.
-    // La pente tient compte des dimensions réelles de la cellule (1 km²,
-    // plus étroite en est-ouest et plus haute en nord-sud vers les pôles).
-    vec2 cell_shape = pg_cell_shape(pos, uint(w), uint(h));
-    float dx = (h_right - h_left) / (1650.0 * cell_shape.x);
-    float dy = (h_down - h_up) / (1650.0 * cell_shape.y);
-    
-    vec3 light_dir = normalize(vec3(-1.0, -1.0, 1.0));
-    vec3 normal = normalize(vec3(-dx, -dy, 1.0));
-    float shade = dot(normal, light_dir);
-    
-    // Une surface plane vaut exactement 0.5. Le relief pourra donc éclaircir
-    // autant qu'assombrir sans ternir uniformément toute la carte.
-    return clamp(0.5 + (shade - light_dir.z) * 0.65, 0.0, 1.0);
+// ---------------------------------------------------------------------------
+// Grandeurs physiques du rendu (lot L13)
+// ---------------------------------------------------------------------------
+// Toutes les grandeurs du relief sont des pentes en m/m calculées avec la
+// taille réelle de la cellule (pg_cell_size_m : plus étroite en est-ouest
+// vers les pôles) et le rayon réel de la planète. Aucune n'est relative à la
+// largeur de l'image : une grille grossière (pipeline tuilé, lot L8) donne la
+// même lecture, avec des pentes simplement plus douces car moyennées sur des
+// cellules plus grandes.
+
+// Exagération verticale de l'ombrage. Les reliefs à 1 km de résolution ont des
+// pentes moyennes de quelques pour cent : sans exagération, seules les grandes
+// chaînes seraient lisibles à l'échelle de la planète.
+const float RELIEF_VERTICAL_EXAGGERATION = 2.0;
+// Distance de l'horizon examiné par l'occlusion ambiante (km).
+const float AMBIENT_OCCLUSION_RADIUS_KM = 4.0;
+
+float planetRadiusKm(int w, int h) {
+    if (params.planet_radius_km > 0.0) {
+        return params.planet_radius_km;
+    }
+    return pg_radius_km_from_grid(uint(w), uint(h), 1.0);
 }
 
-// Détail haute fréquence dérivé du relief brut. Les palettes rocheuses
-// perdent facilement leurs petits cratères et coulées lorsqu'elles ne varient
-// qu'avec de grands champs climatiques ; ce passe-haut restaure leur lecture
-// sans ajouter de bruit arbitraire à la géographie.
-float localTerrainDetail(ivec2 pos, int w, int h) {
-    int detail_step = clamp(
-        int(floor(max(float(w) / 1880.0, float(h) / 940.0) + 0.5)),
-        1,
-        4
+vec2 cellSizeM(ivec2 pos, int w, int h) {
+    return pg_cell_size_m(pos, uint(w), uint(h), planetRadiusKm(w, h));
+}
+
+// Gradient de l'altitude affichée en m/m (x = vers l'est, y = vers le sud).
+vec2 surfaceGradient(ivec2 pos, int w, int h) {
+    vec2 cell_m = cellSizeM(pos, w, h);
+    float h_left = displayElevation(pos + ivec2(-1, 0), w, h);
+    float h_right = displayElevation(pos + ivec2(1, 0), w, h);
+    float h_up = displayElevation(pos + ivec2(0, -1), w, h);
+    float h_down = displayElevation(pos + ivec2(0, 1), w, h);
+    return vec2(
+        (h_right - h_left) / (2.0 * cell_m.x),
+        (h_down - h_up) / (2.0 * cell_m.y)
     );
+}
+
+// Ombrage multidirectionnel (MDOW, Mark 1992) : quatre azimuts 225°, 270°,
+// 315° et 360° pondérés selon l'exposition du versant, avec une préférence
+// pour le soleil dominant PG_SUN_AZIMUTH_DEG (315°, surface_lighting.glslinc). Les versants parallèles à une source
+// unique restent ainsi lisibles. Une surface plane vaut exactement 0.5.
+float calculateTopoShading(ivec2 pos, int w, int h) {
+    vec2 slope = surfaceGradient(pos, w, h) * RELIEF_VERTICAL_EXAGGERATION;
+    vec3 normal = normalize(vec3(-slope.x, -slope.y, 1.0));
+    const float SUN_ELEVATION = radians(PG_SUN_ELEVATION_DEG);
+    float sun_z = sin(SUN_ELEVATION);
+    float sun_h = cos(SUN_ELEVATION);
+    float slope_len = length(slope);
+    // Exposition du versant (direction de descente), dans le repère image.
+    vec2 downhill = slope_len > 1e-6 ? -slope / slope_len : vec2(0.0, -1.0);
+
+    const float AZIMUTHS[4] = float[4](225.0, 270.0, 315.0, 360.0);
+    const float BIAS[4] = float[4](0.5, 0.8, 2.0, 0.8);
+    float shade_sum = 0.0;
+    float weight_sum = 0.0;
+    for (int i = 0; i < 4; ++i) {
+        vec2 lh = pg_light_horizontal(AZIMUTHS[i]);
+        vec3 light_dir = vec3(lh * sun_h, sun_z);
+        // sin² de l'angle entre l'exposition et l'azimut : une source rasante
+        // par rapport au versant révèle le mieux sa forme.
+        float c = dot(downhill, lh);
+        float weight = (1.0 - c * c) * 0.75 + 0.25;
+        weight *= BIAS[i];
+        shade_sum += dot(normal, light_dir) * weight;
+        weight_sum += weight;
+    }
+    float shade = shade_sum / max(weight_sum, 1e-6);
+    return clamp(0.5 + (shade - sun_z) * 0.65, 0.0, 1.0);
+}
+
+// Occlusion ambiante légère : tangente moyenne de l'horizon dans huit
+// directions à AMBIENT_OCCLUSION_RADIUS_KM. Les vallées encaissées et les
+// fonds de cirque reçoivent moins de ciel que les crêtes. Renvoie un facteur
+// de lumière dans [0.72, 1].
+float ambientOcclusion(ivec2 pos, int w, int h) {
+    vec2 cell_m = cellSizeM(pos, w, h);
+    float radius_m = AMBIENT_OCCLUSION_RADIUS_KM * 1000.0;
+    float center = displayElevation(pos, w, h);
+    float occlusion = 0.0;
+    for (int i = 0; i < 8; ++i) {
+        float a = float(i) * (PG_TAU / 8.0);
+        vec2 dir = vec2(cos(a), sin(a));
+        vec2 offset_cells = dir * radius_m / cell_m;
+        offset_cells.x = clamp(offset_cells.x, -float(w) * 0.25, float(w) * 0.25);
+        ivec2 offset = ivec2(round(offset_cells));
+        if (offset == ivec2(0)) {
+            offset = ivec2(round(dir));
+        }
+        float dist_m = length(vec2(offset) * cell_m);
+        float rise = displayElevation(pos + offset, w, h) - center;
+        occlusion += max(rise, 0.0) / max(dist_m, 1.0);
+    }
+    occlusion /= 8.0;
+    // tan(horizon) de 0.05 (vallée douce) à 0.35 (gorge profonde).
+    return 1.0 - 0.28 * smoothstep(0.02, 0.35, occlusion);
+}
+
+// Détail haute fréquence dérivé du relief brut, exprimé comme une courbure
+// (écart au voisinage, en m, rapporté à la distance des voisins en km). Les
+// palettes rocheuses perdent facilement leurs petits cratères et coulées
+// lorsqu'elles ne varient qu'avec de grands champs climatiques ; ce passe-haut
+// restaure leur lecture sans ajouter de bruit arbitraire à la géographie.
+float localTerrainDetail(ivec2 pos, int w, int h) {
     float center = elevationAt(pos, w, h);
     float cardinal = (
-        elevationAt(pos + ivec2(-detail_step, 0), w, h)
-        + elevationAt(pos + ivec2(detail_step, 0), w, h)
-        + elevationAt(pos + ivec2(0, -detail_step), w, h)
-        + elevationAt(pos + ivec2(0, detail_step), w, h)
+        elevationAt(pos + ivec2(-1, 0), w, h)
+        + elevationAt(pos + ivec2(1, 0), w, h)
+        + elevationAt(pos + ivec2(0, -1), w, h)
+        + elevationAt(pos + ivec2(0, 1), w, h)
     ) * 0.25;
     float diagonal = (
-        elevationAt(pos + ivec2(-detail_step, -detail_step), w, h)
-        + elevationAt(pos + ivec2(detail_step, -detail_step), w, h)
-        + elevationAt(pos + ivec2(-detail_step, detail_step), w, h)
-        + elevationAt(pos + ivec2(detail_step, detail_step), w, h)
+        elevationAt(pos + ivec2(-1, -1), w, h)
+        + elevationAt(pos + ivec2(1, -1), w, h)
+        + elevationAt(pos + ivec2(-1, 1), w, h)
+        + elevationAt(pos + ivec2(1, 1), w, h)
     ) * 0.25;
     float neighborhood = mix(cardinal, diagonal, 0.34);
-    return clamp((center - neighborhood) / 900.0, -1.0, 1.0);
+    vec2 cell_km = cellSizeM(pos, w, h) * 0.001;
+    float neighbor_km = max(0.5 * (cell_km.x + cell_km.y), 0.25);
+    // 900 m d'écart pour un voisinage à 1 km = détail maximal.
+    return clamp((center - neighborhood) / (900.0 * neighbor_km), -1.0, 1.0);
 }
 
+// Rugosité : pente moyenne (m/m) vers les quatre voisins. 0.03 = plaine
+// ondulée, 0.40 = versant montagneux raide à 1 km de résolution.
 float terrainRuggedness(ivec2 pos, int w, int h) {
-    int sample_step = clamp(
-        int(floor(max(float(w) / 1880.0, float(h) / 940.0) + 0.5)),
-        1,
-        4
-    );
+    vec2 cell_m = cellSizeM(pos, w, h);
     float center = elevationAt(pos, w, h);
-    float variation = 0.0;
-    variation += abs(elevationAt(pos + ivec2(-sample_step, 0), w, h) - center);
-    variation += abs(elevationAt(pos + ivec2(sample_step, 0), w, h) - center);
-    variation += abs(elevationAt(pos + ivec2(0, -sample_step), w, h) - center);
-    variation += abs(elevationAt(pos + ivec2(0, sample_step), w, h) - center);
-    variation *= 0.25;
-    return smoothstep(30.0, 430.0, variation);
+    float slope = 0.0;
+    slope += abs(elevationAt(pos + ivec2(-1, 0), w, h) - center) / cell_m.x;
+    slope += abs(elevationAt(pos + ivec2(1, 0), w, h) - center) / cell_m.x;
+    slope += abs(elevationAt(pos + ivec2(0, -1), w, h) - center) / cell_m.y;
+    slope += abs(elevationAt(pos + ivec2(0, 1), w, h) - center) / cell_m.y;
+    slope *= 0.25;
+    return smoothstep(0.03, 0.43, slope);
 }
 
 // Tramage stable sous-pixel pour l'export RGBA8. Sans lui, les gradients très
@@ -281,11 +349,10 @@ vec3 smoothedBiomeMaterial(
     out float vegetation_capacity,
     out float smoothed_land_humidity
 ) {
-    // Garder une largeur d'écotone comparable sur les aperçus et les exports
-    // 4K/8K. Contrairement à la cryosphère, ce filtre est purement visuel : un
-    // pas plus large évite que les classes de biome réapparaissent comme des
-    // frontières de quelques pixels sur une grande planète.
-    int sample_step = clamp(int(floor(max(float(w) / 2048.0, float(h) / 1024.0) + 0.5)), 1, 4);
+    // Écotones : voisinage 7x7 de cellules (environ 3 km de rayon avec des
+    // cellules de 1 km², davantage sur une grille grossière). Le pas reste
+    // d'une cellule : il n'est plus indexé sur la largeur de l'image.
+    int sample_step = 1;
     int humidity_sample_step = sample_step * 3;
     vec3 accumulated = vec3(0.0);
     float accumulated_capacity = 0.0;
@@ -372,8 +439,14 @@ vec3 terranClimateSurface(
     const vec3 WARM_SOIL = vec3(0.42, 0.33, 0.22);
     const vec3 ARID_SOIL = vec3(0.62, 0.53, 0.36);
     const vec3 DESERT_SAND = vec3(0.76, 0.66, 0.47);
+    // Sol froid (toundra, désert polaire) : graviers gris-brun gélifractés.
+    // Un sol beige ou sableux exige de la chaleur : le froid sec ne produit
+    // pas de sable clair (îles arctiques, vallées sèches antarctiques).
+    const vec3 POLAR_BARREN = vec3(0.33, 0.32, 0.29);
+    float soil_warmth = smoothstep(-6.0, 9.0, sea_level_temperature);
     vec3 soil = mix(COOL_SOIL, WARM_SOIL, heat);
-    soil = mix(soil, ARID_SOIL, smoothstep(0.12, 0.70, aridity));
+    soil = mix(soil, ARID_SOIL, smoothstep(0.12, 0.70, aridity) * soil_warmth);
+    soil = mix(soil, POLAR_BARREN, (1.0 - soil_warmth) * smoothstep(0.20, 0.70, aridity) * 0.85);
     float hot_desert = smoothstep(0.66, 0.98, aridity)
         * smoothstep(8.0, 31.0, sea_level_temperature);
     soil = mix(soil, DESERT_SAND, hot_desert * 0.82);
@@ -597,10 +670,58 @@ float landCryosphereCoverage(
         // neige ne fond jamais et s'accumule même avec très peu de
         // précipitations (Antarctique, Groenland). Un sol polaire nu et beige
         // n'existe que dans des cas rares (vallées sèches) ignorés ici.
-        float ice_sheet = 1.0 - smoothstep(-17.0, -8.0, temperature);
+        // Entre -7 et -15 °C, les terres maritimes (Svalbard, archipel
+        // canadien) sont déjà largement englacées ou enneigées l'essentiel de
+        // l'année : la rampe démarre plus tôt que l'ancienne (-8 °C).
+        float ice_sheet = 1.0 - smoothstep(-15.0, -6.0, temperature);
         coverage = max(coverage, ice_sheet);
     }
     return clamp(coverage, 0.0, 1.0);
+}
+
+// ============================================================================
+// PETITES ÉTENDUES D'EAU INTÉRIEURES (audit V3, lot L13)
+// ============================================================================
+// Diagnostic sur la carte de l'audit (2507×1254, graine 2577655122) : 5087
+// étendues d'eau non reliées à l'océan, dont 81 % d'eau douce, 46 % d'une seule
+// cellule et 81 % de moins de 10 km², la plupart dans des cuvettes du bruit de
+// relief sous le niveau de la mer (altitude médiane du fond -57 m). Ce sont des
+// creux de quelques mètres remplis par l'hydrologie, pas de vrais lacs : la
+// donnée water_mask n'est pas modifiée (bilan hydrique, lots L9/L11), mais le
+// rendu les montre comme des zones humides plutôt que comme des taches d'eau
+// libre turquoise.
+//
+// Une étendue est « petite » si aucun point d'un cercle de rayon
+// SMALL_WATER_RADIUS_KM autour de la cellule n'est de l'eau : elle tient alors
+// dans un disque d'environ 40 km². L'océan et les grands lacs touchent
+// toujours le cercle et sont rendus normalement.
+const float SMALL_WATER_RADIUS_KM = 3.5;
+
+bool isWaterAt(ivec2 p, int w, int h) {
+    return imageLoad(water_colored, wrappedPosition(p, w, h)).a > 0.0;
+}
+
+bool isSmallEnclosedWater(ivec2 pos, int w, int h) {
+    vec2 cell_km = cellSizeM(pos, w, h) * 0.001;
+    // 16 points : espacement d'environ 1 km sur le cercle, donc pas de trou
+    // par lequel une étendue plus grande pourrait passer inaperçue.
+    for (int i = 0; i < 16; ++i) {
+        float a = float(i) * (PG_TAU / 16.0);
+        vec2 offset_cells = vec2(cos(a), sin(a)) * SMALL_WATER_RADIUS_KM / max(cell_km, vec2(1e-3));
+        offset_cells.x = clamp(offset_cells.x, -float(w) * 0.25, float(w) * 0.25);
+        ivec2 offset = ivec2(round(offset_cells));
+        if (offset == ivec2(0)) {
+            continue;
+        }
+        if (isWaterAt(pos + offset, w, h)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool isFreshwater(vec3 water_rgb, uint atmo) {
+    return distance(water_rgb, freshwaterSourceColor(atmo)) < 0.03;
 }
 
 // ============================================================================
@@ -628,7 +749,12 @@ void main() {
     float elevation = imageLoad(geo_texture, pos).r;
     float relative_height = elevation - params.sea_level;
     
-    bool is_water = water.a > 0.0;  // L'eau a alpha > 0 dans water_colored
+    bool is_water_cell = water.a > 0.0;  // L'eau a alpha > 0 dans water_colored
+    // Petite cuvette inondée : rendue comme une zone humide sur la surface
+    // terrestre environnante (voir isSmallEnclosedWater).
+    bool is_wetland = is_water_cell && isSmallEnclosedWater(pos, w, h);
+    bool is_water = is_water_cell && !is_wetland;
+    bool is_fresh_lake = is_water && isFreshwater(water.rgb, params.atmosphere_type);
     bool has_surface_ice = ice.a > 0.025;
     bool is_river = (river_bid != 0xFFFFFFFFu) &&
         (flux >= params.river_threshold);
@@ -642,12 +768,30 @@ void main() {
     }
 
     if (is_water) {
+        // Un lac d'eau douce n'a pas de profondeur connue par rapport à sa
+        // surface (sa cote est au-dessus de la mer). Vu d'orbite, un lac est
+        // plus sombre que les hauts-fonds : on le rend comme une eau d'environ 320 m plutôt qu'avec le
+        // turquoise des hauts-fonds côtiers.
+        float water_depth = max(-relative_height, 0.0);
+        if (is_fresh_lake) {
+            water_depth = max(water_depth, 320.0);
+        }
         color = planetaryWaterSurface(
-            max(-relative_height, 0.0),
+            water_depth,
             water.rgb,
             params.atmosphere_type
         );
     } else if (biome_count > 0u && biome_index < biome_count) {
+        if (is_wetland) {
+            // Le biome local est celui du plan d'eau : reprendre la couleur
+            // moyenne des terres voisines (smoothedBiomeMaterial ignore l'eau).
+            float unused_capacity = 0.0;
+            float unused_humidity = 0.0;
+            vegetation_color = smoothedBiomeMaterial(
+                pos, w, h, vegetation_color, 0.5, climate.g,
+                unused_capacity, unused_humidity
+            );
+        }
         float local_vegetation_capacity = biomeVegetationCapacity(biomes[biome_index]);
         float smoothed_vegetation_capacity = local_vegetation_capacity;
         vec3 land_material = smoothedBiomeMaterial(
@@ -731,13 +875,24 @@ void main() {
         );
     }
     
+    if (is_wetland) {
+        // Zone humide : sol sombre et saturé d'eau, reflets d'eau libre.
+        vec3 marsh_water = planetaryWaterSurface(900.0, water.rgb, params.atmosphere_type);
+        color = mix(color * 0.82, marsh_water, 0.30);
+    }
+
     // === STEP 2: Apply subtle, continuous terrain lighting ===
     float shading = calculateTopoShading(pos, w, h);
     
     // Réduire l'intensité du relief sur l'eau
     float effective_strength = params.relief_strength;
     if (is_water) {
-        effective_strength *= params.water_relief_factor;  // Relief très atténué sur l'eau
+        // Ombrage bathymétrique : le modelé du fond reste lisible sur les
+        // plateaux et talus, puis s'efface avec la profondeur (la colonne
+        // d'eau absorbe la lumière réfléchie par le fond).
+        float depth_m = max(-relative_height, 0.0);
+        effective_strength *= params.water_relief_factor
+            * mix(1.6, 0.55, smoothstep(60.0, 3500.0, depth_m));
     } else if (params.atmosphere_type == 0u) {
         // Les micro-terrasses d'érosion des plaines ne doivent pas devenir des
         // vagues. Le modelé fort est réservé aux collines et chaînes rugueuses.
@@ -756,6 +911,10 @@ void main() {
     // Une variation additive reste perceptible avec la même intensité sur une
     // forêt sombre, un désert clair ou de la roche grise.
     float relief_light = (shading - 0.5) * 2.0 * effective_strength;
+    if (!is_water) {
+        // Occlusion ambiante : assombrit doucement vallées et fonds de cratère.
+        color *= mix(1.0, ambientOcclusion(pos, w, h), clamp(params.relief_strength * 6.0, 0.0, 1.0));
+    }
     if (!is_water && params.atmosphere_type == 0u) {
         // Un mélange multiplicatif conserve les verts/bruns dans l'ombre au
         // lieu de les laver en gris ; un petit terme additif accroche les crêtes.
@@ -806,7 +965,7 @@ void main() {
     // ever painting an ice cap over land.
     // ice.a est une concentration continue (0..1) : une banquise compacte
     // couvre entièrement l'eau, une lisière laisse voir la mer au prorata.
-    if (has_surface_ice && is_water) {
+    if (has_surface_ice && is_water_cell) {
         // La glace flotte : elle ne reprend pas l'ombrage du fond marin.
         float ice_opacity = smoothstep(0.03, 0.95, ice.a);
         color = mix(color, ice.rgb, ice_opacity);
