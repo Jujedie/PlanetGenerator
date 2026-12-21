@@ -23,10 +23,10 @@ static var BIOMES = [
 	# ==========================================================================
 
 	# --- OCÉANS & BATHYMÉTRIE (couleurs foncées réalistes) ---
-	PGBiome.new("Abysses", Color.hex(0x172252FF), Color.hex(0x18384bFF), [-21, 100], [0.0, 1.0], [-ALTITUDE_MAX, -6000], true, [TYPE_TERRAN]),
-	PGBiome.new("Plaine Abyssale", Color.hex(0x20366eFF), Color.hex(0x204b5fFF), [-21, 100], [0.0, 1.0], [-6000, -2000], true, [TYPE_TERRAN]),
-	PGBiome.new("Océan Profond", Color.hex(0x28518aFF), Color.hex(0x2a6474FF), [-21, 100], [0.0, 1.0], [-2000, -200], true, [TYPE_TERRAN]),
-	PGBiome.new("Plateau Continental", Color.hex(0x3e79adFF), Color.hex(0x438693FF), [-21, 100], [0.0, 1.0], [-200, 0], true, [TYPE_TERRAN]),
+	PGBiome.new("Abysses", Color.hex(0x172252FF), Color.hex(0x18384bFF), [-12, 100], [0.0, 1.0], [-ALTITUDE_MAX, -6000], true, [TYPE_TERRAN]),
+	PGBiome.new("Plaine Abyssale", Color.hex(0x20366eFF), Color.hex(0x204b5fFF), [-12, 100], [0.0, 1.0], [-6000, -2000], true, [TYPE_TERRAN]),
+	PGBiome.new("Océan Profond", Color.hex(0x28518aFF), Color.hex(0x2a6474FF), [-12, 100], [0.0, 1.0], [-2000, -200], true, [TYPE_TERRAN]),
+	PGBiome.new("Plateau Continental", Color.hex(0x3e79adFF), Color.hex(0x438693FF), [-12, 100], [0.0, 1.0], [-200, 0], true, [TYPE_TERRAN]),
 	
 	# --- CÔTES & EAUX PEU PROFONDES ---
 	PGBiome.new("Récif Corallien", Color.hex(0x2bc5b4FF), Color.hex(0x35aa9dFF), [24, 35], [0.0, 1.0], [-50, 0], true, [TYPE_TERRAN]),
@@ -77,7 +77,7 @@ static var BIOMES = [
 	# --- RIVIÈRES & LACS (Type 0 - Requis pour river_map) ---
 	PGBiome.new("Rivière", Color.hex(0x3f8fb3FF), Color.hex(0x376f7bFF), [0, 100], [0.0, 1.0], [-ALTITUDE_MAX, ALTITUDE_MAX], true, [TYPE_TERRAN], true, true),
 	PGBiome.new("Lac d'eau douce", Color.hex(0x4e9fb7FF), Color.hex(0x447f88FF), [0, 100], [0.0, 1.0], [-ALTITUDE_MAX, ALTITUDE_MAX], true, [TYPE_TERRAN], true),
-	PGBiome.new("Lac gelé", Color.hex(0x789db6FF), Color.hex(0x9eb8c1FF), [-50, 0], [0.0, 1.0], [-ALTITUDE_MAX, ALTITUDE_MAX], true, [TYPE_TERRAN], true),
+	PGBiome.new("Lac gelé", Color.hex(0x789db6FF), Color.hex(0x9eb8c1FF), [-273, 0], [0.0, 1.0], [-ALTITUDE_MAX, ALTITUDE_MAX], true, [TYPE_TERRAN], true),
 	PGBiome.new("Rivière glaciaire", Color.hex(0xa8d8e0FF), Color.hex(0x78a9b4FF), [-50, 0], [0.0, 1.0], [-ALTITUDE_MAX, ALTITUDE_MAX], true, [TYPE_TERRAN], true, true),
 
 
@@ -87,8 +87,8 @@ static var BIOMES = [
 	# ==========================================================================
 	
 	# --- AQUATIQUE TOXIQUE (vert acide foncé réaliste) ---
-	PGBiome.new("Océan Acide", Color.hex(0x59643cFF), Color.hex(0x414c2dFF), [-55, 550], [0.0, 1.0], [-ALTITUDE_MAX, -500], true, [TYPE_TOXIC]),
-	PGBiome.new("Lagon de Boue Toxique", Color.hex(0x7a8042FF), Color.hex(0x636c3aFF), [-40, 550], [0.0, 1.0], [-500, 0], true, [TYPE_TOXIC]),
+	PGBiome.new("Océan Acide", Color.hex(0x59643cFF), Color.hex(0x414c2dFF), [-45, 550], [0.0, 1.0], [-ALTITUDE_MAX, -500], true, [TYPE_TOXIC]),
+	PGBiome.new("Lagon de Boue Toxique", Color.hex(0x7a8042FF), Color.hex(0x636c3aFF), [-45, 550], [0.0, 1.0], [-500, 0], true, [TYPE_TOXIC]),
 
 	# --- TERRESTRE TOXIQUE ---
 	PGBiome.new("Désert de Soufre", Color.hex(0xb0a052FF), Color.hex(0x8f854aFF), [-50, 220], [0.0, 0.24], [-ALTITUDE_MAX, ALTITUDE_MAX], false, [TYPE_TOXIC]),
@@ -102,7 +102,7 @@ static var BIOMES = [
 
 	# --- RIVIÈRES TOXIQUES ---
 	PGBiome.new("Rivière Acide", Color.hex(0x7b8844FF), Color.hex(0x626c3aFF), [-55, 550], [0.0, 1.0], [-ALTITUDE_MAX, ALTITUDE_MAX], true, [TYPE_TOXIC], true, true),
-	PGBiome.new("Lac d'Acide", Color.hex(0x8e9451FF), Color.hex(0x6c7446FF), [-55, 550], [0.0, 1.0], [-ALTITUDE_MAX, ALTITUDE_MAX], true, [TYPE_TOXIC], true),
+	PGBiome.new("Lac d'Acide", Color.hex(0x8e9451FF), Color.hex(0x6c7446FF), [-273, 550], [0.0, 1.0], [-ALTITUDE_MAX, ALTITUDE_MAX], true, [TYPE_TOXIC], true),
 
 
 	# ==========================================================================
@@ -147,7 +147,7 @@ static var BIOMES = [
 	# ==========================================================================
 	
 	# --- AQUATIQUE MORT (eaux sombres et polluées) ---
-	PGBiome.new("Océan Mort (Gris)", Color.hex(0x3b4945FF), Color.hex(0x313d38FF), [-21, 80], [0.0, 1.0], [-ALTITUDE_MAX, -200], true, [TYPE_DEAD]),
+	PGBiome.new("Océan Mort (Gris)", Color.hex(0x3b4945FF), Color.hex(0x313d38FF), [-12, 80], [0.0, 1.0], [-ALTITUDE_MAX, -200], true, [TYPE_DEAD]),
 	PGBiome.new("Marécage Luminescent", Color.hex(0x626153FF), Color.hex(0x545649FF), [5, 38], [0.6, 1.0], [-200, 50], true, [TYPE_DEAD], true),
 	
 	# --- TERRESTRE MORT ---
@@ -162,7 +162,7 @@ static var BIOMES = [
 	# --- RIVIÈRES MORTES ---
 	PGBiome.new("Rivière de Boue", Color.hex(0x806044FF), Color.hex(0x614d3bFF), [-21, 80], [0.0, 1.0], [-ALTITUDE_MAX, ALTITUDE_MAX], true, [TYPE_DEAD], true, true),
 	PGBiome.new("Rivière Polluée", Color.hex(0x596057FF), Color.hex(0x4a504aFF), [-21, 80], [0.0, 1.0], [-ALTITUDE_MAX, ALTITUDE_MAX], true, [TYPE_DEAD], true, true),
-	PGBiome.new("Lac Irradié", Color.hex(0x6a6758FF), Color.hex(0x4c4f42FF), [-21, 80], [0.0, 1.0], [-ALTITUDE_MAX, ALTITUDE_MAX], true, [TYPE_DEAD], true),
+	PGBiome.new("Lac Irradié", Color.hex(0x6a6758FF), Color.hex(0x4c4f42FF), [-273, 80], [0.0, 1.0], [-ALTITUDE_MAX, ALTITUDE_MAX], true, [TYPE_DEAD], true),
 
 	# ==========================================================================
 	# TYPE 5 : STÉRILE (Planète rocheuse morte)
@@ -176,7 +176,18 @@ static var BIOMES = [
 	PGBiome.new("Désert de Pierre", Color.hex(0x787068FF), Color.hex(0x78665aFF), [-150, 0], [0.0, 1.0], [-ALTITUDE_MAX, ALTITUDE_MAX], false, [TYPE_STERILE]),
 	PGBiome.new("Glaciers Stériles", Color.hex(0xd0d0d8FF), Color.hex(0xd9e2e5FF), [-200, -50], [0.0, 1.0], [0, ALTITUDE_MAX], false, [TYPE_STERILE]),
 	PGBiome.new("Plateaux Érodés", Color.hex(0x706860FF), Color.hex(0x8d745fFF), [-200, 200], [0.0, 1.0], [500, 1000], false, [TYPE_STERILE]),
-	PGBiome.new("Cratères Secs", Color.hex(0x605858FF), Color.hex(0x68584fFF), [50, 150], [0.0, 1.0], [-ALTITUDE_MAX, ALTITUDE_MAX], false, [TYPE_STERILE])
+	PGBiome.new("Cratères Secs", Color.hex(0x605858FF), Color.hex(0x68584fFF), [50, 150], [0.0, 1.0], [-ALTITUDE_MAX, ALTITUDE_MAX], false, [TYPE_STERILE]),
+
+	# ==========================================================================
+	# MERS GELÉES (banquise permanente). Ajoutées en fin de liste pour ne pas
+	# décaler les identifiants de biomes déjà exportés. Une cellule sous le
+	# niveau de la mer reste de l'eau salée quelle que soit sa température :
+	# sous le seuil de gel durable, elle devient banquise au lieu d'une terre.
+	# La concentration visible de glace vient de la couche ice_caps.
+	# ==========================================================================
+	PGBiome.new("Banquise", Color.hex(0xb9d3e0FF), Color.hex(0xdfe9eeFF), [-273, -12], [0.0, 1.0], [-ALTITUDE_MAX, 0], true, [TYPE_TERRAN]),
+	PGBiome.new("Banquise Acide", Color.hex(0xa9bf9aFF), Color.hex(0xc6d3baFF), [-273, -45], [0.0, 1.0], [-ALTITUDE_MAX, 0], true, [TYPE_TOXIC]),
+	PGBiome.new("Banquise Grise", Color.hex(0x9da5a0FF), Color.hex(0xbfc4bdFF), [-273, -12], [0.0, 1.0], [-ALTITUDE_MAX, 0], true, [TYPE_DEAD])
 ]
 
 
@@ -273,6 +284,9 @@ static var BIOME_TRANSLATION_KEYS: Dictionary = {
 	"Glaciers Stériles": "BIOME_GLACIERS_STERILES",
 	"Plateaux Érodés": "BIOME_PLATEAUX_ERODES",
 	"Cratères Secs": "BIOME_CRATERES_SECS",
+	"Banquise": "BIOME_BANQUISE",
+	"Banquise Acide": "BIOME_BANQUISE_ACIDE",
+	"Banquise Grise": "BIOME_BANQUISE_GRISE",
 }
 
 

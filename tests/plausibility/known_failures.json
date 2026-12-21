@@ -3,8 +3,8 @@
   "known_failures": [
     {
       "id": "temperature.earth_zonal_profile",
-      "reason": "R3 : climat sans insolation ni bilan radiatif ; avec la latitude réelle (lot L6), tropiques encore 1 à 2 °C trop froids et pôles trop doux (-10 °C environ pour -22 °C attendus dans la bande 75-90°).",
-      "audit": "R3"
+      "reason": "A2 et R3 : latitude des shaders incohérente avec le contrat de grille et climat sans insolation ; tropiques trop froids d'environ 10 à 15 °C.",
+      "audit": "A2, R3"
     },
     {
       "id": "hypsometry.mountain_world_high_land",
