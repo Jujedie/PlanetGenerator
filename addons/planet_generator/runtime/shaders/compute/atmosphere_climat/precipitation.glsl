@@ -10,8 +10,10 @@
 // Les précipitations de grande échelle (mm/an) viennent du transport
 // d'humidité le long des vents sur la grille grossière (climate_moisture).
 // Ce shader les interpole à la résolution fine, ajoute l'effet orographique
-// local (versants au vent, ombre pluviométrique, en kilomètres réels) et une
-// variation régionale discrète, puis écrit :
+// local (versants au vent, ombre pluviométrique, en kilomètres réels),
+// l'exposition maritime vue avec la côte fine (ce que les mailles grossières
+// ne résolvent pas), une variation régionale discrète et un bruit de
+// méso-échelle qui descend jusqu'à la cellule, puis écrit :
 //   climate_texture.G  = indice d'humidité 0-1, G = P / (P + 1000 mm)
 //                        (250 mm -> 0,20 ; 1000 mm -> 0,50 ; 3000 mm -> 0,75)
 //   climate_texture.BA = vent de surface (m/s) en repère image (+x est, +y sud)
@@ -61,8 +63,8 @@ layout(push_constant, std430) uniform Params {
     float radius_km;
     float accumulation_count;  // nombre d'itérations cumulées dans coarse_state.A
     float variation;           // amplitude relative de la variation régionale
-    float _pad0;
-    float _pad1;
+    float mesoscale;           // amplitude (log) du bruit de méso-échelle
+    float coast_gain;          // gain (log) de l'exposition maritime fine
 } params;
 
 const float PRECIPITATION_INDEX_REFERENCE_MM = 1000.0;
@@ -282,6 +284,95 @@ float surfaceAt(ivec2 pixel) {
     return max(imageLoad(geo_texture, pixel).r - params.sea_level, 0.0);
 }
 
+// Cellule fine à `distance_ref_km` (kilomètres de la planète de référence,
+// comme les longueurs de transport atmosphérique) dans la direction `dir`.
+vec3 alongRef(vec3 n, vec3 dir_world, float distance_ref_km) {
+    float angle = distance_ref_km / PGC_ATMOSPHERE_REFERENCE_RADIUS_KM;
+    return n * cos(angle) + dir_world * sin(angle);
+}
+
+float fineOcean(vec3 v) {
+    vec2 pos = pg_unit_vector_to_pos(v, params.width, params.height);
+    ivec2 cell = pg_wrap_cell(ivec2(floor(pos)), params.width, params.height);
+    return imageLoad(geo_texture, cell).r <= params.sea_level ? 1.0 : 0.0;
+}
+
+float coarseOcean(vec3 v) {
+    vec2 pos = pg_unit_vector_to_pos(v, params.coarse_width, params.coarse_height) - vec2(0.5);
+    return clamp(bilinear(2, pos).g, 0.0, 1.0);
+}
+
+// Exposition maritime à l'échelle sous-maille : part d'océan vue en amont
+// (sur 0 à 3 mailles grossières, poids décroissant) avec la côte fine, moins
+// la même grandeur vue par la grille grossière. Positive sur une façade
+// exposée au vent de mer, négative derrière un cap ou au fond d'une baie
+// abritée. La grille grossière porte déjà la continentalité de grande
+// échelle : ce terme n'ajoute que le détail que ses mailles ne voient pas.
+float maritimeExposureAnomaly(vec3 n, vec2 wind_en, float coarse_cell_ref_km) {
+    vec3 east = pg_east_at(n);
+    vec3 north = pg_north_at(n);
+    float speed = length(wind_en);
+    float directional = smoothstep(0.5, 3.0, speed);
+    vec3 upwind = speed > 1e-3 ? -(east * wind_en.x + north * wind_en.y) / speed : east;
+    const float UPWIND_STEPS[6] = float[6](0.15, 0.35, 0.6, 1.0, 1.6, 2.5);
+    float fine_up = 0.0;
+    float coarse_up = 0.0;
+    float weight_sum = 0.0;
+    for (int k = 0; k < 6; k++) {
+        float d = UPWIND_STEPS[k] * coarse_cell_ref_km;
+        float weight = exp(-UPWIND_STEPS[k]);
+        vec3 v = alongRef(n, upwind, d);
+        fine_up += fineOcean(v) * weight;
+        coarse_up += coarseOcean(v) * weight;
+        weight_sum += weight;
+    }
+    fine_up /= weight_sum;
+    coarse_up /= weight_sum;
+    // Anneau isotrope (brises de mer, vents variables) à une demi-maille.
+    float fine_ring = 0.0;
+    float coarse_ring = 0.0;
+    for (int k = 0; k < 6; k++) {
+        float a = float(k) * (PG_TAU / 6.0);
+        vec3 d = east * cos(a) + north * sin(a);
+        vec3 v = alongRef(n, d, 0.5 * coarse_cell_ref_km);
+        fine_ring += fineOcean(v);
+        coarse_ring += coarseOcean(v);
+    }
+    fine_ring /= 6.0;
+    coarse_ring /= 6.0;
+    return mix(fine_ring - coarse_ring, 0.7 * (fine_up - coarse_up) + 0.3 * (fine_ring - coarse_ring), directional);
+}
+
+// Bruit fractal de méso-échelle avec déformation de domaine : lignes de
+// grains, bandes de convection, effets locaux non résolus. Octaves de
+// `base_ref_km` (km de référence) jusqu'à deux cellules fines ; les octaves
+// plus fines que la cellule sont atténuées (pas de crénelage). Moyenne nulle.
+float mesoscaleNoise(vec3 n, float base_ref_km, float cell_ref_km) {
+    vec3 p = pg_noise_rotate(n) * PGC_ATMOSPHERE_REFERENCE_RADIUS_KM;
+    vec3 warp = vec3(
+        gradientNoise3D(p / (base_ref_km * 1.7), params.seed + 3100u),
+        gradientNoise3D(p / (base_ref_km * 1.7) + vec3(31.4, 7.1, 2.7), params.seed + 3200u),
+        gradientNoise3D(p / (base_ref_km * 1.7) + vec3(-5.3, 19.9, 11.1), params.seed + 3300u));
+    p += warp * base_ref_km * 0.9;
+    float value = 0.0;
+    float norm = 0.0;
+    float amplitude = 1.0;
+    float wavelength = base_ref_km;
+    for (int i = 0; i < 8; i++) {
+        // Atténue les octaves sous deux cellules fines.
+        float resolved = smoothstep(1.5 * cell_ref_km, 3.0 * cell_ref_km, wavelength);
+        if (resolved <= 0.0) {
+            break;
+        }
+        value += amplitude * resolved * gradientNoise3D(p / wavelength, params.seed + 4000u + uint(i) * 7919u);
+        norm += amplitude;
+        amplitude *= 0.6;
+        wavelength *= 0.5;
+    }
+    // Le bruit de gradient vaut environ ±0,5 : normalisé vers ±1.
+    return norm > 0.0 ? 2.0 * value / norm : 0.0;
+}
+
 void main() {
     ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
     if (pixel.x >= int(params.width) || pixel.y >= int(params.height)) {
@@ -340,11 +431,21 @@ void main() {
     orographic *= exp(clamp((surface - coarse_surface) / 2500.0, -0.5, 0.5));
     precipitation *= clamp(orographic, 0.35, 2.2);
 
+    // --- Exposition maritime sous-maille (côtes fines) --------------------
+    vec3 n = pg_cell_unit_vector(pixel, params.width, params.height);
+    float coarse_cell_ref_km = PG_TAU * PGC_ATMOSPHERE_REFERENCE_RADIUS_KM / float(params.coarse_width);
+    float cell_ref_km = PG_TAU * PGC_ATMOSPHERE_REFERENCE_RADIUS_KM / float(params.width);
+    float exposure = maritimeExposureAnomaly(n, wind.rg, coarse_cell_ref_km);
+    precipitation *= exp(clamp(exposure * params.coast_gain, -0.6, 0.6));
+
     // --- Variation régionale discrète (échelles atmosphériques de référence)
-    vec3 p = pg_noise_rotate(pg_cell_unit_vector(pixel, params.width, params.height)) * PGC_ATMOSPHERE_REFERENCE_RADIUS_KM;
+    vec3 p = pg_noise_rotate(n) * PGC_ATMOSPHERE_REFERENCE_RADIUS_KM;
     float variation = fbm(p / 900.0, 3, 0.5, 2.0, params.seed + 1000u) * 0.7
         + fbm(p / 250.0, 2, 0.5, 2.0, params.seed + 2000u) * 0.3;
     precipitation *= exp(variation * params.variation * 2.0);
+
+    // --- Méso-échelle : détail jusqu'à la cellule, limites dentelées -------
+    precipitation *= exp(mesoscaleNoise(n, 1.2 * coarse_cell_ref_km, cell_ref_km) * params.mesoscale);
     precipitation = max(precipitation, 0.0);
 
     float index = precipitation / (precipitation + PRECIPITATION_INDEX_REFERENCE_MM);

@@ -31,9 +31,16 @@ layout(push_constant, std430) uniform Params {
     float ferrel_deg;
     float radius_km;
     float wind_scale;   // 0 sans atmosphère
-    float _pad0;
+    float obliquity_deg; // migration saisonnière de la ZCIT
     float _pad1;
 } params;
+
+// Amplitude de la migration saisonnière de la circulation tropicale, en
+// fraction de l'obliquité (Terre : ZCIT ~5° sur les océans, 10-15° sur les
+// continents de mousson).
+const float ITCZ_MIGRATION_OCEAN = 0.25;
+const float ITCZ_MIGRATION_LAND = 0.55;
+const int ITCZ_SEASON_SAMPLES = 8;
 
 float landAt(vec3 n, vec3 dir, float distance_km) {
     float angle = distance_km / PGC_ATMOSPHERE_REFERENCE_RADIUS_KM;
@@ -93,7 +100,19 @@ void main() {
         }
     }
     wind *= params.wind_scale;
-    float ascent = pgc_zonal_ascent(abs_lat_deg, params.hadley_deg, params.ferrel_deg) * params.wind_scale;
+    // Moyenne annuelle de l'ascendance : la ZCIT et les cellules de Hadley
+    // suivent le soleil, nettement plus sur les continents (moussons) que
+    // sur les océans. Sans cela, la bande pluvieuse équatoriale des terres
+    // serait celle d'un équinoxe perpétuel (savanes et moussons absentes).
+    float migration_deg = params.obliquity_deg * mix(ITCZ_MIGRATION_OCEAN, ITCZ_MIGRATION_LAND, land);
+    float signed_lat_deg = degrees(lat);
+    float ascent = 0.0;
+    for (int k = 0; k < ITCZ_SEASON_SAMPLES; k++) {
+        float phase = (float(k) + 0.5) * (PG_TAU / float(ITCZ_SEASON_SAMPLES));
+        float shifted = abs(signed_lat_deg - migration_deg * sin(phase));
+        ascent += pgc_zonal_ascent(min(shifted, 90.0), params.hadley_deg, params.ferrel_deg);
+    }
+    ascent *= params.wind_scale / float(ITCZ_SEASON_SAMPLES);
 
     // --- Courants océaniques ------------------------------------------------
     vec3 n = pg_cell_unit_vector(c, w, h);

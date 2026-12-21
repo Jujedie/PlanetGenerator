@@ -21,9 +21,11 @@
 //     subtropicale sèche) ;
 //   - soulèvement orographique : une colonne qui monte de dz mètres
 //     condense la fraction 1 - exp(-dz / 2500 m) de son eau (échelle de
-//     hauteur de la vapeur), d'où pluies au vent et ombre pluviométrique ;
+//     hauteur de la vapeur), d'où pluies au vent et ombre pluviométrique,
+//     atténuée quand l'air est loin de son niveau de condensation ;
 //   - sursaturation (air refroidi en altitude ou vers les pôles) ;
-//   - recyclage par l'évapotranspiration continentale (35 % de la pluie).
+//   - recyclage par l'évapotranspiration continentale (fraction ET / P de
+//     la courbe de Budyko, 40 à 95 % de la pluie selon l'aridité).
 // Sortie : R = q, G = m, B = niveau de soulèvement de la colonne (m),
 // A = somme de P (mm/jour) sur les dernières itérations (moyenne calculée
 // par le shader de précipitation).
@@ -66,10 +68,21 @@ const float TAU_EVAPORATION_S = 1.5 * 86400.0;
 const float TAU_PRECIPITATION_S = 4.0 * 86400.0;
 const float CONTINENTALITY_LENGTH_M = 1.5e6;
 const float VAPOUR_SCALE_HEIGHT_M = 2500.0;
-const float LAND_RECYCLING = 0.35;
+// Baisse relative de la saturation par mètre de soulèvement adiabatique sec
+// (0,064 / °C × 9,8 °C/km) et longueur d'atténuation du soulèvement efficace :
+// un relief n'est pleinement efficace que s'il dépasse le niveau de
+// condensation de la colonne.
+const float LCL_SATURATION_PER_M = 6.3e-4;
+const float LCL_DAMPING_M = 800.0;
+// Évapotranspiration potentielle (mm/an) à 25 °C et paramètre de la courbe
+// de Fu (Budyko) ; part de l'ET qui retourne à la même colonne d'air.
+const float PET_25C_MM = 1400.0;
+const float FU_OMEGA = 2.6;
+const float LAND_RECYCLING_MIN = 0.40;
+const float LAND_RECYCLING_MAX = 0.95;
 // Diffusivité des tourbillons transitoires (m²/s) : transport méridien de
 // l'humidité par les perturbations des latitudes moyennes (Terre ~1e6).
-const float EDDY_DIFFUSIVITY = 1.5e6;
+const float EDDY_DIFFUSIVITY = 2.2e6;
 const float EDDY_SAMPLE_DISTANCE_M = 5.0e5;
 
 vec4 sampleBilinear(vec2 pos) {
@@ -95,6 +108,15 @@ float zonalTemperature(float sin_lat) {
     uint i0 = uint(floor(pos));
     uint i1 = min(i0 + 1u, band_count - 1u);
     return mix(bands[i0].temperature, bands[i1].temperature, pos - float(i0));
+}
+
+// Fraction ET / P de la pluie rendue à l'air par les terres (Fu 1981) :
+// ET / P = 1 + phi - (1 + phi^w)^(1/w), phi = PET / P.
+float landRecycling(float temperature_c, float rain_mm_year) {
+    float pet = PET_25C_MM * pow(clamp((temperature_c + 5.0) / 30.0, 0.0, 1.4), 1.5);
+    float phi = pet / max(rain_mm_year, 1.0);
+    float et_ratio = 1.0 + phi - pow(1.0 + pow(phi, FU_OMEGA), 1.0 / FU_OMEGA);
+    return clamp(et_ratio, LAND_RECYCLING_MIN, LAND_RECYCLING_MAX);
 }
 
 void main() {
@@ -185,13 +207,24 @@ void main() {
     float parcel_level = upstream.b;
     float lift = max(geo.r - parcel_level, 0.0);
     parcel_level = max(geo.r, parcel_level - 1500.0 * dt / 86400.0);
-    float orographic = q * (1.0 - exp(-lift / VAPOUR_SCALE_HEIGHT_M));
+    // Une colonne sèche doit d'abord monter jusqu'à son niveau de
+    // condensation : refroidie de ~9,8 °C/km, sa saturation baisse de
+    // ~0,63 par km (Clausius-Clapeyron), d'où z_lcl ≈ ln(1 / HR) / 0,63 km.
+    // Les collines d'un désert (HR ~ 0,3, z_lcl ~ 2 km) ne font donc pas
+    // pleuvoir ; un versant humide (HR ~ 0,8, z_lcl ~ 350 m) si.
+    float lcl_m = log(1.0 / clamp(rh, 0.05, 1.0)) / LCL_SATURATION_PER_M;
+    float lcl_factor = exp(-lcl_m / LCL_DAMPING_M);
+    float orographic = q * (1.0 - exp(-lift / VAPOUR_SCALE_HEIGHT_M)) * lcl_factor;
     float rain = min(background + orographic, q);
     float remaining = q - rain;
     float condensation = max(remaining - qs, 0.0);
     rain += condensation;
-    // Recyclage continental : une partie de la pluie retourne à l'air.
-    float recycled = rain * LAND_RECYCLING * (1.0 - ocean);
+    // Recyclage continental : l'évapotranspiration des terres rend à l'air
+    // une fraction ET / P de la pluie, donnée par la courbe de Budyko (Fu)
+    // selon l'aridité PET / P. Climat chaud et sec : presque toute la pluie
+    // repart ; climat froid ou très humide : une bonne part ruisselle.
+    float rain_mm_year = rain * 86400.0 * 365.25 / dt;
+    float recycled = rain * landRecycling(temperature, rain_mm_year) * (1.0 - ocean);
     q = max(q - rain + recycled, 0.0);
 
     float rain_mm_day = rain * 86400.0 / dt;
