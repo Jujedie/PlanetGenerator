@@ -76,7 +76,7 @@ Le type de planète est le paramètre le plus déterminant : il contrôle quels 
 
 | Paramètre | Valeur par défaut | Plage | Rôle |
 |-----------|:-----------------:|-------|------|
-| **Seed** | 0 (aléatoire) | 0–1 000 000 000 000 | Graine de génération. `0` = aléatoire à chaque lancement. Une même seed produit toujours la même planète. |
+| **Seed** | 0 (aléatoire) | 0–4 294 967 295 (2³²-1) | Graine de génération. `0` = aléatoire à chaque lancement. Une même seed produit toujours la même planète. |
 | **Nom de la planète** | *(libre)* | Texte | Nom affiché dans l'interface et les exports. |
 | **Type de planète** | Terrienne (0) | 0–5 | Sélectionne le profil de biomes, les shaders climatiques actifs et le rendu final. |
 | **Rayon planétaire** | 150 km | 150–1500 km | Détermine la résolution de la carte (`2π × rayon` pixels de large). Un rayon plus grand génère une texture plus grande et une planète plus détaillée. |
@@ -96,28 +96,12 @@ Ces paramètres contrôlent la simulation géologique qui sculpte le relief.
 |-----------|--------|------|
 | **Échelle de terrain** (`terrain_scale`) | 0 | Facteur multiplicateur de la hauteur globale du terrain. Une valeur élevée produit un relief plus prononcé (montagnes plus hautes). |
 | **Âge max de croûte** (`max_crust_age`) | 200 Myr | Âge maximal de la croûte océanique en millions d'années. Une croûte plus vieille est plus dense et tend à s'enfoncer (subduction), créant des fosses océaniques. |
-| **Coefficient de subsidence** (`subsidence_coeff`) | 2800 | Contrôle la vitesse d'enfoncement de la croûte océanique. Une valeur forte crée des bassins océaniques plus profonds. |
-| **Taux de propagation** (`propagation_rate`) | 0.8 | Vitesse à laquelle les dorsal médio-océaniques créent de la nouvelle croûte. |
+| **Affaissement du plancher océanique à 100 Ma** (`subsidence_coeff`) | 2800 m | Profondeur gagnée par le plancher océanique sous la dorsale pour une croûte de 100 Ma ; l'affaissement suit √(âge / 100 Ma). Une valeur forte crée des bassins océaniques plus profonds. |
 | **Taux d'expansion** (`spreading_rate`) | 50.0 | Largeur des zones de divergence des plaques. Un taux élevé crée de larges dorsales océaniques peu profondes. |
 
-#### Érosion hydraulique
+#### Paramètres retirés
 
-| Paramètre | Défaut | Rôle |
-|-----------|--------|------|
-| **Itérations d'érosion** (`erosion_iterations`) | 100 | Nombre de passes de simulation d'érosion. Plus d'itérations = terrain plus érodé et réaliste. Impact fort sur le temps de génération. |
-| **Taux d'érosion** (`erosion_rate`) | 0.05 | Quantité de roche arrachée par unité d'eau en mouvement. Une valeur élevée creuse des canyons profonds rapidement. |
-| **Taux de pluie** (`rain_rate`) | 0.005 | Quantité d'eau ajoutée à chaque itération. Un taux élevé génère plus de flux d'eau et une érosion plus intense. |
-| **Taux d'évaporation** (`evap_rate`) | 0.02 | Vitesse de perte d'eau sur les surfaces. Un taux d'évaporation élevé favorise les zones arides. |
-| **Taux de flux** (`flow_rate`) | 0.25 | Vitesse de déplacement de l'eau sur la pente. Un flux rapide creuse des chenaux plus étroits et profonds. |
-| **Taux de dépôt** (`deposition_rate`) | 0.05 | Quantité de sédiments déposés dans les zones plates. Un dépôt élevé crée de larges plaines alluviales. |
-| **Multiplicateur de capacité** (`capacity_multiplier`) | 1.0 | Quantité de sédiments qu'un flux peut transporter. Une valeur élevée = plus d'érosion dans les pentes raides. |
-
-#### Accumulation de flux
-
-| Paramètre | Défaut | Rôle |
-|-----------|--------|------|
-| **Itérations de flux** (`flux_iterations`) | 10 | Nombre d'itérations pour accumuler les flux orientés vers l'aval (calcul des rivières). |
-| **Flux de base** (`base_flux`) | 1.0 | Quantité d'eau de départ par cellule pour le calcul de l'accumulation. Affecte la densité du réseau hydrographique. |
+Les curseurs d'érosion hydraulique et d'accumulation de flux (`erosion_iterations`, `erosion_rate`, `rain_rate`, `evap_rate`, `flow_rate`, `deposition_rate`, `capacity_multiplier`, `flux_iterations`, `base_flux`, `propagation_rate`) ont été retirés : la boucle qu'ils pilotaient tournait avec l'incision et le dépôt forcés à zéro et ne modifiait aucune carte exportée. Les rivières viennent du solveur hydrologique Priority-Flood. Un ancien preset `.planetGeneratorParam` qui contient ces clés se charge normalement ; elles sont ignorées avec un avertissement.
 
 ---
 

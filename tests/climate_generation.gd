@@ -31,14 +31,14 @@ func _run() -> void:
 
 	var synthetic := _build_synthetic_geo()
 	gpu.rd.texture_update(gpu.textures["geo"], 0, synthetic["geo"])
-	orchestrator.run_pre_erosion_climate_phase(params, TEST_RESOLUTION.x, TEST_RESOLUTION.y)
+	orchestrator.run_atmosphere_phase(params, TEST_RESOLUTION.x, TEST_RESOLUTION.y)
 	var climate := gpu.readback_texture_raw("climate")
 	var temperature_color := gpu.readback_texture_raw("temperature_colored")
 	var precipitation_color := gpu.readback_texture_raw("precipitation_colored")
 	var stats := _analyze(climate, temperature_color, precipitation_color, synthetic["land_mask"])
 	var preview_paths := _save_previews(temperature_color, precipitation_color)
 
-	orchestrator.run_pre_erosion_climate_phase(params, TEST_RESOLUTION.x, TEST_RESOLUTION.y)
+	orchestrator.run_atmosphere_phase(params, TEST_RESOLUTION.x, TEST_RESOLUTION.y)
 	var deterministic := (
 		hash(climate) == hash(gpu.readback_texture_raw("climate"))
 		and hash(temperature_color) == hash(gpu.readback_texture_raw("temperature_colored"))
