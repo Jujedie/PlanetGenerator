@@ -13,6 +13,7 @@ var _jobs: Dictionary = {}
 var _backends: Dictionary = {}
 var _job_counter: int = 0
 var _shutting_down: bool = false
+var _planet_cache: PGPlanetCache = null
 
 
 ## Niveau du journal du générateur ("error", "warning", "info", "debug").
@@ -70,6 +71,8 @@ func get_capabilities() -> Dictionary:
 		],
 		"global_tile_access": true,
 		"tiled_dataset_access": true,
+		"on_demand_planets": true,
+		"planet_descriptors": true,
 		"runtime_profiles": [
 			PlanetGenerationSpec.PROFILE_FULL,
 			PlanetGenerationSpec.PROFILE_RUNTIME,
@@ -107,7 +110,12 @@ func create_spec(preset_name: String = "Earth-like") -> PlanetGenerationSpec:
 ## Dictionary containing template parameter keys, or a preset/template file path.
 ## If exact_output is true, output_root is used as the final directory instead
 ## of receiving an automatically generated per-job child directory.
-func generate_planet(request: Variant, output_root: String = "", exact_output: bool = false) -> PlanetGenerationJob:
+## `param_overrides` (lot L18) : valeurs écrasées dans les paramètres compilés
+## avant le lancement (grille de la passe grossière d'un aperçu, taille de
+## tuile...). Réservé aux appelants qui connaissent le pipeline, comme
+## PGPlanetCache.
+func generate_planet(request: Variant, output_root: String = "", exact_output: bool = false,
+		param_overrides: Dictionary = {}) -> PlanetGenerationJob:
 	var job := PlanetGenerationJob.new()
 	_job_counter += 1
 	job.id = _make_job_id(_job_counter)
@@ -145,6 +153,8 @@ func generate_planet(request: Variant, output_root: String = "", exact_output: b
 	for warning_value in compiled.get("warnings", []):
 		job.warnings.append(str(warning_value))
 	var params: Dictionary = (compiled["params"] as Dictionary).duplicate(true)
+	for override_key in param_overrides:
+		params[override_key] = param_overrides[override_key]
 	var root_resolution := _resolve_job_output_root(
 		spec,
 		str(params.get("planet_name", "planet")),
@@ -240,10 +250,37 @@ func query_planet_cell(path_or_directory: String, global_cell: Vector2i,
 	return data
 
 
+## Lot L18 : cache de planètes à la demande (voir PGPlanetCache), créé au
+## premier usage. Les réglages (budget mémoire, cache disque) se changent sur
+## l'objet renvoyé.
+func get_planet_cache() -> PGPlanetCache:
+	if _planet_cache == null:
+		_planet_cache = PGPlanetCache.new()
+		_planet_cache.name = "PGPlanetCache"
+		_planet_cache.attach_runtime(self)
+		add_child(_planet_cache)
+	return _planet_cache
+
+
+## Demande asynchrone d'une planète décrite par un PGPlanetDescriptor, avec
+## priorité, annulation, cache LRU et couches de jeu seules.
+func request_planet(descriptor: PGPlanetDescriptor, layers: Variant = PGPlanetCacheEntry.DEFAULT_LAYERS,
+		priority: float = 0.0, options: Dictionary = {}) -> PGPlanetRequest:
+	return get_planet_cache().request_planet(descriptor, layers, priority, options)
+
+
+## Demande de l'aperçu 512×256 (couleur, altitude, eau) d'une planète.
+func request_planet_preview(descriptor: PGPlanetDescriptor, priority: float = 0.0,
+		options: Dictionary = {}) -> PGPlanetRequest:
+	return get_planet_cache().request_preview(descriptor, priority, options)
+
+
 func shutdown() -> void:
 	if _shutting_down:
 		return
 	_shutting_down = true
+	if _planet_cache != null:
+		_planet_cache.shutdown()
 	cancel_all("service_shutdown")
 	PGGPUGenerationWorker.shutdown()
 	for backend_value in _backends.values():

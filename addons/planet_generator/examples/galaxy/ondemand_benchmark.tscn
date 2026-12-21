@@ -1,0 +1,6 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://addons/planet_generator/examples/galaxy/ondemand_benchmark.gd" id="1_l18bench"]
+
+[node name="OnDemandBenchmark" type="Node"]
+script = ExtResource("1_l18bench")
