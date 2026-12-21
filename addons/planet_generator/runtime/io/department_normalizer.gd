@@ -22,6 +22,9 @@ static func build_surface_mask(
 ) -> Dictionary:
 	# Build the authoritative administrative mask and count active cells in one
 	# pass. This avoids a second full-map count in both land and maritime phases.
+	var native := PGNative.admin()
+	if native != null:
+		return native.build_surface_mask(water_data, w, h, select_water)
 	var pixel_count := w * h
 	var result := PackedByteArray()
 	if water_data.size() != pixel_count:
@@ -53,6 +56,15 @@ static func normalize(region_data: PackedByteArray,
 		discard_isolated_undersized: bool = false,
 		enforce_global_minimum: bool = false,
 		assume_complete_gpu_map: bool = false) -> Dictionary:
+	# Chemin natif (native/src/department_normalizer.cpp) : résultat identique à
+	# l'octet, hors durées timing_*.
+	var native := PGNative.admin()
+	if native != null:
+		return native.normalize(
+			region_data, land_mask, w, h, target_cells, minimum_ratio,
+			maximum_ratio, discard_isolated_undersized, enforce_global_minimum,
+			assume_complete_gpu_map
+		)
 	var pixel_count := w * h
 	if region_data.size() != pixel_count * 4 or land_mask.size() != pixel_count:
 		return {}

@@ -208,6 +208,41 @@ static func build_land_from_graph(info: Array, w: int, h: int,
 	var min_regions_per_country := int(targets["min_regions_per_country"])
 	var min_countries_per_continent := int(targets["min_countries_per_continent"])
 	var min_world_continents := int(targets["min_world_continents"])
+	var enclave_cleanup := bool(settings.get("admin_country_enclave_cleanup", true))
+	var enclave_max_fraction := clampf(float(settings.get(
+		"admin_country_enclave_max_fraction", 0.22
+	)), 0.02, 0.60)
+	var enclave_dominance := clampf(float(settings.get(
+		"admin_country_enclave_dominance", 0.75
+	)), 0.50, 1.0)
+	var enclave_proximity_factor := clampf(float(settings.get(
+		"admin_country_enclave_proximity_factor", 0.30
+	)), 0.05, 0.80)
+
+	# Chemin natif (native/src/hierarchy_builder.cpp) : mêmes étapes, mêmes
+	# résultats à l'octet. Les paramètres sont résolus ci-dessus, une seule fois.
+	var native := PGNative.admin()
+	if native != null:
+		return native.build_land_hierarchy(info, w, h, {
+			"radius_km": radius_km,
+			"target_regions": target_regions,
+			"surface_km2": surface_km2,
+			"regions_per_country": float(targets["regions_per_country"]),
+			"countries_per_continent": float(targets["countries_per_continent"]),
+			"max_region_factor": max_region_factor,
+			"max_country_factor": max_country_factor,
+			"max_continent_factor": max_continent_factor,
+			"min_continent_fraction": min_continent_fraction,
+			"min_region_fraction": min_region_fraction,
+			"min_country_fraction": min_country_fraction,
+			"min_regions_per_country": min_regions_per_country,
+			"min_countries_per_continent": min_countries_per_continent,
+			"min_world_continents": min_world_continents,
+			"enclave_cleanup": enclave_cleanup,
+			"enclave_max_fraction": enclave_max_fraction,
+			"enclave_dominance": enclave_dominance,
+			"enclave_proximity_factor": enclave_proximity_factor,
+		})
 
 	# Les composantes sans graine sont des îles entières : elles rejoignent la
 	# zone géographiquement la plus proche. La croissance sur chaque masse
@@ -272,17 +307,9 @@ static func build_land_from_graph(info: Array, w: int, h: int,
 	# candidates, et elles ne changent de propriétaire que si un pays voisin
 	# domine nettement leur environnement local. Les îles éloignées restent donc
 	# des territoires valides de leur pays d'origine.
-	if bool(settings.get("admin_country_enclave_cleanup", true)):
+	if enclave_cleanup:
 		var before_enclave_cleanup := region_to_country.duplicate()
-		var enclave_max_fraction := clampf(float(settings.get(
-			"admin_country_enclave_max_fraction", 0.22
-		)), 0.02, 0.60)
-		var enclave_dominance := clampf(float(settings.get(
-			"admin_country_enclave_dominance", 0.75
-		)), 0.50, 1.0)
-		var enclave_proximity_km := country_bridge_km * clampf(float(settings.get(
-			"admin_country_enclave_proximity_factor", 0.30
-		)), 0.05, 0.80)
+		var enclave_proximity_km := country_bridge_km * enclave_proximity_factor
 		region_to_country = _absorb_small_country_enclaves(
 			region_to_country, region_adjacency, region_coords, region_weights,
 			target_country_weight, max_country_factor, w, h, radius_km,
@@ -435,6 +462,14 @@ static func _build_sea_from_info_and_eligible(info: Array, eligible: Array,
 	var target_regions := clampi(int(targets["regions"]), 1, eligible.size())
 	var target_basins := clampi(int(targets["middle"]), 1, target_regions)
 	var target_oceans := clampi(int(targets["top"]), 1, target_basins)
+	var native := PGNative.admin()
+	if native != null:
+		return native.build_sea_hierarchy(info, eligible, w, h, {
+			"radius_km": radius_km,
+			"target_regions": target_regions,
+			"target_basins": target_basins,
+			"target_oceans": target_oceans,
+		})
 
 	print("    %d/%d départements maritimes ancrés à la terre" % [eligible.size(), all_depts.size()])
 	# Aucune liaison artificielle entre composantes marines : chaque région,
@@ -606,6 +641,9 @@ static func measure_group_weights(mapping: Dictionary,
 ## moyenne circulaire de X évite de déplacer les zones traversant la couture.
 static func _scan(data: PackedByteArray, w: int, h: int,
 		merge: Dictionary) -> Array:
+	var native := PGNative.admin()
+	if native != null:
+		return native.hierarchy_scan(data, w, h, merge)
 	var ids: Array = []
 	var seen: Dictionary = {}
 	var stats: Dictionary = {}
@@ -1671,6 +1709,11 @@ static func _eligible_sea_units_from_contacts(sea_units: Array,
 		saltwater_units: Dictionary, land_hierarchy: Array) -> Array:
 	if land_hierarchy.size() < 2:
 		return []
+	var native := PGNative.admin()
+	if native != null:
+		return native.eligible_sea_units_from_contacts(
+			sea_units, sea_adjacency, contacts, saltwater_units, land_hierarchy
+		)
 	var dept_to_region: Dictionary = land_hierarchy[0]
 	var dept_to_country: Dictionary = land_hierarchy[1]
 	var saltwater_candidates: Array = []
@@ -1716,6 +1759,12 @@ static func _eligible_sea_units(sea_units: Array, sea_adjacency: Dictionary,
 		land_hierarchy: Array, water_mask_data: PackedByteArray) -> Array:
 	if land_data.is_empty() or land_data.size() != sea_data.size() or land_hierarchy.size() < 2:
 		return []
+	var native := PGNative.admin()
+	if native != null:
+		return native.eligible_sea_units(
+			sea_units, sea_adjacency, sea_data, land_data, w, h, sea_merge,
+			land_merge, land_hierarchy, water_mask_data
+		)
 	var contacts: Dictionary = {}
 	var saltwater_units: Dictionary = {}
 	var valid_water_mask := water_mask_data.size() == w * h

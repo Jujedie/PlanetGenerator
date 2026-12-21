@@ -1,0 +1,40 @@
+class_name PGNative
+extends RefCounted
+
+## Point d'accès unique à l'extension native facultative (dossier `native/`).
+##
+## La bibliothèque compilée vit dans `addons/planet_generator/bin/`. Quand elle
+## est absente, mal chargée ou désactivée, admin() renvoie null et les appelants
+## exécutent leur code GDScript, qui produit exactement les mêmes résultats.
+##
+## Désactivation : variable d'environnement PG_DISABLE_NATIVE=1, ou
+## PGNative.set_enabled(false) (utilisé par les tests de parité).
+
+const ADMIN_CLASS := &"PGNativeAdmin"
+
+static var _enabled: bool = true
+static var _checked: bool = false
+static var _admin: Object = null
+
+
+## Instance de PGNativeAdmin, ou null si le chemin GDScript doit être utilisé.
+static func admin() -> Object:
+	if not _enabled:
+		return null
+	if not _checked:
+		_checked = true
+		if OS.get_environment("PG_DISABLE_NATIVE") == "1":
+			_enabled = false
+			return null
+		if ClassDB.class_exists(ADMIN_CLASS) and ClassDB.can_instantiate(ADMIN_CLASS):
+			_admin = ClassDB.instantiate(ADMIN_CLASS)
+	return _admin
+
+
+static func is_available() -> bool:
+	return admin() != null
+
+
+## Active ou désactive le chemin natif pour la suite du processus.
+static func set_enabled(enabled: bool) -> void:
+	_enabled = enabled
