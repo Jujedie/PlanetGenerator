@@ -195,7 +195,7 @@ func _measure_resource_morphology(data: PackedByteArray, width: int, height: int
 	var present := 0
 	var boundary := 0
 	var ids: Dictionary = {}
-	var neighbors := [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]
+	var neighbors: Array[Vector2i] = [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]
 	for y in range(height):
 		for x in range(width):
 			var offset := (y * width + x) * 4
