@@ -70,15 +70,16 @@ func run(params: Dictionary, w: int, h: int) -> void:
 		print("  ⏭️ Planète sans eau liquide (type=", atmosphere_type, ")")
 		return
 
-	var saltwater_min_size := maxi(int(params.get("saltwater_min_size", 1000)), 1)
-	var freshwater_min_size := maxi(int(params.get("freshwater_min_size", 32)), 1)
 	var lake_threshold := maxf(float(params.get("lake_threshold", 5.0)), 0.01)
 	var river_precip_scale := maxf(float(params.get("river_precip_scale", 1.0)), 0.0)
 	# Grandeurs physiques (lot L11, pour le pipeline tuilé de L8) : le flux
 	# local vaut précipitation × aire de la cellule en km², et la bande polaire
 	# ouverte couvre la même calotte quelle que soit la résolution.
 	var radius_km := maxf(float(params.get("planet_radius", 150.0)), 1.0)
-	var cell_area_km2 := PGPlanetGridContract.effective_cell_area_km2(radius_km, Vector2i(w, h))
+	var cell_area_km2 := PGHydrologySolver.cell_area_km2(params, w, h)
+	# Tailles minimales des masses d'eau en km², converties en cellules.
+	var saltwater_min_size := maxi(roundi(float(params.get("saltwater_min_size", 1000)) / cell_area_km2), 1)
+	var freshwater_min_size := maxi(roundi(float(params.get("freshwater_min_size", 32)) / cell_area_km2), 1)
 	var polar_rows := PGHydrologySolver.polar_outlet_rows(h, radius_km)
 
 	print("  Seed: ", seed_val, " | Sea Level: ", sea_level)

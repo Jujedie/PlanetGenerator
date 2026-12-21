@@ -165,6 +165,9 @@ func _generate_snapshot(obsolete_river_iterations: int) -> Dictionary:
 		"max_crust_age": 200.0,
 		"subsidence_coeff": 2800.0,
 		"lake_threshold": 5.0,
+		# Les tailles minimales sont en km² depuis le lot L11 ; la grille de
+		# test 128×64 est traitée en cellules de 1 km², comme lors du calibrage.
+		"global_cell_area_km2": 1.0,
 		"freshwater_min_size": 32,
 		"saltwater_min_size": 1000,
 		"river_precip_scale": 1.0,

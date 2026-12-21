@@ -70,7 +70,7 @@ func run(params: Dictionary, w: int, h: int) -> void:
 ## Paramètres physiques du modèle à partir des curseurs du schéma.
 static func build_config(params: Dictionary, w: int, h: int) -> Dictionary:
 	var radius_km := maxf(float(params.get("planet_radius", 150.0)), 1.0)
-	var cell_area_km2 := PGPlanetGridContract.effective_cell_area_km2(radius_km, Vector2i(w, h))
+	var cell_area_km2 := PGHydrologySolver.cell_area_km2(params, w, h)
 	return {
 		"sea_level": float(params.get("sea_level", 0.0)),
 		"cell_area_m2": cell_area_km2 * 1.0e6,

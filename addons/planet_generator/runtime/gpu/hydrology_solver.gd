@@ -28,6 +28,17 @@ static func polar_outlet_rows(height: int, radius_km: float) -> int:
 	return clampi(roundi(2.0 * float(height) / float(maxi(logical.y, 1))), 1, maxi(height / 4, 1))
 
 
+## Aire d'une cellule de la grille de travail, en km². global_cell_area_km2
+## fait foi quand il est fourni (le pipeline tuilé de L8 y met k² km² pour sa
+## passe grossière) ; sinon elle est déduite du rayon et des dimensions.
+static func cell_area_km2(params: Dictionary, width: int, height: int) -> float:
+	var provided := float(params.get("global_cell_area_km2", 0.0))
+	if provided > 0.0:
+		return provided
+	var radius_km := maxf(float(params.get("planet_radius", 150.0)), 1.0)
+	return maxf(PGPlanetGridContract.effective_cell_area_km2(radius_km, Vector2i(width, height)), 1e-6)
+
+
 const NEIGHBORS: Array[Vector2i] = [
 	Vector2i(-1, -1), Vector2i(0, -1), Vector2i(1, -1),
 	Vector2i(-1, 0),                         Vector2i(1, 0),
