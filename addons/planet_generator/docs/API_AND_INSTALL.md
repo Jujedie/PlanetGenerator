@@ -166,6 +166,28 @@ For an actual tiled dataset, `read_tiled_payload(layer_key, lod, tile)` reads th
 
 `PlanetGenerationResult.load_existing(path)` / `PlanetGeneratorService.load_planet(path)` reopens an existing `planet_project.json` output without regeneration.
 
+### Raw heightmap export (16-bit PNG + EXR)
+
+Presets `complete` and `development` (or `custom` with the keys `heightmap_16` and/or `heightmap_exr` in `export_enabled_keys`) also export the surface elevation (`geo.r`, metres, absolute generator datum — the value returned by `get_surface_elevation_at()`; subtract `sea_level_m` for height above sea level). `minimal` and `standard` skip them: they are data files, not presentation maps, and cost an extra RGBA32F readback. Gas giants have no relief and never produce them.
+
+| Key | File | Content |
+| --- | --- | --- |
+| `heightmap_16` | `heightmaps/heightmap_16.png` | PNG greyscale, 16 bits per pixel (IHDR bit depth 16, colour type 0), same grid as the other maps |
+| `heightmap_16_metadata` | `heightmaps/heightmap_16.json` | Decoding parameters: `h_m = h_min_m + value * step_m`, plus `sea_level_m`, `data_min_m`, `data_max_m`, `projection` |
+| `heightmap_exr` | `heightmaps/heightmap.exr` | Single-channel float32 EXR (`Image.FORMAT_RF`), raw metres |
+
+`step_m` is 1 m (maximum error 0.5 m) while the elevation range fits in 65 535 m; otherwise `step_m = range / 65535` and `step_exceeds_1m` is `true`. Godot 4.7 can neither write nor read 16-bit PNG through `Image` (`save_png` writes 8 bits, `load` downconverts), so the file is encoded/decoded by `PGHeightmapCodec`; external tools (GIMP, Pillow `I;16`, terrain importers) read it natively. The EXR is written with `Image.save_exr`, which needs the TinyEXR module: it exists in the editor but not in export templates, where the EXR is skipped with a warning and the 16-bit PNG remains.
+
+```gdscript
+if planet.has_heightmap():
+    var paths := planet.get_heightmap_paths()      # {"png16": ..., "metadata": ..., "exr": ...}
+    var meta := planet.get_heightmap_metadata()    # h_min_m, step_m, sea_level_m, ...
+    var heights := planet.load_heightmap_image()   # Image.FORMAT_RF, metres
+    var h := heights.get_pixel(100, 50).r - planet.get_sea_level_m()
+```
+
+`load_heightmap_image(prefer_exr := true)` reads the exact EXR when Godot can load it and otherwise decodes the 16-bit PNG with its JSON. `load_layer_image("heightmap_16")` goes through Godot's 8-bit PNG loader and is therefore not suitable for heights. `get_capabilities()["heightmap_export"]` reports the feature.
+
 ### Important current-core boundary
 
 The current 3.1.0 source does **not** contain the older experimental detailed 1 km² local-zone generator. This addon therefore does not fabricate `generate_local_zone()`. `PlanetGeneratorService.supports_detailed_local_zones()` returns `false` and `get_capabilities()` reports the same. Global layers/tiles remain available through the runtime result API.

@@ -54,6 +54,7 @@ func get_capabilities() -> Dictionary:
 		"typed_cell_queries": true,
 		"runtime_query_data": true,
 		"direct_path_cell_query": true,
+		"heightmap_export": true,
 		"runtime_query_fields": [
 			"height_m",
 			"surface_elevation_m",

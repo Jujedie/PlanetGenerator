@@ -58,6 +58,7 @@ static func get_capabilities() -> Dictionary:
 		"typed_cell_queries": true,
 		"runtime_query_data": true,
 		"direct_path_cell_query": true,
+		"heightmap_export": true,
 		"global_tile_access": true,
 		"tiled_dataset_access": true,
 		"runtime_profiles": [
