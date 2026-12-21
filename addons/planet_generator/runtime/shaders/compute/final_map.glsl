@@ -733,9 +733,9 @@ vec3 terranWaterHypsometry(float depth, vec3 source_water) {
     // plaines noyées. Le turquoise ne subsiste plus que sur quelques mètres
     // d'eau (liseré côtier) ; ensuite chaque palier fond dans le suivant par
     // des rampes qui se recouvrent, sans bord visible entre plateau et talus.
-    const vec3 COAST = vec3(0.062, 0.196, 0.292);
-    const vec3 SHALLOW = vec3(0.047, 0.152, 0.258);
-    const vec3 SHELF = vec3(0.036, 0.116, 0.224);
+    const vec3 COAST = vec3(0.078, 0.178, 0.236);
+    const vec3 SHALLOW = vec3(0.060, 0.140, 0.208);
+    const vec3 SHELF = vec3(0.042, 0.106, 0.180);
     const vec3 SLOPE = vec3(0.026, 0.084, 0.192);
     const vec3 MID = vec3(0.020, 0.064, 0.168);
     const vec3 DEEP = vec3(0.012, 0.040, 0.125);
