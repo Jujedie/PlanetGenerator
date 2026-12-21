@@ -3,7 +3,7 @@ extends RefCounted
 
 const DEFAULT_PATH := "res://addons/planet_generator/runtime/data/cartography/default_palette.json"
 
-var name := "Military Topographic"
+var name := "Atlas Topographic"
 var version := 1
 var terrain_stops: Array = []
 var saltwater := Color8(37, 88, 143)

@@ -437,9 +437,8 @@ func _validate_topology_export_contract() -> bool:
 	var palette_contract := (
 		ocean.b > ocean.r
 		and lowland.g > lowland.r and lowland.g > lowland.b
-		# La palette topographique restaurée reste gris-vert jusque sur les
-		# hauts plateaux ; le test ne doit plus imposer l'ancienne dominante ocre.
-		and upland.g > upland.r
+		# Teintes d'atlas : les hauts plateaux (2500 m) sont ocre-brun.
+		and upland.r > upland.g and upland.g > upland.b
 		and minf(peak.r, minf(peak.g, peak.b)) > 0.80
 	)
 	var result := (

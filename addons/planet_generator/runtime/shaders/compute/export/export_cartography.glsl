@@ -167,8 +167,8 @@ void main() {
 
     vec3 color;
     if (water_type == 1u) {
-        float depth = max(sea_level - height_m, 0.0);
-        color = darkened(palette.entries[0].rgb, clamp(depth / 12000.0, 0.0, 0.28));
+        // Bathymétrie en teintes de la palette (bleus plus sombres en profondeur).
+        color = colorForElevation(min(height_m - sea_level, -1.0));
     } else if (water_type == 2u) {
         color = palette.entries[1].rgb;
     } else {
@@ -193,10 +193,13 @@ void main() {
 
     int contour_kind = contourKind(pos.x, pos.y, height_m, water_type, sea_level,
         intervals, waterless, waterless_range.x);
-    if (contour_kind == 2) {
-        color = mix(color, palette.entries[4].rgb, 0.72);
+    if (water_type != 0u) {
+        // En mer, seulement les isobathes majeures, en bleu assombri.
+        if (contour_kind == 2) color *= 0.82;
+    } else if (contour_kind == 2) {
+        color = mix(color, palette.entries[4].rgb, 0.55);
     } else if (contour_kind == 1) {
-        color = mix(color, palette.entries[3].rgb, 0.48);
+        color = mix(color, palette.entries[3].rgb, 0.32);
     }
     if (isCoast(pos.x, pos.y)) {
         color = mix(color, palette.entries[2].rgb, 0.82);

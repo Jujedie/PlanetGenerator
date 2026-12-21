@@ -459,7 +459,7 @@ Le shader sélectionne le biome dont le centre de plage est le plus proche des v
 
 | Nom de fichier | Clé interne | Description |
 |----------------|-------------|-------------|
-| `topographie_map.png` | `MAP_TOPOGRAPHIE` | Visualisation hypsométrique continue, calculée directement depuis l'altitude relative brute sans lissage ni recalcul dans l'exporteur |
+| `topographie_map.png` | `MAP_TOPOGRAPHIE` | Teintes hypsométriques d'atlas (bleus de bathymétrie, verts, ocres, bruns, gris puis blanc des sommets) calculées depuis l'altitude relative brute, avec un ombrage du relief multidirectionnel (fort sur les terres, très léger sur les fonds marins). Pour une valeur d'altitude exacte, utiliser `heightmaps/heightmap_16.png` ou `heightmap.exr` |
 | `topographie_map_grey.png` | `MAP_TOPOGRAPHIE_GREY` | Visualisation continue en niveaux de gris (plus sombre = plus bas) |
 | `topology_map.png` | `MAP_TOPOLOGY` | Courbes de niveau seules en RGBA8, sur fond entièrement transparent |
 | `eaux_map.png` | `MAP_EAUX` | Masque eau : blanc = océan, noir = terre |

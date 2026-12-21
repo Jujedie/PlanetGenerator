@@ -34,6 +34,17 @@ var _waterless_elevation_range := Vector2(INF, -INF)
 const _ADMIN_STAT_STRIDE := 32
 const _ADMIN_PAIR_STRIDE := 8
 const _ADMIN_COLOR_ROW_STRIDE := 32
+## Teintes douces des plaques et couleurs des frontières tracées sur
+## plaques_map (miroir de export_plates.glsl).
+const PLATE_COLORS: Array[Color] = [
+	Color(0.890, 0.655, 0.631), Color(0.663, 0.812, 0.627), Color(0.639, 0.722, 0.871),
+	Color(0.902, 0.824, 0.561), Color(0.812, 0.651, 0.839), Color(0.624, 0.827, 0.812),
+	Color(0.918, 0.725, 0.541), Color(0.722, 0.651, 0.863), Color(0.725, 0.804, 0.557),
+	Color(0.843, 0.690, 0.659), Color(0.659, 0.769, 0.902), Color(0.851, 0.816, 0.651),
+]
+const PLATE_BORDER_CONVERGENT := Color(0.702, 0.227, 0.227)
+const PLATE_BORDER_DIVERGENT := Color(0.184, 0.435, 0.702)
+const PLATE_BORDER_TRANSFORM := Color(0.816, 0.541, 0.173)
 const _ADMIN_MOMENT_SCALE := 1024
 const _ADMIN_EXTRACT_MAX_RETRIES := 3
 
@@ -501,7 +512,9 @@ func export_maps(gpu : PGGPUContext, output_dir: String, generation_params: Dict
 	return exported_files
 
 
-func _assign_administrative_colors(group_ids: Array) -> Dictionary:
+func _assign_administrative_colors(group_ids: Array,
+		family: int = PGHierarchyBuilder.ADMIN_FAMILY_LAND,
+		adjacency: Dictionary = {}) -> Dictionary:
 	var unique_ids: Dictionary = {}
 	for group_id in group_ids:
 		unique_ids[group_id] = true
@@ -512,7 +525,9 @@ func _assign_administrative_colors(group_ids: Array) -> Dictionary:
 			% [_admin_color_cursor + count, PGHierarchyBuilder.ADMIN_COLOR_CAPACITY]
 		)
 		return {}
-	var colors := PGHierarchyBuilder.assign_colors(group_ids, _admin_color_cursor)
+	var colors := PGHierarchyBuilder.assign_colors(
+		group_ids, _admin_color_cursor, family, adjacency
+	)
 	_admin_color_cursor += count
 	return colors
 
@@ -1013,9 +1028,73 @@ func _build_topography_palette_buffer(
 		cursor += 16
 	bytes.encode_float(cursor, waterless_min_elevation)
 	bytes.encode_float(cursor + 4, waterless_max_elevation)
-	bytes.encode_float(cursor + 8, 0.0)
+	# z : rayon en km pour l'ombrage du relief de topographie_map (0 = sans).
+	bytes.encode_float(cursor + 8, _topography_shade_radius_km())
 	bytes.encode_float(cursor + 12, 0.0)
 	return bytes
+
+
+## Rayon utilisé par l'ombrage de topographie_map (le shader traite 0 comme
+## « sans ombrage »).
+func _topography_shade_radius_km() -> float:
+	return maxf(float(params.get("planet_radius", 150.0)), 1.0)
+
+
+# Miroir CPU des constantes et de shadeFactor()/applyShade() de
+# export_topography.glsl (repli quand le GPU d'export est indisponible).
+const _TOPO_SHADE_EXAGGERATION := 6.0
+const _TOPO_LAND_SHADE_STRENGTH := 0.75
+const _TOPO_SEA_SHADE_STRENGTH := 0.15
+
+
+static func _topography_light(azimuth_deg: float, altitude_deg: float) -> Vector3:
+	var az := deg_to_rad(azimuth_deg)
+	var alt := deg_to_rad(altitude_deg)
+	return Vector3(sin(az) * cos(alt), cos(az) * cos(alt), sin(alt))
+
+
+static func _topography_row_latitude(y: int, height: int) -> float:
+	var py := clampi(y, 0, height - 1)
+	return asin(clampf(1.0 - 2.0 * (float(py) + 0.5) / float(height), -1.0, 1.0))
+
+
+static func _topography_shade_factor(geo_values: PackedFloat32Array, x: int, y: int,
+		width: int, height: int, radius_km: float) -> float:
+	var radius_m := maxf(radius_km, 1.0) * 1000.0
+	var lat := _topography_row_latitude(y, height)
+	var dx_m := maxf(radius_m * (TAU / float(width)) * maxf(cos(lat), 0.02), 1.0)
+	var dy_m := maxf(radius_m * absf(
+		_topography_row_latitude(y - 1, height) - _topography_row_latitude(y + 1, height)
+	), 1.0)
+	var xl := posmod(x - 1, width)
+	var xr := posmod(x + 1, width)
+	var yu := clampi(y - 1, 0, height - 1)
+	var yd := clampi(y + 1, 0, height - 1)
+	var dzdx := (geo_values[(y * width + xr) * 4] - geo_values[(y * width + xl) * 4]) / (2.0 * dx_m)
+	var dzdy := (geo_values[(yd * width + x) * 4] - geo_values[(yu * width + x) * 4]) / dy_m
+	var n := Vector3(
+		-dzdx * _TOPO_SHADE_EXAGGERATION, dzdy * _TOPO_SHADE_EXAGGERATION, 1.0
+	).normalized()
+	var l1 := _topography_light(315.0, 45.0)
+	var l2 := _topography_light(270.0, 55.0)
+	var l3 := _topography_light(0.0, 60.0)
+	var shade := (
+		0.6 * maxf(n.dot(l1), 0.0) + 0.2 * maxf(n.dot(l2), 0.0)
+		+ 0.2 * maxf(n.dot(l3), 0.0)
+	)
+	return shade / (0.6 * l1.z + 0.2 * l2.z + 0.2 * l3.z)
+
+
+static func _topography_apply_shade(color: Color, factor: float, strength: float) -> Color:
+	var s := (factor - 1.0) * strength
+	if s > 0.0:
+		var t := minf(s, 1.0) * 0.6
+		return Color(
+			color.r + (1.0 - color.r) * t, color.g + (1.0 - color.g) * t,
+			color.b + (1.0 - color.b) * t, color.a
+		)
+	var k := 1.0 + maxf(s, -0.7)
+	return Color(color.r * k, color.g * k, color.b * k, color.a)
 
 
 func _render_topography_gpu(gpu: PGGPUContext, width: int, height: int,
@@ -1607,14 +1686,21 @@ func _extract_admin_graph_gpu(gpu: PGGPUContext, source_texture: String,
 	return {"ok": false, "reason": "capacity_overflow"}
 
 
-func _build_admin_level_colors(hierarchy: Array) -> Array:
+func _build_admin_level_colors(hierarchy: Array,
+		family: int = PGHierarchyBuilder.ADMIN_FAMILY_LAND,
+		unit_adjacency: Dictionary = {}) -> Array:
 	var colors: Array = []
 	for level_index in range(3):
 		var mapping: Dictionary = hierarchy[level_index] if level_index < hierarchy.size() else {}
 		if mapping.is_empty():
 			colors.append({})
 			continue
-		colors.append(_assign_administrative_colors(PGHierarchyBuilder._unique_values(mapping)))
+		var adjacency: Dictionary = {}
+		if not unit_adjacency.is_empty():
+			adjacency = PGHierarchyBuilder.group_adjacency(unit_adjacency, mapping)
+		colors.append(_assign_administrative_colors(
+			PGHierarchyBuilder._unique_values(mapping), family, adjacency
+		))
 	return colors
 
 
@@ -1855,14 +1941,31 @@ func _export_administrative_maps_hybrid(gpu: PGGPUContext, output_dir: String,
 
 	# Preserve the legacy shared-color namespace order: land departments, sea
 	# departments, then the three land and three sea hierarchy levels.
-	var land_department_colors := _assign_administrative_colors(land_ids)
+	# Les voisins reçoivent des teintes éloignées (adjacence du graphe GPU).
+	var colors_started := Time.get_ticks_usec()
+	var land_adjacency: Dictionary = land_info[2]
+	var sea_adjacency: Dictionary = {}
+	if not sea_graph.is_empty():
+		sea_adjacency = (sea_graph["info"] as Array)[2]
+	var land_department_colors := _assign_administrative_colors(
+		land_ids, PGHierarchyBuilder.ADMIN_FAMILY_LAND, land_adjacency
+	)
 	var sea_department_colors: Dictionary = {}
 	if not sea_ids.is_empty():
-		sea_department_colors = _assign_administrative_colors(sea_ids)
-	var land_level_colors := _build_admin_level_colors(land_hierarchy)
+		sea_department_colors = _assign_administrative_colors(
+			sea_ids, PGHierarchyBuilder.ADMIN_FAMILY_SEA, sea_adjacency
+		)
+	var land_level_colors := _build_admin_level_colors(
+		land_hierarchy, PGHierarchyBuilder.ADMIN_FAMILY_LAND, land_adjacency
+	)
 	var sea_level_colors: Array = [{}, {}, {}]
 	if not sea_ids.is_empty():
-		sea_level_colors = _build_admin_level_colors(sea_hierarchy)
+		sea_level_colors = _build_admin_level_colors(
+			sea_hierarchy, PGHierarchyBuilder.ADMIN_FAMILY_SEA, sea_adjacency
+		)
+	last_metrics["admin_color_assignment_ms"] = float(
+		Time.get_ticks_usec() - colors_started
+	) / 1000.0
 
 	var result: Dictionary = {}
 	var land_table := _build_admin_color_table(
@@ -2255,6 +2358,7 @@ func _build_topography_cpu_fallback(geo_values: PackedFloat32Array, width: int,
 	grey.resize(pixel_count * 4)
 	water.resize(pixel_count * 4)
 	var has_water := int(params.get("planet_type", 0)) not in [3, 5]
+	var shade_radius_km := _topography_shade_radius_km()
 	var waterless_span := maxf(
 		maximum_relative_elevation - minimum_relative_elevation, 1.0
 	)
@@ -2270,6 +2374,16 @@ func _build_topography_cpu_fallback(geo_values: PackedFloat32Array, width: int,
 			)
 			colored_elevation = roundi(lerpf(20.0, 6000.0, pow(normalized, 0.88)))
 		var color: Color = PGPlanetData.getElevationColor(colored_elevation, false)
+		if shade_radius_km > 0.0:
+			color = _topography_apply_shade(
+				color,
+				_topography_shade_factor(
+					geo_values, pixel_index % width, pixel_index / width,
+					width, height, shade_radius_km
+				),
+				_TOPO_LAND_SHADE_STRENGTH if (not has_water or elevation_int >= 0)
+				else _TOPO_SEA_SHADE_STRENGTH
+			)
 		var grey_color: Color = PGPlanetData.getElevationColor(elevation_int, true)
 		colored[base] = clampi(roundi(color.r * 255.0), 0, 255)
 		colored[base + 1] = clampi(roundi(color.g * 255.0), 0, 255)
@@ -2475,12 +2589,7 @@ func _export_plates_map(plates_data: PackedByteArray, output_dir: String,
 	var values := plates_data.to_float32_array()
 	if values.size() < width * height * 4:
 		return result
-	var plate_colors = [
-		Color(0.8, 0.2, 0.2), Color(0.2, 0.8, 0.2), Color(0.2, 0.2, 0.8),
-		Color(0.8, 0.8, 0.2), Color(0.8, 0.2, 0.8), Color(0.2, 0.8, 0.8),
-		Color(0.9, 0.5, 0.1), Color(0.5, 0.2, 0.7), Color(0.3, 0.6, 0.3),
-		Color(0.6, 0.3, 0.3), Color(0.4, 0.4, 0.7), Color(0.7, 0.7, 0.4),
-	]
+	var plate_colors := PLATE_COLORS
 	var path_plates := output_dir.path_join("plaques_map.png")
 	var path_borders := output_dir.path_join("plaques_bordures_map.png")
 	var want_plates := PGExportCatalog.should_keep("plaques_map", params, path_plates)
@@ -2503,13 +2612,6 @@ func _export_plates_map(plates_data: PackedByteArray, output_dir: String,
 			if absf(convergence_type) > 0.5:
 				color = color.darkened(0.2) if convergence_type > 0.0 else color.lightened(0.2)
 			var dst := pixel_index * 4
-			if want_plates:
-				colored[dst] = clampi(roundi(color.r * 255.0), 0, 255)
-				colored[dst + 1] = clampi(roundi(color.g * 255.0), 0, 255)
-				colored[dst + 2] = clampi(roundi(color.b * 255.0), 0, 255)
-				colored[dst + 3] = 255
-			if not want_borders:
-				continue
 			var is_border := false
 			for dx in range(-1, 2):
 				for dy in range(-1, 2):
@@ -2523,6 +2625,19 @@ func _export_plates_map(plates_data: PackedByteArray, output_dir: String,
 						break
 				if is_border:
 					break
+			if want_plates:
+				if is_border:
+					color = (
+						PLATE_BORDER_CONVERGENT if convergence_type > 0.5
+						else (PLATE_BORDER_DIVERGENT if convergence_type < -0.5
+						else PLATE_BORDER_TRANSFORM)
+					)
+				colored[dst] = clampi(roundi(color.r * 255.0), 0, 255)
+				colored[dst + 1] = clampi(roundi(color.g * 255.0), 0, 255)
+				colored[dst + 2] = clampi(roundi(color.b * 255.0), 0, 255)
+				colored[dst + 3] = 255
+			if not want_borders:
+				continue
 			if is_border:
 				var border_color := Color(1.0, 0.5, 0.0, 1.0)
 				if convergence_type > 0.5:
@@ -2865,7 +2980,9 @@ func _export_ocean_region_map(gpu: PGGPUContext, output_dir: String,
 		if not seen_effective.has(item[0]):
 			seen_effective[item[0]] = true
 			ordered_ids.append(item[0])
-	var id_to_color := _assign_administrative_colors(ordered_ids)
+	var id_to_color := _assign_administrative_colors(
+		ordered_ids, PGHierarchyBuilder.ADMIN_FAMILY_SEA
+	)
 	var raw_to_color: Dictionary = {}
 	for raw_id in first_seen.keys():
 		var effective_id := int(merge_map.get(raw_id, raw_id))
@@ -3921,7 +4038,11 @@ func _export_hierarchy_maps(gpu: PGGPUContext, output_dir: String) -> Dictionary
 			print("  ⚠️ ", label, " — pas de données, ignoré")
 			continue
 		var group_ids := PGHierarchyBuilder._unique_values(d2g)
-		var colors := _assign_administrative_colors(group_ids)
+		var colors := _assign_administrative_colors(
+			group_ids,
+			PGHierarchyBuilder.ADMIN_FAMILY_SEA if texture_name == "ocean_region_map"
+			else PGHierarchyBuilder.ADMIN_FAMILY_LAND
+		)
 		var raw_to_color: Dictionary = {}
 		for raw_id in raw_ids:
 			var effective_id := int(merge.get(raw_id, raw_id))
