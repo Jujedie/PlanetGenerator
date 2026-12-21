@@ -2,26 +2,6 @@
   "_comment": "Invariants de plausibilité aujourd'hui violés. Le runner tools/run_tests.py tolère leur échec mais échoue si l'un d'eux se met à passer : le lot qui corrige un défaut retire son entrée de ce fichier dans la même PR.",
   "known_failures": [
     {
-      "id": "hypsometry.mountain_world_high_land",
-      "reason": "R2 : relief sans orogenèse tectonique, altitude maximale d'environ 2600 m sur Mountain World.",
-      "audit": "R2"
-    },
-    {
-      "id": "hypsometry.earth_ocean_median_depth",
-      "reason": "R2 : plancher océanique trop peu profond (médiane vers -2250 m, environ -3700 m sur Terre).",
-      "audit": "R2"
-    },
-    {
-      "id": "sensitivity.terran.max_crust_age",
-      "reason": "À analyser : âge maximal de croûte sans effet mesurable sur l'altitude à 752×376 (borne ou saturation probable dans la phase crust_age).",
-      "audit": "nouveau"
-    },
-    {
-      "id": "sensitivity.terran.freshwater_max_size",
-      "reason": "À analyser : transmis au solveur hydrologique via saltwater_min_size, mais sans effet mesurable à 752×376 (aucune masse d'eau entre 500 et 1000 cellules avec la graine de test, ou seuil inopérant).",
-      "audit": "nouveau"
-    },
-    {
       "id": "sensitivity.terran.region_budget_variation",
       "reason": "À analyser : variation de budget des régions sans effet sur region_map.",
       "audit": "nouveau"

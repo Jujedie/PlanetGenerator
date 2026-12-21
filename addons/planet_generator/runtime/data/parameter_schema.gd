@@ -41,7 +41,7 @@ const RETIRED_KEYS: Array[String] = [
 const DEFINITIONS := [
 	{"key":"seed", "category":"GENERAL", "kind":"spinbox", "label":"GENERATION_SEED", "default":0.0, "min":0.0, "max":4294967295.0, "step":1.0, "randomize":false},
 	{"key":"planet_name", "category":"GENERAL", "kind":"text", "label":"PLANET_NAME", "default":""},
-	{"key":"planet_radius", "category":"GENERAL", "kind":"slider", "label":"PLANET_RADIUS", "unit":" km", "default":150.0, "min":150.0, "max":1500.0, "step":50.0},
+	{"key":"planet_radius", "category":"GENERAL", "kind":"slider", "label":"PLANET_RADIUS", "unit":" km", "default":150.0, "min":150.0, "max":12742.0, "step":50.0},
 	{"key":"planet_density", "category":"GENERAL", "kind":"slider", "label":"PLANET_DENSITY", "unit":" g/cm³", "default":5.51, "min":0.5, "max":10.0, "step":0.01},
 	{"key":"planet_type", "category":"GENERAL", "kind":"option", "label":"PLANET_TYPE", "default":0, "options":[["TYPE_DEFAUT",0],["TYPE_TOXIQUE",1],["TYPE_VOLCAN",2],["TYPE_NO_ATMOSPHERE",3],["TYPE_MORTE",4],["TYPE_STERILE",5],["TYPE_GAZEUSE",6]]},
 	{"key":"avg_temperature", "category":"GENERAL", "kind":"slider", "label":"PLANET_TEMPERATURE_AVG", "unit":" °C", "default":21.0, "min":-273.0, "max":500.0, "step":1.0},

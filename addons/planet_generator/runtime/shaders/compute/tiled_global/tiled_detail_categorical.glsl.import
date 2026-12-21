@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://8ihueeim1jfh"
+path="res://.godot/imported/tiled_detail_categorical.glsl-a4cdcdb9d3b4ca704d6b60b56b8032d6.res"
+
+[deps]
+
+source_file="res://addons/planet_generator/runtime/shaders/compute/tiled_global/tiled_detail_categorical.glsl"
+dest_files=["res://.godot/imported/tiled_detail_categorical.glsl-a4cdcdb9d3b4ca704d6b60b56b8032d6.res"]
+
+[params]
+

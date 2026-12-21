@@ -22,8 +22,15 @@
 // - B = subsidence (m)
 // - A = valid flag
 //
-// La subsidence suit le modèle de refroidissement de la lithosphère:
-// subsidence = 2800 * sqrt(age / 100)  [en mètres, pour age en Ma]
+// La subsidence suit le refroidissement de la lithosphère : en sqrt(âge) pour
+// la croûte jeune (subsidence_coeff à 100 Ma), puis saturation du modèle de
+// plaque (Parsons et Sclater 1977, Stein et Stein 1992) vers 1,15 fois ce
+// coefficient pour la croûte ancienne.
+//
+// Le taux d'expansion est exprimé pour une planète de la taille de la Terre :
+// les distances sont ramenées à l'échelle terrestre (× 6371 / rayon), si bien
+// que la distribution des âges, donc des profondeurs, ne dépend pas de la
+// taille de la planète (lot L9).
 //
 // ============================================================================
 
@@ -56,6 +63,9 @@ layout(set = 1, binding = 0) uniform Params {
 
 const float NO_SEED = -1.0;
 const float PI = 3.14159265359;
+const float EARTH_RADIUS_KM = 6371.0;
+// Subsidence maximale (croûte très ancienne) en multiple de subsidence_coeff.
+const float PLATE_MODEL_SATURATION = 1.15;
 
 // ============================================================================
 // FONCTIONS DE BRUIT POUR RELIEF OCÉANIQUE
@@ -119,137 +129,73 @@ float oceanFbmSphere(vec3 unit_point, int octaves, uint seed) {
 
 void main() {
     ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
-    
-    // Bounds check
     if (pixel.x >= int(params.width) || pixel.y >= int(params.height)) {
         return;
     }
-    
-    // Lire les données JFA
-    vec4 jfa_data = imageLoad(crust_age_texture, pixel);
-    float seed_x = jfa_data.r;
-    float seed_y = jfa_data.g;
-    float dist_sq = jfa_data.b;
-    float valid = jfa_data.a;
-    
-    // Si pas de seed trouvé, ce n'est pas de la croûte océanique propagée
-    if (seed_x == NO_SEED || valid < 0.5) {
-        // Pas de croûte océanique active - marquer comme continental
-        vec4 result = vec4(
-            -1.0,            // R: pas de distance
-            -1.0,            // G: âge invalide (continental)
-            0.0,             // B: pas de subsidence
-            0.0              // A: invalide
-        );
-        imageStore(crust_age_texture, pixel, result);
-        return;
-    }
-    
-    // === CALCUL DE LA DISTANCE EN KM ===
-    
-    // Distance géodésique réelle (km) entre la cellule et la cellule de
-    // dorsale retenue par le JFA, d'après le contrat de grille.
-    ivec2 seed_cell = ivec2(int(seed_x), int(seed_y));
-    float dist_km = pg_cell_distance_km(
-        pixel, seed_cell, params.width, params.height, params.planet_radius
-    );
-    
-    // === CALCUL DE L'ÂGE ===
-    
-    // Âge = distance / taux d'expansion
-    // spreading_rate est en km/Ma (kilomètres par million d'années)
-    // Pour une dorsale symétrique, chaque côté s'éloigne à spreading_rate/2
-    // Donc age = distance / (spreading_rate / 2) = 2 * distance / spreading_rate
-    float safe_spreading_rate = max(params.spreading_rate, 0.001);
-    float safe_max_age = max(params.max_age, 0.0);
-    float safe_subsidence_coeff = max(params.subsidence_coeff, 0.0);
-    float age_ma = (2.0 * dist_km) / safe_spreading_rate;
-    
-    // Plafonner l'âge (la croûte océanique ne dépasse pas ~200 Ma avant subduction)
-    age_ma = min(age_ma, safe_max_age);
-    
-    // === CALCUL DE LA SUBSIDENCE THERMIQUE ===
-    
-    // Le paramètre utilisateur représente la subsidence à 100 Ma. L'ancienne
-    // implémentation ignorait complètement ce paramètre et imposait 365*sqrt(t).
-    
-    float subsidence = 0.0;
-    if (age_ma > 0.0) {
-        subsidence = safe_subsidence_coeff * sqrt(age_ma / 100.0);
 
-        // Utiliser le même modèle paramétré pour le plafond, au lieu d'une
-        // seconde constante indépendante de l'interface.
-        float max_subsidence = safe_subsidence_coeff * sqrt(safe_max_age / 100.0);
-        subsidence = min(subsidence, max_subsidence);
-    }
-    
-    // Charger la croûte locale avant d'écrire le résultat. Les cellules
-    // émergées restent explicitement continentales dans la carte d'âge.
     vec4 geo = imageLoad(geo_texture, pixel);
     float height = geo.r;
 
+    // Les cellules émergées restent explicitement continentales.
     if (height >= params.sea_level) {
         imageStore(crust_age_texture, pixel, vec4(-1.0, -1.0, 0.0, 0.0));
         return;
     }
 
-    // === ÉCRITURE DU RÉSULTAT OCÉANIQUE ===
-    vec4 result = vec4(
-        dist_km,         // R: distance en km
-        age_ma,          // G: âge en Ma
-        subsidence,      // B: subsidence en mètres
-        1.0              // A: marqueur de validité
-    );
-    imageStore(crust_age_texture, pixel, result);
+    float safe_spreading_rate = max(params.spreading_rate, 0.001);
+    float safe_max_age = max(params.max_age, 0.0);
+    float safe_subsidence_coeff = max(params.subsidence_coeff, 0.0);
 
-    // === APPLIQUER LA SUBSIDENCE À LA GEO_TEXTURE ===
-    
-    // La subsidence océanique ne doit jamais convertir une plaine continentale
-    // basse en fond marin. Elle ne s'applique qu'aux cellules déjà immergées.
-    if (height < params.sea_level && age_ma > 0.0 && age_ma <= params.max_age) {
-        // La subsidence REMPLACE l'élévation de base pour les zones océaniques
-        // Référence: dorsale à -2600m, puis subsidence ajoute de la profondeur
-        float ridge_depth = params.sea_level - 2600.0;
-        
-        // === TRANSITION GRADUELLE PLATEAU CONTINENTAL ===
-        // shelf_factor: 0 = océan profond, 1 = terre émergée
-        float shelf_factor = smoothstep(params.sea_level - 200.0, params.sea_level, height);
-        
-        // Calcul de la profondeur totale selon le modèle de refroidissement.
-        float ocean_depth = ridge_depth - subsidence;
-
-        // Mélanger avec la hauteur existante pour lisser la transition. La
-        // confiance dans l'âge croît progressivement loin de la dorsale.
-        float age_factor = smoothstep(0.0, 50.0, age_ma);
-        float blend_factor = age_factor * 0.62 * (1.0 - shelf_factor * 0.75);
-        height = mix(height, ocean_depth, blend_factor);
-
-        // Conserver un plateau continental peu profond près du niveau marin.
-        if (height > params.sea_level - 250.0 && height < params.sea_level - 20.0) {
-            float shelf_target = params.sea_level - 100.0;
-            float coastal_blend = smoothstep(params.sea_level - 250.0, params.sea_level - 80.0, height);
-            height = mix(height, shelf_target, coastal_blend * 0.4);
-        }
-
-        // Relief bathymétrique uniquement sur le plancher océanique profond.
-        if (height < params.sea_level - 500.0) {
-            vec3 ocean_point = pg_cell_unit_vector(pixel, params.width, params.height);
-            float ocean_relief = oceanFbmSphere(ocean_point, 4, 12345u);
-            height += ocean_relief * 300.0;
-
-            // Le canal A est maintenant un signal divergent localisé.
-            float boundary_signal = imageLoad(plates_texture, pixel).a;
-            if (boundary_signal < -0.3) {
-                height += 220.0 * clamp((-boundary_signal - 0.3) / 0.7, 0.0, 1.0);
-            }
-        }
-        
-        // Mettre à jour la colonne d'eau
-        if (height < params.sea_level) {
-            geo.a = params.sea_level - height;
-        }
-        
-        geo.r = height;
-        imageStore(geo_texture, pixel, geo);
+    // === DISTANCE À LA DORSALE ET ÂGE ===
+    vec4 jfa_data = imageLoad(crust_age_texture, pixel);
+    float dist_km;
+    float age_ma;
+    if (jfa_data.r == NO_SEED || jfa_data.a < 0.5) {
+        // Océan sans dorsale atteignable : croûte la plus ancienne.
+        dist_km = -1.0;
+        age_ma = safe_max_age;
+    } else {
+        ivec2 seed_cell = ivec2(int(jfa_data.r), int(jfa_data.g));
+        dist_km = pg_cell_distance_km(
+            pixel, seed_cell, params.width, params.height, params.planet_radius
+        );
+        // Dorsale symétrique : chaque flanc s'éloigne à spreading_rate / 2.
+        float earth_scale = EARTH_RADIUS_KM / max(params.planet_radius, 1.0);
+        age_ma = min((2.0 * dist_km * earth_scale) / safe_spreading_rate, safe_max_age);
     }
+
+    // === SUBSIDENCE THERMIQUE (refroidissement puis modèle de plaque) ===
+    float subsidence = 0.0;
+    if (age_ma > 0.0 && safe_subsidence_coeff > 0.0) {
+        float half_space = safe_subsidence_coeff * sqrt(age_ma / 100.0);
+        float plateau = PLATE_MODEL_SATURATION * safe_subsidence_coeff;
+        subsidence = plateau * tanh(half_space / plateau);
+    }
+
+    imageStore(crust_age_texture, pixel, vec4(dist_km, age_ma, subsidence, 1.0));
+
+    // === APPLIQUER LA SUBSIDENCE AU PLANCHER OCÉANIQUE ===
+    // base_elevation place la plaine abyssale à la profondeur de dorsale
+    // (-2600 m) ; la subsidence l'approfondit selon l'âge. Le plateau et le
+    // talus continentaux ne sont pas concernés (poids nul au-dessus de
+    // -300 m), les fosses le sont entièrement. Aucune cellule immergée ne
+    // remonte au-dessus du niveau de la mer.
+    float depth = params.sea_level - height;
+    float abyssal = smoothstep(300.0, 2400.0, depth);
+    height -= subsidence * abyssal;
+
+    // Collines abyssales et dôme axial des dorsales.
+    if (depth > 500.0) {
+        vec3 ocean_point = pg_cell_unit_vector(pixel, params.width, params.height);
+        height += oceanFbmSphere(ocean_point, 4, 12345u) * 220.0 * abyssal;
+        float boundary_signal = imageLoad(plates_texture, pixel).a;
+        if (boundary_signal < -0.3) {
+            height += 220.0 * clamp((-boundary_signal - 0.3) / 0.7, 0.0, 1.0) * abyssal;
+        }
+    }
+    height = min(height, params.sea_level - 1.0);
+
+    geo.r = height;
+    geo.a = params.sea_level - height;
+    imageStore(geo_texture, pixel, geo);
 }
