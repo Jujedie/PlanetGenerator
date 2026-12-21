@@ -16,6 +16,19 @@ plus lents écrits en GDScript :
 `consolidate_disconnected_undersized()` n'est utilisée que par un test et reste
 en GDScript.
 
+Le lot L11 ajoute la classe `PGNativeHydrology` (`PGNative.hydrology()`) :
+
+| Fonction GDScript | Équivalent natif |
+|---|---|
+| `PGHydrologySolver.solve_surface_and_water()` (Priority-Flood, lacs, composantes d'eau) | `src/hydrology.cpp` |
+| `PGHydrologySolver.accumulate_flow()` avec ordre Priority-Flood | `src/hydrology.cpp` |
+| `PGFluvialErosion.erode()` / `erode_geo()` (FastScape + diffusion) | `src/erosion.cpp` |
+
+L'érosion GDScript n'existe que comme référence et repli : elle donne les mêmes
+octets (génération complète 2507×1254 vérifiée) mais tourne environ 30 fois
+plus lentement : 78 s contre 2,5 s à 2507×1254. Le test `tests/native_hydrology_parity.tscn` compare les deux
+chemins sur des reliefs synthétiques (80 comparaisons).
+
 ## Chargement facultatif
 
 La compilation dépose la bibliothèque et `planet_generator_native.gdextension`
@@ -70,6 +83,8 @@ bibliothèque il est ignoré.
 | Normalisation des départements terrestres | 938 ms | 49 ms | ×19 |
 | Normalisation des départements marins | 1 847 ms | 68 ms | ×27 |
 | Hiérarchies administratives (export) | 4 641 ms | 294 ms | ×16 |
+| Hydrologie (Priority-Flood + accumulation, lot L11) | 3 722 ms | 271 ms | ×14 |
+| Érosion FastScape, 12 pas (lot L11, rayon 500 km) | 77 837 ms | 2 481 ms | ×31 |
 
 Les 27 fichiers exportés (hors JSON horodatés) sont identiques entre les deux
 chemins. Script de mesure : `native/bench/admin_bench.gd`

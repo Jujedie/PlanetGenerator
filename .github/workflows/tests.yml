@@ -155,3 +155,5 @@ jobs:
           "$GODOT_BIN" --headless --audio-driver Dummy --path . --import > import_2.log 2>&1 || true
           "$GODOT_BIN" --headless --audio-driver Dummy --path . tests/native_admin_parity.tscn 2>&1 | tee parity.log
           grep -q "NATIVE_PARITY PASS" parity.log
+          "$GODOT_BIN" --headless --audio-driver Dummy --path . tests/native_hydrology_parity.tscn 2>&1 | tee hydrology_parity.log
+          grep -q "NATIVE_HYDROLOGY_PARITY PASS" hydrology_parity.log
