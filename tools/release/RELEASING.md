@@ -53,3 +53,7 @@ Chaque nouvelle version : modifier l'asset (nouvelle version et nouvelle URL), l
 ## Relancer une release (tag déplacé)
 
 Tant que le brouillon n'est pas publié, on peut déplacer le tag sur un commit plus récent (`git tag -fa vX.Y.Z <commit> -m ...` puis `git push --force origin vX.Y.Z`) : le workflow se relance et met à jour le brouillon existant (fichiers remplacés, notes réécrites). Une release publiée ne se déplace pas : on sort une nouvelle version.
+
+## Site GitHub Pages
+
+Le dossier `site/` est publié sur <https://jujedie.github.io/PlanetGenerator/> par `.github/workflows/pages.yml`, à chaque modification fusionnée dans `main` (ou à la main avec « Run workflow »). Prérequis, une seule fois : Settings > Pages > Source = « GitHub Actions ». Chaque devlog interactif a son dossier (`site/devlog-X.Y.Z/index.html`) ; `site/index.html` redirige vers le plus récent.
