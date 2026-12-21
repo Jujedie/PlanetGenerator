@@ -219,6 +219,8 @@ vec2 eddyDisplacement(float lon, float lat, float cell, float amp, uint s) {
     return disp;
 }
 
+const float PIXEL_LEVELS = 14.0;
+
 void main() {
     ivec2 pos = ivec2(gl_GlobalInvocationID.xy);
     int w = int(params.width);
@@ -381,9 +383,9 @@ void main() {
     vec3 B_c; vec3 M_c; vec3 Z_c; vec3 cream_c; vec3 Bp_c; vec3 Zp_c;
     // Sous-échantillons étalés sur une fraction de bande : les limites de
     // couleur deviennent des dégradés courts, comme un colorant diffusé.
-    float spread = max(0.55 * px_lat, 0.075 * bw * calm);
-    for (int j = 0; j < 6; j++) {
-        float lat_s = clamp(lat_w + (float(j) - 2.5) / 2.5 * spread, -PG_HALF_PI, PG_HALF_PI);
+    // Pixel art : un seul échantillon, aucune limite fondue.
+    for (int j = 0; j < 1; j++) {
+        float lat_s = lat_w;
         vec4 pr = profileAt(lat_s);
         float z = clamp(pr.y, -1.0, 1.0);
         float zz = sign(z) * pow(abs(z), 0.6);
@@ -481,10 +483,10 @@ void main() {
         float Fp = 0.40 + (F - 0.5) * 0.55 + (f - 0.5) * 0.35 * calm;
         col = mix(col, tone_ramp(Fp, Bp, mix(Bp, Zp, 0.5), Zp, mix(Zp, cream, 0.4)), polar * 0.70);
             acc += col;
-            if (j == 2) { B_c = B; M_c = M; Z_c = Z; cream_c = cream; Bp_c = Bp; Zp_c = Zp; }
+            if (j == 0) { B_c = B; M_c = M; Z_c = Z; cream_c = cream; Bp_c = Bp; Zp_c = Zp; }
 
 }
-    vec3 base_color = acc / 6.0;
+    vec3 base_color = acc;
     vec3 B = B_c; vec3 M = M_c; vec3 Z = Z_c; vec3 cream = cream_c; vec3 Bp = Bp_c; vec3 Zp = Zp_c;
     float lb = luminance(belt);
 
@@ -526,6 +528,17 @@ void main() {
     float peak = max(base_color.r, max(base_color.g, base_color.b));
     base_color *= min(1.0, 0.92 / max(peak, 0.001));
     base_color = clamp(base_color, vec3(0.015), vec3(0.92));
+
+    // === Pixel art : paliers de luminance nets, sans trame ===
+    // La luminance (en espace perceptuel) est ramenée à un nombre limité de
+    // paliers ; la teinte reste celle de la bande. Les dégradés deviennent
+    // des aplats aux bords francs, sans motif de tramage.
+    {
+        float lum_q = luminance(base_color);
+        float pl = sqrt(max(lum_q, 1e-4));
+        pl = (floor(pl * PIXEL_LEVELS) + 0.5) / PIXEL_LEVELS;
+        base_color = clamp(with_lum(base_color, pl * pl), vec3(0.015), vec3(0.92));
+    }
 
     imageStore(final_map, pos, vec4(base_color, 1.0));
 }
