@@ -3,6 +3,10 @@ class_name PGHydrologySolver
 
 ## Deterministic CPU reference solver used by Milestone 2.
 ##
+## Since lot L11, solve_surface_and_water() and the ordered accumulation run in
+## the native extension (PGNative.hydrology()) when it is loaded, with
+## byte-identical results; tests/native_hydrology_parity checks it.
+##
 ## The current maps are small enough that an exact priority flood and a
 ## topological drainage pass are preferable to iteration-count-dependent GPU
 ## approximations. Milestone 3 may move these algorithms back to batched GPU
@@ -14,6 +18,15 @@ const WATER_SALT := 1
 const WATER_FRESH := 2
 const WATER_MAX_TEMP := 100.0
 const MIN_ROUTING_EPSILON_M := 0.01
+
+## Rows at each pole that stay open drainage outlets. The band is physical:
+## two rows of the 1 km² logical grid of this radius (about 2 km of the polar
+## cap), so a coarse grid (tiled pipeline, lot L8) keeps the same cap instead
+## of two of its much larger rows. At least one row always stays open.
+static func polar_outlet_rows(height: int, radius_km: float) -> int:
+	var logical := PGPlanetGridContract.logical_dimensions(radius_km)
+	return clampi(roundi(2.0 * float(height) / float(maxi(logical.y, 1))), 1, maxi(height / 4, 1))
+
 
 const NEIGHBORS: Array[Vector2i] = [
 	Vector2i(-1, -1), Vector2i(0, -1), Vector2i(1, -1),
@@ -39,7 +52,18 @@ func solve_surface_and_water(
 	min_lake_cells: int,
 	saltwater_min_cells: int,
 	atmosphere_type: int,
+	polar_rows: int = 2,
 ) -> Dictionary:
+	# Lot L11 : portage natif identique à l'octet (native/src/hydrology.cpp),
+	# environ 15 fois plus rapide. Le GDScript ci-dessous reste la référence et
+	# le repli sans bibliothèque.
+	var native := PGNative.hydrology()
+	if native != null:
+		return native.solve_surface_and_water(
+			geo_data, climate_data, initial_water_mask, width, height, sea_level,
+			min_lake_depth_m, min_lake_cells, saltwater_min_cells, atmosphere_type,
+			polar_rows
+		)
 	var solve_start_usec: int = Time.get_ticks_usec()
 	var pixel_count := width * height
 	if (
@@ -131,7 +155,7 @@ func solve_surface_and_water(
 	# can never discover land because all water pixels are already marked visited.
 	for y in range(height):
 		var row := y * width
-		var polar_outlet := y < 2 or y >= height - 2
+		var polar_outlet := y < polar_rows or y >= height - polar_rows
 		for x in range(width):
 			var index := row + x
 			if initial_water_mask[index] > WATER_NONE or polar_outlet:
@@ -664,6 +688,7 @@ func accumulate_flow(
 	precomputed_flow_direction: PackedByteArray = PackedByteArray(),
 	precomputed_seam_links: int = -1,
 	precomputed_routing_order: PackedInt32Array = PackedInt32Array(),
+	polar_rows: int = 2,
 ) -> Dictionary:
 	var pixel_count := width * height
 	if (
@@ -679,10 +704,17 @@ func accumulate_flow(
 		and precomputed_flow_direction.size() == pixel_count
 	)
 	if has_priority_order:
+		var native := PGNative.hydrology()
+		if native != null:
+			return native.accumulate_flow_ordered(
+				routing_parent, water_mask, local_flux_data, width, height,
+				precomputed_flow_direction, precomputed_seam_links,
+				precomputed_routing_order, polar_rows
+			)
 		return _accumulate_flow_reverse_priority_order(
 			routing_parent, water_mask, local_flux_data, width, height,
 			precomputed_flow_direction, precomputed_seam_links,
-			precomputed_routing_order
+			precomputed_routing_order, polar_rows
 		)
 
 	# R32F -> PackedFloat32Array is a native bulk conversion; the final upload
@@ -735,7 +767,7 @@ func accumulate_flow(
 			if parent < 0:
 				# Only deliberately open polar rows are valid land sinks.
 				var sink_y := int(index / width)
-				if sink_y >= 2 and sink_y < height - 2:
+				if sink_y >= polar_rows and sink_y < height - polar_rows:
 					routing_invalid_parents += 1
 					nonpolar_land_sinks += 1
 			elif parent >= pixel_count or flow_direction[index] == DIR_SINK:
@@ -749,7 +781,7 @@ func accumulate_flow(
 		# Compatibility/reference path used by direct callers that do not provide
 		# the forest metadata computed by solve_surface_and_water().
 		var y := int(index / width)
-		if y < 2 or y >= height - 2:
+		if y < polar_rows or y >= height - polar_rows:
 			continue
 		var parent := int(routing_parent[index])
 		if parent < 0 or parent >= pixel_count:
@@ -849,6 +881,7 @@ func _accumulate_flow_reverse_priority_order(
 	flow_direction: PackedByteArray,
 	precomputed_seam_links: int,
 	routing_order: PackedInt32Array,
+	polar_rows: int = 2,
 ) -> Dictionary:
 	# Priority-Flood visits a parent before it discovers any child. Therefore a
 	# single reverse traversal is already a topological accumulation order. This
@@ -878,7 +911,7 @@ func _accumulate_flow_reverse_priority_order(
 		var parent := int(routing_parent[index])
 		if parent < 0:
 			var sink_y := int(index / width)
-			if sink_y >= 2 and sink_y < height - 2:
+			if sink_y >= polar_rows and sink_y < height - polar_rows:
 				routing_invalid_parents += 1
 				nonpolar_land_sinks += 1
 		elif parent >= pixel_count or flow_direction[index] == DIR_SINK:

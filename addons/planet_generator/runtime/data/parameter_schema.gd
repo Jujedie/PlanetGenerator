@@ -50,6 +50,9 @@ const DEFINITIONS := [
 	{"key":"spreading_rate", "category":"EROSION", "kind":"slider", "label":"SPREADING_RATE", "default":50.0, "min":1.0, "max":500.0, "step":1.0},
 	{"key":"max_crust_age", "category":"EROSION", "kind":"slider", "label":"MAX_CRUST_AGE", "unit":" Myr", "default":200.0, "min":1.0, "max":5000.0, "step":1.0},
 	{"key":"subsidence_coeff", "category":"EROSION", "kind":"slider", "label":"SUBSIDENCE_COEFFICIENT", "unit":" m", "default":2800.0, "min":20.0, "max":10000.0, "step":20.0},
+	{"key":"fluvial_erodibility", "category":"EROSION", "kind":"slider", "label":"FLUVIAL_ERODIBILITY", "unit":" ×10⁻⁶/an", "default":3.0, "min":0.0, "max":20.0, "step":0.1},
+	{"key":"erosion_duration", "category":"EROSION", "kind":"slider", "label":"EROSION_DURATION", "unit":" Myr", "default":1.0, "min":0.1, "max":10.0, "step":0.1},
+	{"key":"hillslope_diffusion", "category":"EROSION", "kind":"slider", "label":"HILLSLOPE_DIFFUSION", "unit":" m²/an", "default":0.2, "min":0.0, "max":20.0, "step":0.1},
 
 	{"key":"crater_density", "category":"CRATER", "kind":"slider", "label":"CRATER_DENSITY", "default":0.5, "min":0.1, "max":1.0, "step":0.1},
 	{"key":"crater_min_radius", "category":"CRATER", "kind":"slider", "label":"CRATER_MIN_RADIUS", "unit":" km", "default":3.0, "min":1.0, "max":100.0, "step":1.0},
