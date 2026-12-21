@@ -91,18 +91,31 @@ struct Geometry {
 	std::vector<Contacts> adjacency;
 };
 
+double cell_angle(int64_t w, int64_t h) {
+	return std::sqrt(4.0 * PG_PI / static_cast<double>(maxi(w * h, 1)));
+}
+
+double row_span_cells(int64_t min_y, int64_t max_y, int64_t w, int64_t h) {
+	const double fh = static_cast<double>(maxi(h, 1));
+	double top = pg_asin(clampf(1.0 - 2.0 * static_cast<double>(min_y) / fh, -1.0, 1.0));
+	double bottom = pg_asin(clampf(1.0 - 2.0 * static_cast<double>(max_y + 1) / fh, -1.0, 1.0));
+	return (top - bottom) / cell_angle(w, h);
+}
+
 double centroid_distance(int32_t a, int32_t b, const Geometry &g, int64_t w, int64_t h) {
 	double angle_a = pg_atan2(g.sum_sines[a], g.sum_cosines[a]);
 	double angle_b = pg_atan2(g.sum_sines[b], g.sum_cosines[b]);
 	double delta_angle = std::fabs(angle_a - angle_b);
 	delta_angle = minf(delta_angle, PG_TAU - delta_angle);
-	double dx = delta_angle * static_cast<double>(w) / PG_TAU;
 	double y_a = g.sum_ys[a] / static_cast<double>(maxi(g.areas[a], 1));
 	double y_b = g.sum_ys[b] / static_cast<double>(maxi(g.areas[b], 1));
-	double latitude = ((0.5 * (y_a + y_b) + 0.5) / static_cast<double>(maxi(h, 1)) - 0.5) * PG_PI;
-	dx *= maxf(pg_cos(latitude), 0.05);
+	double latitude_a = row_latitude(y_a, h);
+	double latitude_b = row_latitude(y_b, h);
+	double dx = delta_angle * maxf(pg_cos((latitude_a + latitude_b) * 0.5), 0.05);
+	double dy = latitude_a - latitude_b;
+	double side = cell_angle(w, h);
 	// Vector2 est en float 32 bits dans le moteur : même arrondi ici.
-	return static_cast<double>(Vector2(static_cast<real_t>(dx), static_cast<real_t>(y_a - y_b)).length());
+	return static_cast<double>(Vector2(static_cast<real_t>(dx / side), static_cast<real_t>(dy / side)).length());
 }
 
 int32_t select_merge_target(int32_t root, const Contacts &neighbors, Geometry &g,
@@ -121,9 +134,10 @@ int32_t select_merge_target(int32_t root, const Contacts &neighbors, Geometry &g
 			continue;
 		}
 		int64_t contact = entry.second;
-		int64_t vertical_span = maxi(g.max_ys[root], g.max_ys[candidate]) - mini(g.min_ys[root], g.min_ys[candidate]) + 1;
+		double vertical_span = row_span_cells(mini(g.min_ys[root], g.min_ys[candidate]),
+				maxi(g.max_ys[root], g.max_ys[candidate]), w, h);
 		double equivalent_diameter = maxf(2.0 * std::sqrt(static_cast<double>(combined) / PG_PI), 1.0);
-		double shape_score = static_cast<double>(vertical_span) / equivalent_diameter;
+		double shape_score = vertical_span / equivalent_diameter;
 		shape_score += centroid_distance(root, candidate, g, w, h) / maxf(std::sqrt(static_cast<double>(combined)), 1.0);
 		double target_delta = std::fabs(static_cast<double>(combined) - target_cells);
 		if (contact > best_contact ||

@@ -42,13 +42,21 @@ inline double clampf(double v, double lo, double hi) { return v < lo ? lo : (v >
 inline double pg_cos(double x) { return std::cos(x); }
 inline double pg_sin(double x) { return std::sin(x); }
 inline double pg_atan2(double y, double x) { return std::atan2(y, x); }
+inline double pg_asin(double x) { return std::asin(x); }
 inline double pg_pow(double x, double y) { return std::pow(x, y); }
 #else
 inline double pg_cos(double x) { return godot::UtilityFunctions::cos(x); }
 inline double pg_sin(double x) { return godot::UtilityFunctions::sin(x); }
 inline double pg_atan2(double y, double x) { return godot::UtilityFunctions::atan2(y, x); }
+inline double pg_asin(double x) { return godot::UtilityFunctions::asin(x); }
 inline double pg_pow(double x, double y) { return godot::UtilityFunctions::pow(x, y); }
 #endif
+
+// Grille équivalente de Lambert (PGPlanetGridContract) : ligne 0 au nord,
+// Y linéaire en sin(latitude). Latitude du centre d'une ligne fractionnaire y.
+inline double row_latitude(double y, int64_t h) {
+	return pg_asin(clampf(1.0 - 2.0 * (y + 0.5) / static_cast<double>(maxi(h, 1)), -1.0, 1.0));
+}
 
 inline uint64_t hash_id(Id key) {
 	uint64_t z = static_cast<uint64_t>(key) + 0x9E3779B97F4A7C15ULL;

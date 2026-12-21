@@ -163,9 +163,10 @@ double map_distance_squared(const Vector2 &a, const Vector2 &b, int64_t w, int64
 	double dx_pixels = std::fabs(ax - bx);
 	dx_pixels = minf(dx_pixels, maxf(static_cast<double>(w) - dx_pixels, 0.0));
 	double dx = dx_pixels * PG_TAU / static_cast<double>(maxi(w, 1));
-	double dy = (ay - by) * PG_PI / static_cast<double>(maxi(h, 1));
-	double latitude = ((ay + by) * 0.5 / static_cast<double>(maxi(h, 1)) - 0.5) * PG_PI;
-	dx *= maxf(pg_cos(latitude), 0.05);
+	double latitude_a = row_latitude(ay, h);
+	double latitude_b = row_latitude(by, h);
+	double dy = latitude_a - latitude_b;
+	dx *= maxf(pg_cos((latitude_a + latitude_b) * 0.5), 0.05);
 	return dx * dx + dy * dy;
 }
 

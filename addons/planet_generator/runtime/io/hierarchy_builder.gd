@@ -1612,16 +1612,23 @@ static func _weighted_center(units: Array, coords: Dictionary,
 	)
 
 
-## Distance angulaire équirectangulaire, raccordée en longitude et corrigée
-## par la latitude. Multipliée par le rayon, elle devient une distance en km.
+## Distance angulaire (radians²), raccordée en longitude. Grille équivalente
+## de Lambert de PGPlanetGridContract : ligne 0 au nord, Y linéaire en
+## sin(latitude). Multipliée par le rayon, sa racine donne des km.
 static func _map_distance_squared(a: Vector2, b: Vector2, w: int, h: int) -> float:
 	var dx_pixels := absf(a.x - b.x)
 	dx_pixels = minf(dx_pixels, maxf(float(w) - dx_pixels, 0.0))
 	var dx := dx_pixels * TAU / float(maxi(w, 1))
-	var dy := (a.y - b.y) * PI / float(maxi(h, 1))
-	var latitude := ((a.y + b.y) * 0.5 / float(maxi(h, 1)) - 0.5) * PI
-	dx *= maxf(cos(latitude), 0.05)
+	var latitude_a := _row_latitude(a.y, h)
+	var latitude_b := _row_latitude(b.y, h)
+	var dy := latitude_a - latitude_b
+	dx *= maxf(cos((latitude_a + latitude_b) * 0.5), 0.05)
 	return dx * dx + dy * dy
+
+
+## Latitude (radians) du centre d'une ligne fractionnaire y.
+static func _row_latitude(y: float, h: int) -> float:
+	return asin(clampf(1.0 - 2.0 * (y + 0.5) / float(maxi(h, 1)), -1.0, 1.0))
 
 
 static func _heap_push(nodes: Array, distances: Array, node: int, value: float) -> void:
