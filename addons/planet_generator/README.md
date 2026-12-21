@@ -1,8 +1,10 @@
 # Planet Generator — Godot Addon
 
-**Version:** `3.1.0-addon.1` · **API:** `2` · **Godot:** `4.7+`
+**Version:** `3.1.0` · **API:** `2` · **Godot:** `4.7+`
 
-GPU procedural planet-generation addon synchronized with Planet Generator 3.1.0 for use inside other Godot projects.
+GPU procedural planet-generation addon for use inside other Godot projects.
+
+Since 3.1.0 this folder is the single source of the generator: the Planet Generator standalone application (repository root) enables this plugin and runs exactly the same code. There is no separate `Addon` branch to synchronize any more; see [`../../docs/PATH_MAP.md`](../../docs/PATH_MAP.md) for the old-to-new path and class mapping.
 
 ## Complete documentation
 
