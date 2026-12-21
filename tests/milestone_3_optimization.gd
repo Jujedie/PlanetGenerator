@@ -65,8 +65,15 @@ func _run() -> void:
 		var sync_count := int(report.get("sync_count", 0))
 		minimum_queued_lists = mini(minimum_queued_lists, queued_lists)
 		maximum_sync_count = maxi(maximum_sync_count, sync_count)
+		# Les compute lists sont regroupées et ne se synchronisent qu'aux vraies
+		# dépendances CPU : 2 histogrammes du ratio océan, relectures geo et
+		# river_flux de l'hydrologie, tests de convergence des régions terrestres
+		# et océaniques, fin de simulation (12 synchros à 128x64). Le ratio 1/4
+		# historique supposait les ~26 dispatchs de la boucle d'érosion morte,
+		# retirée par le lot L3 ; une synchro par dispatch donnerait ici un
+		# ratio proche de 1.
 		dependency_only_sync = dependency_only_sync and (
-			queued_lists >= 20 and sync_count > 0 and sync_count * 4 < queued_lists
+			queued_lists >= 20 and sync_count > 0 and sync_count * 2 < queued_lists
 		)
 
 		var lifecycle: Dictionary = report.get("lifecycle_release", {})
