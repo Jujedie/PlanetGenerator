@@ -2,31 +2,6 @@
   "_comment": "Invariants de plausibilité aujourd'hui violés. Le runner tools/run_tests.py tolère leur échec mais échoue si l'un d'eux se met à passer : le lot qui corrige un défaut retire son entrée de ce fichier dans la même PR.",
   "known_failures": [
     {
-      "id": "ocean_ratio.10",
-      "reason": "A1 : _percentage_to_threshold() borne la demande à 40-90 % et sa table de seuils ne suit pas la distribution réelle du bruit continental.",
-      "audit": "A1"
-    },
-    {
-      "id": "ocean_ratio.30",
-      "reason": "A1 : _percentage_to_threshold() borne la demande à 40-90 % et sa table de seuils ne suit pas la distribution réelle du bruit continental.",
-      "audit": "A1"
-    },
-    {
-      "id": "ocean_ratio.55",
-      "reason": "A1 : _percentage_to_threshold() borne la demande à 40-90 % et sa table de seuils ne suit pas la distribution réelle du bruit continental.",
-      "audit": "A1"
-    },
-    {
-      "id": "ocean_ratio.71",
-      "reason": "A1 : _percentage_to_threshold() borne la demande à 40-90 % et sa table de seuils ne suit pas la distribution réelle du bruit continental.",
-      "audit": "A1"
-    },
-    {
-      "id": "ocean_ratio.90",
-      "reason": "A1 : _percentage_to_threshold() borne la demande à 40-90 % et sa table de seuils ne suit pas la distribution réelle du bruit continental.",
-      "audit": "A1"
-    },
-    {
       "id": "polar_ocean.below_sea_level_is_water",
       "reason": "A3 : water_fill.glsl et HydrologySolver refusent l'eau sous -21 °C ; les fonds marins polaires deviennent des terres (Désert Polaire).",
       "audit": "A3"

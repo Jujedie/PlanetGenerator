@@ -156,7 +156,10 @@ func _generate_snapshot(obsolete_river_iterations: int) -> Dictionary:
 		"avg_temperature": 15.0,
 		"global_humidity": 0.65,
 		"sea_level": 0.0,
-		"ocean_ratio": 55.0,
+		# 34 % : part réellement obtenue avant le lot L1 avec la valeur 55 %, qui
+		# n'était pas respectée. Les seuils de taille des départements de ce test
+		# ont été calibrés sur cette géographie.
+		"ocean_ratio": 34.0,
 		"terrain_scale": 150.0,
 		"erosion_iterations": 12,
 		"rain_rate": 0.02,
