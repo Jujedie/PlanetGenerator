@@ -1,0 +1,308 @@
+name: Release
+
+# Lot L15. Sur un tag `vX.Y.Z` : compile l'extension native (Linux, Windows),
+# fabrique l'archive de l'add-on, vérifie son installation dans un projet vierge,
+# exporte le standalone (Windows, Linux) et prépare une release GitHub EN
+# BROUILLON. La publication sur itch.io est faite par `butler` si la variable
+# ITCH_TARGET et le secret BUTLER_API_KEY existent. La Godot Asset Library se
+# remplit à la main : voir tools/release/RELEASING.md.
+#
+# Sur une pull request qui touche ce workflow ou tools/release/, tout est
+# construit et vérifié mais rien n'est publié.
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - ".github/workflows/release.yml"
+      - "tools/release/**"
+      - ".gitattributes"
+  workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  GODOT_RELEASE: "4.7-stable"
+  GODOT_TEMPLATES_DIR: "4.7.stable"
+
+jobs:
+  native:
+    name: Extension native (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { name: linux-x86_64, os: ubuntu-24.04, platform: linux }
+          - { name: windows-x86_64, os: windows-2022, platform: windows }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Cache SCons (godot-cpp)
+        uses: actions/cache@v4
+        with:
+          path: ~/.scons_cache
+          key: scons-${{ matrix.platform }}-${{ hashFiles('.gitmodules', 'native/SConstruct', 'native/src/**') }}
+          restore-keys: scons-${{ matrix.platform }}-
+
+      - name: Compiler l'extension
+        shell: bash
+        run: |
+          python -m pip install --quiet scons
+          cd native
+          SCONS_CACHE="$HOME/.scons_cache" scons -j4 platform=${{ matrix.platform }} arch=x86_64
+          ls -la ../addons/planet_generator/bin/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pgnative-${{ matrix.name }}
+          path: addons/planet_generator/bin/
+          if-no-files-found: error
+
+  package:
+    name: Archives, installation et export
+    needs: native
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: false
+
+      - name: Version
+        id: version
+        run: |
+          version="$(sed -n 's/^version="\(.*\)"/\1/p' addons/planet_generator/plugin.cfg)"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Version de l'add-on : $version"
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+              echo "::error::Le tag $GITHUB_REF_NAME ne correspond pas à plugin.cfg (version $version)"
+              exit 1
+            fi
+            for f in project.godot export_presets.cfg addons/planet_generator/runtime/addon_info.gd; do
+              grep -q "$version" "$f" || { echo "::error::$f ne mentionne pas la version $version"; exit 1; }
+            done
+            grep -q "^## $version" CHANGELOG.md || { echo "::error::CHANGELOG.md n'a pas de section $version"; exit 1; }
+          fi
+
+      - name: Bibliothèques natives
+        uses: actions/download-artifact@v4
+        with:
+          pattern: pgnative-*
+          path: native_bin
+          merge-multiple: true
+
+      - name: Paquets système (Mesa lavapipe, Xvfb)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends mesa-vulkan-drivers xvfb xauth unzip
+
+      - name: Cache Godot
+        id: cache-godot
+        uses: actions/cache@v4
+        with:
+          path: ~/godot
+          key: godot-${{ env.GODOT_RELEASE }}-linux-x86_64
+
+      - name: Télécharger Godot
+        if: steps.cache-godot.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/godot
+          curl -fsSL --retry 4 -o /tmp/godot.zip \
+            "https://github.com/godotengine/godot/releases/download/${GODOT_RELEASE}/Godot_v${GODOT_RELEASE}_linux.x86_64.zip"
+          unzip -q /tmp/godot.zip -d ~/godot
+          chmod +x ~/godot/Godot_v${GODOT_RELEASE}_linux.x86_64
+
+      - name: Cache des modèles d'export
+        id: cache-templates
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/share/godot/export_templates/${{ env.GODOT_TEMPLATES_DIR }}
+          key: godot-templates-${{ env.GODOT_RELEASE }}-win-linux-x86_64
+
+      - name: Télécharger les modèles d'export (Windows et Linux x86_64 seulement)
+        if: steps.cache-templates.outputs.cache-hit != 'true'
+        run: |
+          curl -fsSL --retry 4 -o /tmp/templates.tpz \
+            "https://github.com/godotengine/godot/releases/download/${GODOT_RELEASE}/Godot_v${GODOT_RELEASE}_export_templates.tpz"
+          python3 -I - <<'PY'
+          import os, zipfile
+          dest = os.path.expanduser("~/.local/share/godot/export_templates/" + os.environ["GODOT_TEMPLATES_DIR"])
+          os.makedirs(dest, exist_ok=True)
+          wanted = {
+              "version.txt", "icudt_godot.dat",
+              "linux_release.x86_64", "linux_debug.x86_64",
+              "windows_release_x86_64.exe", "windows_release_x86_64_console.exe",
+              "windows_debug_x86_64.exe", "windows_debug_x86_64_console.exe",
+          }
+          with zipfile.ZipFile("/tmp/templates.tpz") as z:
+              for name in z.namelist():
+                  base = os.path.basename(name)
+                  if base in wanted:
+                      with open(os.path.join(dest, base), "wb") as f:
+                          f.write(z.read(name))
+          PY
+          rm -f /tmp/templates.tpz
+          ls -la ~/.local/share/godot/export_templates/${GODOT_TEMPLATES_DIR}
+
+      - name: Archive de l'add-on
+        run: |
+          echo "GODOT_BIN=$HOME/godot/Godot_v${GODOT_RELEASE}_linux.x86_64" >> "$GITHUB_ENV"
+          mkdir -p dist
+          tools/release/package_addon.sh "${{ steps.version.outputs.version }}" dist native_bin
+          unzip -l dist/planet-generator-addon-*.zip | tail -1
+
+      - name: Installation dans un projet vierge (avec la bibliothèque native Linux)
+        run: |
+          tools/release/install_check.sh dist/planet-generator-addon-${{ steps.version.outputs.version }}.zip --native
+
+      - name: Installation dans un projet vierge (sans bibliothèque native)
+        run: |
+          tools/release/package_addon.sh "${{ steps.version.outputs.version }}" /tmp/addon_without_native
+          tools/release/install_check.sh /tmp/addon_without_native/planet-generator-addon-${{ steps.version.outputs.version }}.zip
+
+      - name: Import du projet standalone (deux passes)
+        run: |
+          mkdir -p addons/planet_generator/bin
+          cp -r native_bin/. addons/planet_generator/bin/
+          tools/ci/godot_xvfb.sh --audio-driver Dummy --path . --import > import_1.log 2>&1 || true
+          tools/ci/godot_xvfb.sh --audio-driver Dummy --path . --import > import_2.log 2>&1
+          if grep -E "SCRIPT ERROR|Parse Error|Compile Error" import_1.log import_2.log; then
+            echo "::error::Erreurs d'analyse pendant l'import"
+            exit 1
+          fi
+
+      - name: Exporter le standalone
+        run: |
+          version="${{ steps.version.outputs.version }}"
+          mkdir -p out/windows out/linux
+          tools/ci/godot_xvfb.sh --audio-driver Dummy --path . --export-release "Planet Generator" "$PWD/out/windows/PlanetGenerator.exe"
+          tools/ci/godot_xvfb.sh --audio-driver Dummy --path . --export-release "Linux x86_64" "$PWD/out/linux/PlanetGenerator.x86_64"
+          for d in out/windows out/linux; do cp LICENSE "$d/LICENSE"; done
+          # Une seule bibliothèque native par plateforme à côté de l'exécutable.
+          ls -la out/windows out/linux
+          test -f out/windows/PlanetGenerator.exe
+          test -f out/windows/pgnative.windows.x86_64.dll
+          test -f out/linux/PlanetGenerator.x86_64
+          test -f out/linux/libpgnative.linux.x86_64.so
+          (cd out/windows && python3 -c "
+          import os, sys, zipfile
+          with zipfile.ZipFile(sys.argv[1], 'w', zipfile.ZIP_DEFLATED) as z:
+              for f in sorted(os.listdir('.')):
+                  z.write(f)
+          " "../../dist/PlanetGenerator-$version-windows-x86_64.zip")
+          tar -C out/linux -czf "dist/PlanetGenerator-$version-linux-x86_64.tar.gz" .
+          ls -la dist
+
+      - name: Démarrage du standalone Linux exporté
+        run: |
+          # Le binaire exporté s'ouvre, charge l'extension native et se ferme.
+          cd out/linux
+          xvfb-run -a -s "-screen 0 1600x900x24" ./PlanetGenerator.x86_64 \
+            --rendering-driver vulkan --audio-driver Dummy --quit-after 200 2>&1 | tee ../../start.log
+          ! grep -E "SCRIPT ERROR|Parse Error" ../../start.log
+
+      - name: Somme de contrôle
+        run: |
+          cd dist
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ steps.version.outputs.version }}
+          path: dist/
+          if-no-files-found: error
+
+  github-release:
+    name: Release GitHub (brouillon)
+    needs: package
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: false
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-${{ needs.package.outputs.version }}
+          path: dist
+
+      - name: Notes de version (section du CHANGELOG)
+        run: |
+          awk -v v="${{ needs.package.outputs.version }}" '
+            $0 ~ "^## " v { found=1; next }
+            found && /^## / { exit }
+            found { print }
+          ' CHANGELOG.md > notes.md
+          cat >> notes.md <<'EOF'
+
+          ## Téléchargements
+
+          - `PlanetGenerator-*-windows-x86_64.zip`, `PlanetGenerator-*-linux-x86_64.tar.gz` : application standalone (la bibliothèque native est à côté de l'exécutable).
+          - `planet-generator-addon-*.zip` : add-on Godot (`addons/planet_generator/`, avec la bibliothèque native Windows et Linux), à décompresser à la racine d'un projet Godot 4.7.
+          EOF
+          cat notes.md
+
+      - name: Créer la release en brouillon
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
+            --title "Planet Generator ${GITHUB_REF_NAME#v}" \
+            --notes-file notes.md dist/*
+
+  itch:
+    name: itch.io (butler)
+    needs: package
+    if: startsWith(github.ref, 'refs/tags/v') && vars.ITCH_TARGET != ''
+    runs-on: ubuntu-24.04
+    env:
+      BUTLER_API_KEY: ${{ secrets.BUTLER_API_KEY }}
+      ITCH_TARGET: ${{ vars.ITCH_TARGET }}
+    steps:
+      - name: Vérifier la clé
+        run: |
+          if [ -z "$BUTLER_API_KEY" ]; then
+            echo "::error::Le secret BUTLER_API_KEY manque (voir tools/release/RELEASING.md)"
+            exit 1
+          fi
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-${{ needs.package.outputs.version }}
+          path: dist
+
+      - name: Installer butler
+        run: |
+          curl -fsSL --retry 4 -o butler.zip https://broth.itch.zone/butler/linux-amd64/LATEST/archive/default
+          unzip -q butler.zip -d butler
+          chmod +x butler/butler
+
+      - name: Pousser les canaux
+        run: |
+          version="${{ needs.package.outputs.version }}"
+          mkdir -p push/windows push/linux
+          unzip -q "dist/PlanetGenerator-$version-windows-x86_64.zip" -d push/windows
+          tar -xzf "dist/PlanetGenerator-$version-linux-x86_64.tar.gz" -C push/linux
+          butler/butler push push/windows "$ITCH_TARGET:windows" --userversion "$version"
+          butler/butler push push/linux "$ITCH_TARGET:linux" --userversion "$version"

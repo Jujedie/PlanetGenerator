@@ -1,9 +1,8 @@
 # Planet Generator Godot Addon — Complete Documentation
 
-**Addon:** `3.1.0-addon.1`  
+**Addon:** `4.0.0`  
 **Public API:** `2`  
-**Core/standalone baseline:** Planet Generator `3.1.0`  
-**Source commit:** `76c1513c49539716f541dac67294ce29479b57de`  
+**Core/standalone baseline:** Planet Generator `4.0.0` (same code base)  
 **Godot target:** `4.7+`
 
 This is the complete integration manual for the Godot addon edition of Planet Generator. It covers installation, the public API, all generation parameters, standalone preset import, output policy, resource-map export, async jobs, exact per-cell getters, output layout, testing, migration, performance, and known limitations.
@@ -11,24 +10,17 @@ This is the complete integration manual for the Godot addon edition of Planet Ge
 The addon runs the generation core directly inside the consuming Godot project. It does not require the standalone Planet Generator UI.
 
 
-## 0.1. Planet Generator 3.1.0 core synchronization
+## 0.1. What changed in 4.0.0
 
-Addon `3.1.0-addon.1` is synchronized with standalone commit
-`76c1513c49539716f541dac67294ce29479b57de`.
+Version 4.0.0 is the first release where the standalone application and the add-on share one code base and one version number (the `-addon.N` suffix is gone). The public API stays at version 2 and is only extended. Full list: [`CHANGELOG_ADDON.md`](CHANGELOG_ADDON.md) and the repository's `CHANGELOG.md`.
 
-The 3.1.0 core update adds:
-
-- canonical zero/sentinel initialization for disabled hydrology on airless and sterile worlds;
-- full-range dry-relief coloring for topographic and cartographic maps, without treating negative dry elevations as oceans;
-- more geological resource morphology using anisotropic lenses, lodes, ridged veins and branching structures;
-- correct planet-type propagation into the resource phase;
-- a preset-aware export stage plan that skips outputs before costly readback/conversion/compression work;
-- stale presentation-output pruning when an exact/reused destination is exported with a smaller preset;
-- reuse of the authoritative CPU hydrology mask for both administrative phases;
-- paired river-map conversion and fewer redundant integrity readbacks;
-- export-preset-aware integrity requirements plus validation of disabled-hydrology defaults.
-
-These changes do not alter the public addon API version. Addon-specific runtime query data remains additive to the upstream export pipeline.
+- **Outputs changed on purpose.** A seed no longer gives the same planet as 3.1.0: exact ocean ratio, tectonic relief, physical climate (energy balance, winds, moisture), FastScape erosion, resources placed by geological context, new final-map rendering. `PGPlanetDescriptor.OUTPUT_REVISION` records this; regenerate saved planets.
+- **Fixed 1 km² cells up to a 12 742 km radius** (gas giants up to 140 000 km). Beyond about 1630 km the generator is tiled automatically (section 19).
+- **New runtime data**: `get_precipitation_mm_at()`, `get_wind_at()`, `get_seasonal_amplitude_at()`, `get_resources_at()`, `get_main_resource_at()`, `has_resource_at()`, `get_petroleum_at()`, 16-bit/EXR heightmaps (`load_heightmap_image()`).
+- **Five new CLIMATE parameters** and three active EROSION parameters (section 8); ten sliders that had no effect were retired.
+- **On-demand planets** (section 30): `PGPlanetDescriptor`, `PGPlanetCache`, 512×256 previews, 1 km² gas-giant tiles, runtime clouds (`PGCloudSimulator`).
+- **Optional native library** in `addons/planet_generator/bin/` (Windows and Linux x86_64): same results, faster CPU steps. `PG_DISABLE_NATIVE=1` forces GDScript.
+- **Advanced mode** in the standalone interface: 36 of the 54 parameters are marked advanced (column *Advanced* in section 8). The add-on API is unaffected: every parameter stays available in templates.
 
 ---
 
@@ -41,12 +33,13 @@ Actual generation uses compute shaders through a local Godot `RenderingDevice`.
 - Use **Forward+** or **Mobile** for real generation.
 - Compatibility/OpenGL can load the addon and run non-GPU contract checks, but it cannot execute the compute generation pipeline.
 - No HTTP/TCP/UDP/WebSocket service is used. The API is direct GDScript.
+- Optional: the native library in `addons/planet_generator/bin/` (Windows and Linux x86_64). Without it the same results are computed in GDScript, more slowly (erosion: about 78 s instead of 2.5 s at 2507×1254).
 
 ---
 
 ## 2. Installation
 
-Copy:
+From the Godot Asset Library (AssetLib tab), or unzip `planet-generator-addon-<version>.zip` from the GitHub release at the root of your project (it already contains the native library in `addons/planet_generator/bin/`), or copy:
 
 ```text
 addons/planet_generator/
@@ -75,7 +68,7 @@ PlanetGeneratorService
 Verify:
 
 ```gdscript
-print(PlanetGeneratorService.get_version())          # 3.1.0-addon.1
+print(PlanetGeneratorService.get_version())          # 4.0.0
 print(PlanetGeneratorService.get_api_version())      # 2
 print(PlanetGeneratorService.is_runtime_available()) # true
 ```
@@ -249,101 +242,115 @@ var loaded := PlanetGenerationTemplate.load_resource("user://templates/world.tre
 
 ## 8. Complete parameter reference
 
-Values are validated/clamped against the addon's canonical schema.
+Values are validated/clamped against the addon's canonical schema (54 parameters).
+
+The **Advanced** column marks the 36 parameters the standalone interface hides until *Advanced mode* is switched on. The flag only concerns the interface: hidden parameters keep their default or template value, and the API reads and writes all of them. The flag is the `"advanced"` field of `PGParameterSchema.DEFINITIONS`.
+
+Optional keys that are not in the schema but are read by the generator when present in the compiled parameters: `gas_giant_coarse_width` (256 … 4096, default 2048), `gas_giant_tile_size` (64 … 4096, default 1024), `gas_giant_detail_gain` (default 4.0, 0 = no fine detail), `gas_giant_rhines_radius_km`.
 
 ### General
 
-| Key | Default | Valid range | Step | Unit / meaning |
-| --- | ---: | ---: | ---: | --- |
-| `seed` | 0 | 0 … 4294967295 (2³²-1) | 1 | larger values are clamped |
-| `planet_name` | "" | — | — | — |
-| `planet_radius` | 150.0 | 150.0 … 1500.0 | 50.0 | km |
-| `planet_density` | 5.51 | 0.5 … 10.0 | 0.01 | g/cm³; sets surface gravity, used by crater morphology (airless types) |
-| `planet_type` | 0 | 0 … 6 | — | — |
-| `avg_temperature` | 21.0 | -273.0 … 500.0 | 1.0 | °C |
-| `export_worker_count` | 0.0 | 0.0 … 16.0 | 1.0 | — |
+| Key | Default | Valid range | Step | Unit / meaning | Advanced |
+| --- | ---: | ---: | ---: | --- | :---: |
+| `seed` | 0 | 0 … 4294967295 (2³²-1) | 1 | larger values are clamped | |
+| `planet_name` | "" | — | — | — | |
+| `planet_radius` | 150.0 | 150.0 … 12742.0 (gas giants: 140000.0) | 50.0 | km; a cell is always 1 km², so the grid is about 5.01 × radius cells wide | |
+| `planet_density` | 5.51 | 0.5 … 10.0 | 0.01 | g/cm³; sets surface gravity, used by crater morphology (airless types) | yes |
+| `planet_type` | 0 | 0 … 6 | — | — | |
+| `avg_temperature` | 21.0 | -273.0 … 500.0 | 1.0 | °C | |
+| `export_worker_count` | 0.0 | 0.0 … 16.0 | 1.0 | — | yes |
 
 ### Relief & tectonics
 
-| Key | Default | Valid range | Step | Unit / meaning |
-| --- | ---: | ---: | ---: | --- |
-| `terrain_scale` | 150.0 | 0.0 … 10000.0 | 50.0 | m |
-| `spreading_rate` | 50.0 | 1.0 … 500.0 | 1.0 | — |
-| `max_crust_age` | 200.0 | 1.0 … 5000.0 | 1.0 | Myr |
-| `subsidence_coeff` | 2800.0 | 20.0 … 10000.0 | 20.0 | m of ocean-floor subsidence at 100 Ma (scales as √(age/100 Ma)) |
-| `fluvial_erodibility` | 3.0 | 0.0 … 20.0 | 0.1 | River erodibility K in 10⁻⁶ /yr (stream-power law E = K·A^0.45·S, FastScape implicit solver); 0 disables river incision |
-| `erosion_duration` | 1.0 | 0.1 … 10.0 | 0.1 | Simulated erosion time in Myr (12 implicit steps) |
-| `hillslope_diffusion` | 0.2 | 0.0 … 20.0 | 0.1 | Hillslope diffusivity in m²/yr |
+| Key | Default | Valid range | Step | Unit / meaning | Advanced |
+| --- | ---: | ---: | ---: | --- | :---: |
+| `terrain_scale` | 150.0 | 0.0 … 10000.0 | 50.0 | m | |
+| `spreading_rate` | 50.0 | 1.0 … 500.0 | 1.0 | — | yes |
+| `max_crust_age` | 200.0 | 1.0 … 5000.0 | 1.0 | Myr | yes |
+| `subsidence_coeff` | 2800.0 | 20.0 … 10000.0 | 20.0 | m of ocean-floor subsidence at 100 Ma (scales as √(age/100 Ma)) | yes |
+| `fluvial_erodibility` | 3.0 | 0.0 … 20.0 | 0.1 | River erodibility K in 10⁻⁶ /yr (stream-power law E = K·A^0.45·S, FastScape implicit solver); 0 disables river incision | yes |
+| `erosion_duration` | 1.0 | 0.1 … 10.0 | 0.1 | Simulated erosion time in Myr (12 implicit steps) | yes |
+| `hillslope_diffusion` | 0.2 | 0.0 … 20.0 | 0.1 | Hillslope diffusivity in m²/yr | yes |
+
+### Climate
+
+| Key | Default | Valid range | Step | Unit / meaning | Advanced |
+| --- | ---: | ---: | ---: | --- | :---: |
+| `physical_mean_temperature` | 0 | 0 … 1 | — | 0: the mean follows `avg_temperature`; 1: computed from `stellar_flux` and `greenhouse_factor` (`avg_temperature` is then ignored) | yes |
+| `obliquity_deg` | 23.44 | 0.0 … 90.0 | 0.5 | ° axial tilt: seasons, polar ice |  |
+| `rotation_period_hours` | 24.0 | 4.0 … 240.0 | 1.0 | h; sets heat transport and the Hadley-cell limit |  |
+| `stellar_flux` | 1.0 | 0.5 … 2.0 | 0.01 | fraction of the Earth's insolation (1.0 = 100 %) | yes |
+| `greenhouse_factor` | 1.0 | 0.1 … 10.0 | 0.05 | fraction (1.0 = Earth) | yes |
 
 ### Craters
 
-| Key | Default | Valid range | Step | Unit / meaning |
-| --- | ---: | ---: | ---: | --- |
-| `crater_density` | 0.5 | 0.1 … 1.0 | 0.1 | — |
-| `crater_min_radius` | 3.0 | 1.0 … 100.0 | 1.0 | km |
-| `crater_max_radius` | 24.0 | 4.0 … 250.0 | 1.0 | km |
-| `crater_depth_ratio` | 0.25 | 0.01 … 1.0 | 0.01 | — |
-| `crater_ejecta_extent` | 2.5 | 0.1 … 2.5 | 0.1 | — |
-| `crater_ejecta_decay` | 3.0 | 0.5 … 10.0 | 0.5 | — |
-| `crater_azimuth_var` | 0.3 | 0.1 … 1.0 | 0.1 | — |
+| Key | Default | Valid range | Step | Unit / meaning | Advanced |
+| --- | ---: | ---: | ---: | --- | :---: |
+| `crater_density` | 0.5 | 0.1 … 1.0 | 0.1 | — | |
+| `crater_min_radius` | 3.0 | 1.0 … 100.0 | 1.0 | km | yes |
+| `crater_max_radius` | 24.0 | 4.0 … 250.0 | 1.0 | km | yes |
+| `crater_depth_ratio` | 0.25 | 0.01 … 1.0 | 0.01 | — | yes |
+| `crater_ejecta_extent` | 2.5 | 0.1 … 2.5 | 0.1 | — | yes |
+| `crater_ejecta_decay` | 3.0 | 0.5 … 10.0 | 0.5 | — | yes |
+| `crater_azimuth_var` | 0.3 | 0.1 … 1.0 | 0.1 | — | yes |
 
 ### Water & climate
 
-| Key | Default | Valid range | Step | Unit / meaning |
-| --- | ---: | ---: | ---: | --- |
-| `ocean_ratio` | 55.0 | 0.0 … 100.0 | 0.1 | % |
-| `ice_probability` | 0.9 | 0.0 … 1.0 | 0.1 | fraction (0.9 = 90 %) |
-| `global_humidity` | 0.5 | 0.0 … 1.0 | 0.1 | fraction (0.5 = 50 %) |
-| `sea_level` | 0.0 | -5000.0 … 5000.0 | 50.0 | m |
-| `freshwater_max_size` | 1000.0 | 0.0 … 1000.0 | 10.0 | km² |
-| `lake_threshold` | 20.0 | 0.0 … 100.0 | 0.5 | — |
+| Key | Default | Valid range | Step | Unit / meaning | Advanced |
+| --- | ---: | ---: | ---: | --- | :---: |
+| `ocean_ratio` | 55.0 | 0.0 … 100.0 | 0.1 | % | |
+| `ice_probability` | 0.9 | 0.0 … 1.0 | 0.1 | fraction (0.9 = 90 %) | |
+| `global_humidity` | 0.5 | 0.0 … 1.0 | 0.1 | fraction (0.5 = 50 %) | |
+| `sea_level` | 0.0 | -5000.0 … 5000.0 | 50.0 | m | yes |
+| `freshwater_max_size` | 1000.0 | 0.0 … 1000.0 | 10.0 | km² | yes |
+| `lake_threshold` | 20.0 | 0.0 … 100.0 | 0.5 | — | yes |
 
 ### Clouds
 
-| Key | Default | Valid range | Step | Unit / meaning |
-| --- | ---: | ---: | ---: | --- |
-| `cloud_coverage` | 0.5 | 0.1 … 1.0 | 0.1 | fraction (0.5 = 50 %) |
-| `cloud_density` | 0.8 | 0.1 … 1.0 | 0.1 | fraction (0.8 = 80 %) |
+| Key | Default | Valid range | Step | Unit / meaning | Advanced |
+| --- | ---: | ---: | ---: | --- | :---: |
+| `cloud_coverage` | 0.5 | 0.1 … 1.0 | 0.1 | fraction (0.5 = 50 %) | |
+| `cloud_density` | 0.8 | 0.1 … 1.0 | 0.1 | fraction (0.8 = 80 %) | yes |
 
 ### Administrative regions
 
-| Key | Default | Valid range | Step | Unit / meaning |
-| --- | ---: | ---: | ---: | --- |
-| `nb_cases_regions` | 50.0 | 15.0 … 500.0 | 5.0 | — |
-| `region_cost_flat` | 1.0 | 1.0 … 10.0 | 1.0 | — |
-| `region_cost_hill` | 2.0 | 1.0 … 10.0 | 1.0 | — |
-| `region_cost_river` | 3.0 | 1.0 … 10.0 | 1.0 | — |
-| `region_river_threshold` | 1.0 | 1.0 … 10.0 | 0.5 | — |
-| `region_budget_variation` | 0.5 | 0.1 … 1.0 | 0.1 | — |
-| `region_noise_strength` | 0.5 | 0.1 … 1.0 | 0.1 | — |
+| Key | Default | Valid range | Step | Unit / meaning | Advanced |
+| --- | ---: | ---: | ---: | --- | :---: |
+| `nb_cases_regions` | 50.0 | 15.0 … 500.0 | 5.0 | — | |
+| `region_cost_flat` | 1.0 | 1.0 … 10.0 | 1.0 | — | yes |
+| `region_cost_hill` | 2.0 | 1.0 … 10.0 | 1.0 | — | yes |
+| `region_cost_river` | 3.0 | 1.0 … 10.0 | 1.0 | — | yes |
+| `region_river_threshold` | 1.0 | 1.0 … 10.0 | 0.5 | — | yes |
+| `region_budget_variation` | 0.5 | 0.1 … 1.0 | 0.1 | — | yes |
+| `region_noise_strength` | 0.5 | 0.1 … 1.0 | 0.1 | — | yes |
 
 ### Ocean regions
 
-| Key | Default | Valid range | Step | Unit / meaning |
-| --- | ---: | ---: | ---: | --- |
-| `nb_cases_ocean_regions` | 100.0 | 15.0 … 500.0 | 5.0 | — |
-| `ocean_cost_flat` | 1.0 | 1.0 … 10.0 | 1.0 | — |
-| `ocean_cost_deeper` | 2.0 | 1.0 … 10.0 | 1.0 | — |
-| `ocean_noise_strength` | 0.5 | 0.1 … 1.0 | 0.1 | — |
+| Key | Default | Valid range | Step | Unit / meaning | Advanced |
+| --- | ---: | ---: | ---: | --- | :---: |
+| `nb_cases_ocean_regions` | 100.0 | 15.0 … 500.0 | 5.0 | — | |
+| `ocean_cost_flat` | 1.0 | 1.0 … 10.0 | 1.0 | — | yes |
+| `ocean_cost_deeper` | 2.0 | 1.0 … 10.0 | 1.0 | — | yes |
+| `ocean_noise_strength` | 0.5 | 0.1 … 1.0 | 0.1 | — | yes |
 
 ### Gas giant
 
-| Key | Default | Valid range | Step | Unit / meaning |
-| --- | ---: | ---: | ---: | --- |
-| `gas_giant_num_bands` | 12.0 | 6.0 … 24.0 | 1.0 | — |
-| `gas_giant_jet_strength` | 4.0 | 0.5 … 10.0 | 0.1 | — |
-| `gas_giant_eddy_strength` | 2.5 | 0.5 … 8.0 | 0.1 | — |
-| `gas_giant_advection_dt` | 1.4 | 0.4 … 2.5 | 0.05 | — |
-| `gas_giant_advection_iterations` | 40.0 | 12.0 … 120.0 | 4.0 | — |
-| `gas_giant_target_sharpen` | 1.18 | 1.0 … 1.5 | 0.01 | — |
+| Key | Default | Valid range | Step | Unit / meaning | Advanced |
+| --- | ---: | ---: | ---: | --- | :---: |
+| `gas_giant_num_bands` | 12.0 | 6.0 … 24.0 | 1.0 | — | |
+| `gas_giant_jet_strength` | 4.0 | 0.5 … 10.0 | 0.1 | — | |
+| `gas_giant_eddy_strength` | 2.5 | 0.5 … 8.0 | 0.1 | — | yes |
+| `gas_giant_advection_dt` | 1.4 | 0.4 … 2.5 | 0.05 | — | yes |
+| `gas_giant_advection_iterations` | 40.0 | 12.0 … 120.0 | 4.0 | — | yes |
+| `gas_giant_target_sharpen` | 1.18 | 1.0 … 1.5 | 0.01 | — | yes |
 
 ### Resources
 
-| Key | Default | Valid range | Step | Unit / meaning |
-| --- | ---: | ---: | ---: | --- |
-| `petrole_probability` | 0.025 | 0.001 … 1.0 | 0.001 | fraction (0.025 = 2.5 %) |
-| `petrole_deposit_size` | 200.0 | 1.0 … 400.0 | 1.0 | km² |
-| `global_richness` | 1.0 | 0.5 … 10.0 | 0.5 | — |
+| Key | Default | Valid range | Step | Unit / meaning | Advanced |
+| --- | ---: | ---: | ---: | --- | :---: |
+| `petrole_probability` | 0.025 | 0.001 … 1.0 | 0.001 | fraction (0.025 = 2.5 %) | yes |
+| `petrole_deposit_size` | 200.0 | 1.0 … 400.0 | 1.0 | km² | yes |
+| `global_richness` | 1.0 | 0.5 … 10.0 | 0.5 | — | |
 
 ### Planet types
 
@@ -393,7 +400,7 @@ var spec := PlanetGenerationSpec.from_template(template)
 | `export_grid_overlay` | `true` | Request grid overlay where profile permits. |
 | `export_runtime_query_data` | `true` | Persist exact typed-query data. |
 | `cartography_grid_alpha` | `166` | Grid opacity (`0..255`). |
-| `experimental_tiled_generation` | `false` | Experimental tiled path. |
+| `experimental_tiled_generation` | `false` | Forces the tiled pipeline for a planet that would fit the monolithic one (comparisons, tests). Beyond about 1630 km of radius, the tiled pipeline is used automatically. |
 
 Compile without generating:
 
@@ -728,10 +735,13 @@ result.get_sea_level_m()
 ```gdscript
 result.get_temperature_at(cell)   # °C
 result.get_precipitation_at(cell) # normalized 0..1 proxy
+result.get_precipitation_mm_at(cell) # annual mm/year (physical climate model)
+result.get_wind_at(cell)          # Vector2 m/s (x east, y north)
+result.get_seasonal_amplitude_at(cell) # °C half-amplitude
 result.get_humidity_at(cell)      # alias of same current climate channel
 ```
 
-Precipitation is not millimetres/year.
+`get_precipitation_at()` is not millimetres/year; use `get_precipitation_mm_at()` for physical units.
 
 ### Water
 
@@ -805,6 +815,8 @@ The global grid contract is:
 lambert_cylindrical_equal_area_v1
 ```
 
+- Every cell covers exactly 1 km²: the planet radius sets the grid (width ≈ 5.01 × radius in km), cells are narrower east-west and taller north-south towards the poles.
+- Radius up to 12 742 km (gas giants 140 000 km). Up to about 1630 km the grid is generated in one pass; beyond, a coarse pass is refined into 2048² tiles stored on disk (`get_tile_count()`, `extract_global_tile()`).
 - X = longitude.
 - Horizontal wrap is enabled.
 - Y is proportional to `sin(latitude)`.
@@ -992,12 +1004,12 @@ addon.6 could lose the authoritative climate texture before runtime-data export.
 
 ## 26. Current limitations
 
-- No current detailed local-zone generator.
-- Stable production generation is the monolithic GPU path; tiled global generation remains experimental.
+- No separate detailed local-zone generator: every planet already uses 1 km² cells, and large planets are generated tile by tile.
 - Gas giants do not expose the same solid-surface typed runtime dataset.
-- Resource deposits do not yet have a typed `get_resource_at()` API; use resource map layers.
 - Compatibility/OpenGL cannot run compute generation.
-- `get_precipitation_at()` is a normalized climate proxy, not a physical rainfall unit.
+- `get_precipitation_at()` is a normalized climate proxy; use `get_precipitation_mm_at()` for mm/year.
+- Generation is serialized on one GPU worker. Timings measured so far come from a software Vulkan device (Mesa lavapipe); gains on a physical GPU have not been measured yet.
+- The native library ships for Windows and Linux x86_64 only; on other platforms the GDScript path runs (identical results, slower).
 
 ---
 
@@ -1091,7 +1103,31 @@ if PlanetGeneratorService.get_api_version() < 2:
 
 ---
 
-## 30. Quick reference
+## 30. On-demand planets, clouds and gas-giant tiles
+
+For a galaxy of planets generated as the player moves, a planet is described by a `PGPlanetDescriptor` (seed, parameters, generator version and output revision; about 1.4 KB as JSON, stable `get_id()`), and served by a `PGPlanetCache`:
+
+```gdscript
+var cache := PlanetGeneratorService.get_runtime().get_planet_cache()
+cache.memory_budget_bytes = 256 * 1024 * 1024
+
+var preview_request := cache.request_preview(descriptor, 0.0)   # 512x256 colour, altitude, water
+var request := cache.request_planet(descriptor, ["color", "altitude", "water", "biomes"], 1.0)
+request.set_priority(5.0)                                       # the player gets closer
+cache.planet_ready.connect(func(entry): print(entry.descriptor.get_id()))
+```
+
+The cache merges requests on the same descriptor, runs one GPU computation at a time in priority order, supports cancellation, evicts complete planets in LRU order under the memory budget (previews are kept), can pin planets (`pin()`), and has an optional disk cache. The same descriptor always gives the same bytes, whatever the order of requests, the requested layers or the cache state. `descriptor.check_version()` reports a descriptor created by a generator whose outputs differ. A runnable demo with a hundred planets is in `examples/galaxy/`.
+
+Gas giants use `cache.request_gas_giant_tiles(descriptor, tiles)` and `cache.get_gas_giant(descriptor)` (a `PGGasGiantField` with `get_tile()`, `sample()` and `get_overview()`): a coarse global field computed once, then 1 km² tiles as pure functions of position, seed and field.
+
+`PGCloudSimulator` (`public/cloud_simulator.gd`, demo in `examples/clouds/`) animates the clouds of an already generated planet: advection by the generated winds, formation and dissipation by humidity and ascent, tropical cyclones. It owns its own local `RenderingDevice`.
+
+Capabilities `on_demand_planets`, `planet_descriptors`, `gas_giant_tiles`, `heightmap_export` are reported by `PlanetGeneratorService.get_capabilities()`.
+
+---
+
+## 31. Quick reference
 
 ```gdscript
 # Import standalone preset

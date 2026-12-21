@@ -22,7 +22,7 @@ const FORMAT_VERSION := 1
 ## Révision des sorties du générateur. À incrémenter à chaque changement
 ## volontaire de ce que produit une même graine avec les mêmes paramètres
 ## (relief, climat, hydrologie, palettes de la carte finale, etc.).
-## Historique : 1 = add-on 3.1.0 après les lots L1 à L13 (21/12/2026).
+## Historique : 1 = version 4.0.0 (première version avec descripteurs, après les lots L1 à L13 et le rendu).
 const OUTPUT_REVISION := 1
 
 ## Clés du template qui n'influencent pas les sorties : exclues de l'identifiant.

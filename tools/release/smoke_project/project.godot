@@ -1,0 +1,21 @@
+; Projet Godot vierge utilisé par tools/release/install_check.sh pour vérifier
+; qu'une archive de l'add-on s'installe et génère une planète.
+config_version=5
+
+[application]
+
+config/name="PG install check"
+run/main_scene="res://smoke.tscn"
+config/features=PackedStringArray("4.7", "Forward Plus")
+
+[autoload]
+
+PlanetGeneratorServiceRuntime="*res://addons/planet_generator/runtime/service/planet_generator_service_runtime.gd"
+
+[editor_plugins]
+
+enabled=PackedStringArray("res://addons/planet_generator/plugin.cfg")
+
+[rendering]
+
+renderer/rendering_method="forward_plus"
