@@ -550,3 +550,5 @@ GEN_PHASE_DETAIL,1 km² detail tiles,Tuiles de détail 1 km²,1-km²-Detailkache
 GEN_STEP_DETAIL,Writing 1 km² detail tiles,Écriture des tuiles de détail 1 km²,1-km²-Detailkacheln werden geschrieben
 GEN_PHASE_PREVIEW_EXPORT,Preview maps,Cartes d'aperçu,Vorschaukarten
 GEN_STEP_PREVIEW_EXPORT,Exporting preview maps,Export des cartes d'aperçu,Vorschaukarten werden exportiert
+ADVANCED_MODE,Advanced mode,Mode avancé,Erweiterter Modus
+ADVANCED_MODE_TOOLTIP,Show all detailed settings (hidden ones keep their default value),Afficher tous les réglages détaillés (les réglages masqués gardent leur valeur),Alle Detaileinstellungen anzeigen (ausgeblendete behalten ihren Wert)
