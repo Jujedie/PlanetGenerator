@@ -1,7 +1,7 @@
 # Page itch.io
 
 **Titre** : Planet Generator
-**Type** : Downloadable (Windows, Linux), gratuit
+**Type** : Downloadable (Windows, Linux x86_64, Linux ARM64), gratuit
 **Tagline** : Procedural planets on a real 1 km² grid, generated on your GPU.
 **Genre / Tags** : Tool, procedural generation, worldbuilding, Godot, maps, science
 
@@ -19,7 +19,7 @@ Planet Generator creates whole planets from a seed: terrestrial worlds (Earth-li
 - Pixel-art gas giants with zonal jets and long-lived vortices, down to 1 km² tiles on a Jupiter-sized planet.
 - Reloadable planet projects, export presets (Minimal to Development), batch generation.
 
-**Requirements** : a GPU and driver with Vulkan compute support. Windows 10+ or Linux x86_64.
+**Requirements** : a GPU and driver with Vulkan compute support. Windows 10+, Linux x86_64 or Linux ARM64.
 
 **Godot developers** : the generator is also a Godot 4.7 add-on (GitHub and Godot Asset Library) with a typed per-cell query API, on-demand planet cache and runtime clouds.
 

@@ -24,17 +24,17 @@ git tag -a v4.0.0 -m "Planet Generator 4.0.0"
 git push origin v4.0.0
 ```
 
-Le workflow crée une **release en brouillon** avec le standalone Windows et Linux, l'archive de l'add-on, `SHA256SUMS.txt` et les notes tirées du changelog. Relire le brouillon, puis cliquer sur *Publish release*.
+Le workflow crée une **release en brouillon** avec le standalone Windows, Linux x86_64 et Linux ARM64, l'archive de l'add-on, `SHA256SUMS.txt` et les notes tirées du changelog. Relire le brouillon, puis cliquer sur *Publish release*.
 
 ## 3. itch.io
 
 Une fois pour toutes :
 
-1. Créer la page du jeu sur itch.io (textes et captures proposés dans `tools/release/storefront/itch.md`). Type : *Downloadable*, canaux `windows` et `linux`.
+1. Créer la page du jeu sur itch.io (textes et captures proposés dans `tools/release/storefront/itch.md`). Type : *Downloadable*, canaux `windows`, `linux` et `linux-arm64`.
 2. Créer une clé d'API (itch.io → Settings → API keys) et l'ajouter comme **secret** du dépôt : `BUTLER_API_KEY`.
 3. Ajouter la **variable** du dépôt `ITCH_TARGET` = `utilisateur/nom-de-la-page` (par exemple `jujedie/planet-generator`).
 
-À chaque tag, le job `itch.io (butler)` pousse les canaux `windows` et `linux`. Sans la variable `ITCH_TARGET`, le job est sauté. Pousser à la main au besoin : `butler push dossier utilisateur/page:windows --userversion 4.0.0`.
+À chaque tag, le job `itch.io (butler)` pousse les canaux `windows`, `linux` et `linux-arm64`. Sans la variable `ITCH_TARGET`, le job est sauté. Pousser à la main au besoin : `butler push dossier utilisateur/page:windows --userversion 4.0.0`.
 
 ## 4. Godot Asset Library
 
@@ -48,4 +48,8 @@ Chaque nouvelle version : modifier l'asset (nouvelle version et nouvelle URL), l
 
 ## Contenu de l'archive de l'add-on
 
-`addons/planet_generator/` sans `tests/` (`export-ignore` dans `.gitattributes`), avec `LICENSE` et, dans `bin/`, `libpgnative.linux.x86_64.so`, `pgnative.windows.x86_64.dll` et `planet_generator_native.gdextension`. Pas de bibliothèque macOS : sur macOS, le générateur utilise le GDScript.
+`addons/planet_generator/` sans `tests/` (`export-ignore` dans `.gitattributes`), avec `LICENSE` et, dans `bin/`, `libpgnative.linux.x86_64.so`, `libpgnative.linux.arm64.so`, `pgnative.windows.x86_64.dll` et `planet_generator_native.gdextension`. Pas de bibliothèque macOS : sur macOS, le générateur utilise le GDScript.
+
+## Relancer une release (tag déplacé)
+
+Tant que le brouillon n'est pas publié, on peut déplacer le tag sur un commit plus récent (`git tag -fa vX.Y.Z <commit> -m ...` puis `git push --force origin vX.Y.Z`) : le workflow se relance et met à jour le brouillon existant (fichiers remplacés, notes réécrites). Une release publiée ne se déplace pas : on sort une nouvelle version.

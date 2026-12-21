@@ -19,7 +19,7 @@ Version 4.0.0 is the first release where the standalone application and the add-
 - **New runtime data**: `get_precipitation_mm_at()`, `get_wind_at()`, `get_seasonal_amplitude_at()`, `get_resources_at()`, `get_main_resource_at()`, `has_resource_at()`, `get_petroleum_at()`, 16-bit/EXR heightmaps (`load_heightmap_image()`).
 - **Five new CLIMATE parameters** and three active EROSION parameters (section 8); ten sliders that had no effect were retired.
 - **On-demand planets** (section 30): `PGPlanetDescriptor`, `PGPlanetCache`, 512×256 previews, 1 km² gas-giant tiles, runtime clouds (`PGCloudSimulator`).
-- **Optional native library** in `addons/planet_generator/bin/` (Windows and Linux x86_64): same results, faster CPU steps. `PG_DISABLE_NATIVE=1` forces GDScript.
+- **Optional native library** in `addons/planet_generator/bin/` (Windows, Linux x86_64 and Linux ARM64): same results, faster CPU steps. `PG_DISABLE_NATIVE=1` forces GDScript.
 - **Advanced mode** in the standalone interface: 36 of the 54 parameters are marked advanced (column *Advanced* in section 8). The add-on API is unaffected: every parameter stays available in templates.
 
 ---
@@ -33,7 +33,7 @@ Actual generation uses compute shaders through a local Godot `RenderingDevice`.
 - Use **Forward+** or **Mobile** for real generation.
 - Compatibility/OpenGL can load the addon and run non-GPU contract checks, but it cannot execute the compute generation pipeline.
 - No HTTP/TCP/UDP/WebSocket service is used. The API is direct GDScript.
-- Optional: the native library in `addons/planet_generator/bin/` (Windows and Linux x86_64). Without it the same results are computed in GDScript, more slowly (erosion: about 78 s instead of 2.5 s at 2507×1254).
+- Optional: the native library in `addons/planet_generator/bin/` (Windows, Linux x86_64 and Linux ARM64). Without it the same results are computed in GDScript, more slowly (erosion: about 78 s instead of 2.5 s at 2507×1254).
 
 ---
 
@@ -1009,7 +1009,7 @@ addon.6 could lose the authoritative climate texture before runtime-data export.
 - Compatibility/OpenGL cannot run compute generation.
 - `get_precipitation_at()` is a normalized climate proxy; use `get_precipitation_mm_at()` for mm/year.
 - Generation is serialized on one GPU worker. Timings measured so far come from a software Vulkan device (Mesa lavapipe); gains on a physical GPU have not been measured yet.
-- The native library ships for Windows and Linux x86_64 only; on other platforms the GDScript path runs (identical results, slower).
+- The native library ships for Windows, Linux x86_64 and Linux ARM64 only; on other platforms the GDScript path runs (identical results, slower).
 
 ---
 
