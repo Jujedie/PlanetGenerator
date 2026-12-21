@@ -1,0 +1,125 @@
+{
+  "_comment": "Invariants de plausibilité aujourd'hui violés. Le runner tools/run_tests.py tolère leur échec mais échoue si l'un d'eux se met à passer : le lot qui corrige un défaut retire son entrée de ce fichier dans la même PR.",
+  "known_failures": [
+    {
+      "id": "ocean_ratio.10",
+      "reason": "A1 : _percentage_to_threshold() borne la demande à 40-90 % et sa table de seuils ne suit pas la distribution réelle du bruit continental.",
+      "audit": "A1"
+    },
+    {
+      "id": "ocean_ratio.30",
+      "reason": "A1 : _percentage_to_threshold() borne la demande à 40-90 % et sa table de seuils ne suit pas la distribution réelle du bruit continental.",
+      "audit": "A1"
+    },
+    {
+      "id": "ocean_ratio.55",
+      "reason": "A1 : _percentage_to_threshold() borne la demande à 40-90 % et sa table de seuils ne suit pas la distribution réelle du bruit continental.",
+      "audit": "A1"
+    },
+    {
+      "id": "ocean_ratio.71",
+      "reason": "A1 : _percentage_to_threshold() borne la demande à 40-90 % et sa table de seuils ne suit pas la distribution réelle du bruit continental.",
+      "audit": "A1"
+    },
+    {
+      "id": "ocean_ratio.90",
+      "reason": "A1 : _percentage_to_threshold() borne la demande à 40-90 % et sa table de seuils ne suit pas la distribution réelle du bruit continental.",
+      "audit": "A1"
+    },
+    {
+      "id": "polar_ocean.below_sea_level_is_water",
+      "reason": "A3 : water_fill.glsl et HydrologySolver refusent l'eau sous -21 °C ; les fonds marins polaires deviennent des terres (Désert Polaire).",
+      "audit": "A3"
+    },
+    {
+      "id": "temperature.global_mean_matches_parameter",
+      "reason": "A2 : les shaders calculent une latitude linéaire en y alors que la grille est équivalente (y linéaire en sin(latitude)) ; les hautes latitudes sont surreprésentées et la moyenne globale tombe vers 2 °C pour 15 °C demandés.",
+      "audit": "A2"
+    },
+    {
+      "id": "temperature.earth_zonal_profile",
+      "reason": "A2 et R3 : latitude des shaders incohérente avec le contrat de grille et climat sans insolation ; tropiques trop froids d'environ 10 à 15 °C.",
+      "audit": "A2, R3"
+    },
+    {
+      "id": "hypsometry.mountain_world_high_land",
+      "reason": "R2 : relief sans orogenèse tectonique, altitude maximale d'environ 2600 m sur Mountain World.",
+      "audit": "R2"
+    },
+    {
+      "id": "hypsometry.earth_ocean_median_depth",
+      "reason": "R2 : plancher océanique trop peu profond (médiane vers -2250 m, environ -3700 m sur Terre).",
+      "audit": "R2"
+    },
+    {
+      "id": "sensitivity.terran.erosion_iterations",
+      "reason": "A4 : run_erosion_phase() force erosion_rate et deposition_rate à 0 ; aucune carte exportée ne dépend de ce curseur.",
+      "audit": "A4"
+    },
+    {
+      "id": "sensitivity.terran.erosion_rate",
+      "reason": "A4 : run_erosion_phase() force erosion_rate et deposition_rate à 0 ; aucune carte exportée ne dépend de ce curseur.",
+      "audit": "A4"
+    },
+    {
+      "id": "sensitivity.terran.deposition_rate",
+      "reason": "A4 : run_erosion_phase() force erosion_rate et deposition_rate à 0 ; aucune carte exportée ne dépend de ce curseur.",
+      "audit": "A4"
+    },
+    {
+      "id": "sensitivity.terran.capacity_multiplier",
+      "reason": "A4 : run_erosion_phase() force erosion_rate et deposition_rate à 0 ; aucune carte exportée ne dépend de ce curseur.",
+      "audit": "A4"
+    },
+    {
+      "id": "sensitivity.terran.rain_rate",
+      "reason": "A4 : run_erosion_phase() force erosion_rate et deposition_rate à 0 ; aucune carte exportée ne dépend de ce curseur.",
+      "audit": "A4"
+    },
+    {
+      "id": "sensitivity.terran.flow_rate",
+      "reason": "A4 : run_erosion_phase() force erosion_rate et deposition_rate à 0 ; aucune carte exportée ne dépend de ce curseur.",
+      "audit": "A4"
+    },
+    {
+      "id": "sensitivity.terran.planet_density",
+      "reason": "A4 : la densité ne sert qu'à la gravité de la phase d'érosion désactivée.",
+      "audit": "A4"
+    },
+    {
+      "id": "sensitivity.terran.flux_iterations",
+      "reason": "A4 : l'accumulation de flux de la phase d'érosion n'est plus lue ; les rivières viennent du solveur Priority-Flood.",
+      "audit": "A4"
+    },
+    {
+      "id": "sensitivity.terran.base_flux",
+      "reason": "A4 : l'accumulation de flux de la phase d'érosion n'est plus lue ; les rivières viennent du solveur Priority-Flood.",
+      "audit": "A4"
+    },
+    {
+      "id": "sensitivity.terran.propagation_rate",
+      "reason": "A4 : l'accumulation de flux de la phase d'érosion n'est plus lue ; les rivières viennent du solveur Priority-Flood.",
+      "audit": "A4"
+    },
+    {
+      "id": "sensitivity.terran.max_crust_age",
+      "reason": "À analyser : âge maximal de croûte sans effet mesurable sur l'altitude à 752×376 (borne ou saturation probable dans la phase crust_age).",
+      "audit": "nouveau"
+    },
+    {
+      "id": "sensitivity.terran.freshwater_max_size",
+      "reason": "À analyser : transmis au solveur hydrologique via saltwater_min_size, mais sans effet mesurable à 752×376 (aucune masse d'eau entre 500 et 1000 cellules avec la graine de test, ou seuil inopérant).",
+      "audit": "nouveau"
+    },
+    {
+      "id": "sensitivity.terran.region_budget_variation",
+      "reason": "À analyser : variation de budget des régions sans effet sur region_map.",
+      "audit": "nouveau"
+    },
+    {
+      "id": "sensitivity.terran.petrole_deposit_size",
+      "reason": "À analyser : taille des gisements de pétrole sans effet sur la couche petrole.",
+      "audit": "nouveau"
+    }
+  ]
+}

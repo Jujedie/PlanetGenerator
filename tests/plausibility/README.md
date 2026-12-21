@@ -1,0 +1,39 @@
+# Tests de plausibilité
+
+Ces scènes vérifient que les planètes générées respectent des invariants physiques et que chaque paramètre exposé a un effet réel. Elles ne comparent jamais à des empreintes figées : un lot qui modifie volontairement les sorties n'a rien à régénérer.
+
+## Lancer
+
+```bash
+python3 tools/run_tests.py tools/ci/godot_xvfb.sh                  # suite complète
+python3 tools/run_tests.py tools/ci/godot_xvfb.sh --filter plausibility
+```
+
+Sous Linux sans GPU, `tools/ci/godot_xvfb.sh` lance Godot sous Xvfb avec le pilote Vulkan logiciel de Mesa (`apt-get install mesa-vulkan-drivers xvfb`). `GODOT_BIN` désigne l'exécutable Godot. Sous Windows ou avec un vrai GPU, passer directement le chemin de Godot.
+
+## Protocole
+
+Chaque scène imprime une ligne `PLAUSIBILITY_CHECK {json}` par contrôle (`id`, `ok`, `measured`, `expected`, `detail`) et quitte avec le code 0 dès que la mesure a pu être faite, même si des contrôles échouent. Le code 1 signale une mesure impossible (pas de `RenderingDevice`, orchestrateur non initialisé).
+
+`tools/run_tests.py` confronte ensuite les contrôles à `known_failures.json` :
+
+| Contrôle | Listé dans `known_failures.json` | Résultat CI |
+|---|---|---|
+| réussi | non | vert |
+| échoué | oui | vert (échec connu) |
+| échoué | non | rouge (régression) |
+| réussi | oui | rouge : retirer l'entrée dans la même PR |
+
+Le lot qui corrige un défaut retire donc lui-même son entrée.
+
+## Scènes
+
+| Scène | Contrôles | Défauts de l'audit |
+|---|---|---|
+| `ocean_ratio` | océan obtenu à ±1 point du demandé pour 10, 30, 55, 71 et 90 % | A1 |
+| `polar_ocean` | au plus 1 % des cellules sous le niveau de la mer classées terre | A3 |
+| `temperature_latitude` | décroissance équateur → pôles en latitude réelle, moyenne globale = `avg_temperature` ± 2 °C, profil zonal terrestre | A2, R3 |
+| `hypsometry` | terres au-dessus de 3000 m sur Mountain World, profondeur médiane de l'océan terrestre | R2 |
+| `parameter_sensitivity` | déterminisme sur deux exécutions ; chaque curseur du schéma modifie au moins une couche exportée | A4, Q5 |
+
+Toutes les mesures se font à 752×376 : rayon 150 km et cellules fixes de 100 ha (1 km²). La grille est équivalente (contrat de Lambert) : une part de cellules est une part de surface, et la latitude réelle d'une ligne vient de `PlanetGridContract.global_cell_to_world()`.
