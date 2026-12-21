@@ -103,7 +103,7 @@ func run(params: Dictionary, w: int, h: int) -> void:
 	}
 	
 	# Histogramme du bruit continental (set 2). Toujours lié, car le shader le
-	# déclare ; il n'est rempli que par la passe pass_mode = 1.
+	# déclare ; il n'est rempli que par les passes pass_mode = 1 et 2.
 	var noise_histogram := ctx.rd.storage_buffer_create(NOISE_HISTOGRAM_BINS * 4, _zeroed_bytes(NOISE_HISTOGRAM_BINS * 4))
 	var histogram_uniform := RDUniform.new()
 	histogram_uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER
@@ -123,7 +123,25 @@ func run(params: Dictionary, w: int, h: int) -> void:
 	var shelf_threshold: float = ocean_threshold
 	var slope_threshold: float = ocean_threshold
 	if ocean_cells > 0:
+		# 1a. Côte grossière (sans détail fractal) : elle borne le détail de
+		#     côte (pas de cuvettes marines loin à l'intérieur des terres). Le
+		#     shader n'y compte qu'une cellule sur 16 : ce seuil n'a pas besoin
+		#     d'être exact, le ratio est fixé par la passe 1b.
 		if not _dispatch_base_elevation(ubo_values, Vector3(0.0, 0.0, 0.0), 1.0, histogram_set, groups_x, groups_y):
+			_release([histogram_set, noise_histogram])
+			return
+		var coarse_counts := ctx.gpu.read_buffer(noise_histogram, 0, 0, "ocean_ratio_coarse_histogram").to_int32_array()
+		var sampled := 0
+		for n in coarse_counts:
+			sampled += n
+		var sampled_ocean := int(round(float(sampled) * float(ocean_cells) / float(cell_count)))
+		if ocean_cells >= cell_count:
+			ubo_values["coarse_threshold"] = NOISE_HISTOGRAM_MAX + 1.0
+		else:
+			ubo_values["coarse_threshold"] = value_below_count(coarse_counts, sampled_ocean, NOISE_HISTOGRAM_MIN, NOISE_HISTOGRAM_MAX)
+		ctx.rd.buffer_update(noise_histogram, 0, NOISE_HISTOGRAM_BINS * 4, _zeroed_bytes(NOISE_HISTOGRAM_BINS * 4))
+		# 1b. Champ complet, avec le détail de côte.
+		if not _dispatch_base_elevation(ubo_values, Vector3(0.0, 0.0, 0.0), 2.0, histogram_set, groups_x, groups_y):
 			_release([histogram_set, noise_histogram])
 			return
 		var noise_counts := ctx.gpu.read_buffer(noise_histogram, 0, 0, "ocean_ratio_noise_histogram").to_int32_array()
@@ -166,8 +184,9 @@ func run(params: Dictionary, w: int, h: int) -> void:
 	print("[Orchestrator] ✅ Phase 0 : Topographie de base générée")
 
 
-## Une exécution de base_elevation.glsl. pass_mode = 1 ne fait que remplir
-## l'histogramme du bruit continental.
+## Une exécution de base_elevation.glsl. pass_mode = 1 remplit l'histogramme
+## du champ de croûte grossier, pass_mode = 2 celui du champ complet (avec le
+## détail fractal de la côte) ; 0 génère le relief.
 func _dispatch_base_elevation(v: Dictionary, thresholds: Vector3, pass_mode: float,
 		histogram_set: RID, groups_x: int, groups_y: int) -> bool:
 	# Structure alignée std140 (80 bytes) :
@@ -176,7 +195,7 @@ func _dispatch_base_elevation(v: Dictionary, thresholds: Vector3, pass_mode: flo
 	# - float planet_radius_km ; uint active_plate_count
 	# - float feature_frequency_scale, chain_width_km
 	# - float shelf_threshold, slope_threshold, max_elevation_m, max_depth_m
-	# - float tectonic_rate, padding x3
+	# - float tectonic_rate, coarse_threshold, padding x2
 	var buffer_bytes = PackedByteArray()
 	buffer_bytes.resize(80)
 	buffer_bytes.fill(0)
@@ -197,6 +216,7 @@ func _dispatch_base_elevation(v: Dictionary, thresholds: Vector3, pass_mode: flo
 	buffer_bytes.encode_float(56, float(v["max_elevation_m"]))
 	buffer_bytes.encode_float(60, float(v["max_depth_m"]))
 	buffer_bytes.encode_float(64, float(v["tectonic_rate"]))
+	buffer_bytes.encode_float(68, float(v.get("coarse_threshold", NOISE_HISTOGRAM_MIN - 1.0)))
 	
 	var param_buffer = ctx.rd.uniform_buffer_create(buffer_bytes.size(), buffer_bytes)
 	if not param_buffer.is_valid():

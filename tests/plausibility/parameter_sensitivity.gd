@@ -23,8 +23,13 @@ const FAMILIES := [
 ## dans aucune carte exportée et ne compte donc pas comme un effet.
 const INTERNAL_LAYERS := ["geo.state"]
 ## Valeurs de test explicites lorsque la règle générale ne convient pas.
+## max_crust_age est un plafond : le relever n'a d'effet que si une croûte
+## dépasse l'âge par défaut (200 Ma), ce qui dépend de la géographie tirée
+## (dorsales proches partout : âge maximal 193 Ma sur la graine de test). Un
+## plafond abaissé modifie toujours les fonds anciens.
 const VALUE_OVERRIDES := {
 	"planet_density": 10.0,
+	"max_crust_age": 100.0,
 }
 ## Curseurs testés sur une autre famille que celle de leur catégorie, avec le
 ## contexte où leur effet existe. La densité ne fixe que la gravité, qui ne
