@@ -4,15 +4,18 @@
 #include "res://addons/planet_generator/runtime/shaders/common/planet_geometry.glslinc"
 
 // ============================================================================
-// GAS GIANT DYE INIT — colorant initial (bandes de couleur) avant advection
+// GAS GIANT DYE INIT — colorant initial (zones et ceintures) avant advection
 // ============================================================================
-// Peint les bandes de couleur de base, AVANT tout écoulement. Ce "colorant"
-// sera ensuite étiré/tourbillonné par gas_giant_advect.glsl le long du champ
-// de vélocité calculé dans gas_giant_velocity_init.glsl.
+// Peint les zones claires et ceintures sombres calées sur les jets (table
+// zonale calculée par gas_giant_phase.gd), ainsi que les vortex longue durée,
+// AVANT tout écoulement. Ce colorant est ensuite étiré/tourbillonné par
+// gas_giant_advect.glsl le long du champ de gas_giant_velocity_init.glsl.
 //
-// La sélection d'une famille de couleurs cohérente est une fonction pure du
-// seed. Les familles ne sont pas croisées : un mélange arbitraire de teintes
-// chaudes et violettes produisait parfois des palettes rose néon.
+// La palette (zone, ceinture, accent, brume) est choisie côté CPU d'après la
+// température moyenne ; la graine ne fait que nuancer chaque bande. Les
+// teintes de bande dépendent de l'indice de bande compté depuis l'équateur :
+// elles sont donc les mêmes dans les deux hémisphères, à une petite
+// variation près.
 //
 // Sortie :
 // - dye_texture (RGBA32F) : RGB = couleur initiale, A = densité (1.0)
@@ -26,14 +29,40 @@ layout(set = 1, binding = 0, std140) uniform DyeParams {
     uint seed;
     uint width;
     uint height;
-    uint num_bands;
+    uint vortex_count;
     float cylinder_radius;
     float avg_temperature;
+    float band_count;
+    float padding0;
+    float polar_lat_n;
+    float polar_lat_s;
     float padding1;
     float padding2;
+    vec4 zone_color;
+    vec4 belt_color;
+    vec4 accent_color;
+    vec4 haze_color;
 } params;
 
-const float PI = 3.14159265359;
+layout(set = 1, binding = 1, std430) readonly buffer JetProfile {
+    vec4 profile[];
+};
+
+struct Vortex {
+    vec4 a;
+    vec4 b;
+};
+layout(set = 1, binding = 2, std430) readonly buffer Vortices {
+    Vortex vortices[];
+};
+
+const float PROFILE_STEP_DEG = 0.25;
+const int PROFILE_SIZE = 721;
+
+const int VORTEX_GREAT_SPOT = 0;
+const int VORTEX_WHITE_OVAL = 1;
+const int VORTEX_BARGE = 2;
+const int VORTEX_POLAR = 3;
 
 // ============================================================================
 // BRUIT
@@ -94,28 +123,21 @@ float fbm(vec3 p, int octaves, float persistence, float lacunarity, uint s) {
     return value / max_value;
 }
 
-// ============================================================================
-// PALETTES (doivent rester identiques à gas_giant_final.glsl)
-// ============================================================================
+// Coordonnées de bruit sans couture, étirées d'est en ouest.
+vec3 zonalNoisePoint(float lon, float lat, float stretch) {
+    float c = cos(lat);
+    return vec3(c * cos(lon) / stretch, c * sin(lon) / stretch, lat);
+}
 
-const vec3 SCHEME_0[8] = vec3[8](vec3(0.82,0.68,0.50),vec3(0.76,0.52,0.32),vec3(0.90,0.78,0.62),vec3(0.70,0.45,0.28),vec3(0.85,0.72,0.55),vec3(0.60,0.38,0.22),vec3(0.92,0.85,0.72),vec3(0.75,0.55,0.35));
-const vec3 SCHEME_1[8] = vec3[8](vec3(0.15,0.30,0.62),vec3(0.22,0.40,0.72),vec3(0.30,0.50,0.80),vec3(0.12,0.25,0.55),vec3(0.25,0.42,0.70),vec3(0.18,0.35,0.65),vec3(0.35,0.55,0.82),vec3(0.20,0.38,0.68));
-const vec3 SCHEME_2[8] = vec3[8](vec3(0.85,0.78,0.55),vec3(0.75,0.68,0.42),vec3(0.92,0.85,0.65),vec3(0.68,0.60,0.38),vec3(0.80,0.72,0.50),vec3(0.72,0.62,0.40),vec3(0.88,0.82,0.60),vec3(0.78,0.70,0.48));
-const vec3 SCHEME_3[8] = vec3[8](vec3(0.40,0.72,0.70),vec3(0.30,0.62,0.60),vec3(0.50,0.78,0.75),vec3(0.25,0.55,0.55),vec3(0.45,0.70,0.68),vec3(0.35,0.65,0.62),vec3(0.55,0.80,0.78),vec3(0.32,0.60,0.58));
-const vec3 SCHEME_4[8] = vec3[8](vec3(0.72,0.38,0.25),vec3(0.62,0.30,0.18),vec3(0.80,0.50,0.35),vec3(0.55,0.25,0.15),vec3(0.75,0.42,0.28),vec3(0.58,0.28,0.16),vec3(0.85,0.55,0.40),vec3(0.65,0.35,0.22));
-const vec3 SCHEME_5[8] = vec3[8](vec3(0.55,0.45,0.70),vec3(0.45,0.35,0.62),vec3(0.65,0.55,0.78),vec3(0.40,0.30,0.58),vec3(0.58,0.48,0.72),vec3(0.48,0.38,0.65),vec3(0.70,0.60,0.82),vec3(0.52,0.42,0.68));
+vec4 profileAt(float lat_rad) {
+    float f = clamp((degrees(lat_rad) + 90.0) / PROFILE_STEP_DEG, 0.0, float(PROFILE_SIZE - 1));
+    int i0 = int(floor(f));
+    int i1 = min(i0 + 1, PROFILE_SIZE - 1);
+    return mix(profile[i0], profile[i1], f - float(i0));
+}
 
-vec3 getSchemeColor(uint scheme, int band_index) {
-    int idx = band_index % 8;
-    switch (scheme) {
-        case 0u: return SCHEME_0[idx];
-        case 1u: return SCHEME_1[idx];
-        case 2u: return SCHEME_2[idx];
-        case 3u: return SCHEME_3[idx];
-        case 4u: return SCHEME_4[idx];
-        case 5u: return SCHEME_5[idx];
-        default: return SCHEME_0[idx];
-    }
+float luminance(vec3 c) {
+    return dot(c, vec3(0.2126, 0.7152, 0.0722));
 }
 
 // ============================================================================
@@ -128,37 +150,74 @@ void main() {
     int h = int(params.height);
     if (pos.x >= w || pos.y >= h) return;
 
-    // Latitude réelle normalisée [-1, 1] (contrat de grille équivalente)
-    float lat = pg_cell_latitude_norm(pos, params.width, params.height);
+    float lat = pg_cell_latitude(pos, params.width, params.height);
+    float lon = pg_cell_longitude(pos, params.width, params.height);
+    float cos_lat = max(cos(lat), PG_MIN_COS_LAT);
+    float R = params.cylinder_radius;
+    float scale = clamp(params.band_count / 12.0, 0.4, 2.2);
 
-    vec3 cyl = pg_cell_sphere_point(pos, params.width, params.height, params.cylinder_radius);
-    float base_freq = 1.4 / params.cylinder_radius;
+    // Bords de bandes légèrement ondulés (avant même l'advection) : décalage
+    // de latitude lent, d'environ 15 % de la largeur d'une bande.
+    float band_width = radians(65.0) / max(params.band_count, 1.0);
+    float wobble = fbm(zonalNoisePoint(lon, lat, 3.0) * 4.0 * scale + vec3(3.1, 7.7, 1.3), 3, 0.5, 2.0, params.seed + 9000u);
+    float lat_j = lat + (wobble - 0.5) * 0.30 * band_width;
+    vec4 prof = profileAt(lat_j);
 
-    // Une seule famille atmosphérique par planète. La variation de luminosité
-    // reste modérée afin de conserver des couleurs de nuages plausibles.
-    const uint NUM_SCHEMES = 6u;
-    uint scheme_hash = hash(params.seed + 77777u);
-    uint scheme = scheme_hash % NUM_SCHEMES;
-    float palette_exposure = mix(0.90, 1.02, hashFloat(params.seed + 88888u));
+    // --- Zones / ceintures ---------------------------------------------------
+    float z = clamp(prof.y, -1.2, 1.2);
+    vec3 zone = params.zone_color.rgb;
+    vec3 belt = params.belt_color.rgb;
+    vec3 color = mix(belt, zone, clamp(0.5 + 0.5 * z, 0.0, 1.0));
 
-    // Largeur de bande légèrement modulée pour éviter la répétition parfaite
-    float width_noise = fbm(cyl * base_freq * 0.15, 3, 0.5, 2.0, params.seed + 9000u);
-    float band_freq_mod = float(params.num_bands) * PI * (0.85 + 0.3 * width_noise);
+    // Nuance propre à chaque bande, identique au Nord et au Sud (indice compté
+    // depuis l'équateur), plus une petite part propre à l'hémisphère.
+    uint band = uint(max(prof.z + 0.5, 0.0));
+    uint hemi = lat_j >= 0.0 ? 1u : 2u;
+    float shade = hashFloat(hash3(params.seed + 4242u, band, 0u)) - 0.5;
+    float shade_h = hashFloat(hash3(params.seed + 4243u, band, hemi)) - 0.5;
+    color *= 1.0 + 0.10 * shade + 0.04 * shade_h;
+    // Certaines ceintures tirent vers la teinte d'accent (ceintures rousses de
+    // Jupiter), la zone équatoriale en reçoit un léger voile.
+    bool is_belt = (band % 2u) == 1u;
+    float accent_pick = hashFloat(hash3(params.seed + 4244u, band, 0u));
+    float accent_mix = is_belt ? (accent_pick < 0.4 ? 0.30 : 0.08) : (band == 0u ? 0.12 : 0.0);
+    vec3 accent_tinted = params.accent_color.rgb / max(luminance(params.accent_color.rgb), 0.05) * luminance(color);
+    color = mix(color, accent_tinted, accent_mix);
 
-    float band_value = sin(lat * band_freq_mod);
-    float band_continuous = (lat + 1.0) * 0.5 * float(params.num_bands);
-    int band_index_a = int(floor(band_continuous)) % int(params.num_bands);
-    int band_index_b = (band_index_a + 1) % int(params.num_bands);
+    // Fines stries zonales : c'est ce grain que l'advection étire en filaments.
+    float grain = fbm(zonalNoisePoint(lon, lat, 4.0) * 60.0 * scale, 3, 0.5, 2.0, params.seed + 6000u);
+    float streak = fbm(zonalNoisePoint(lon, lat, 8.0) * 140.0 * scale, 2, 0.5, 2.0, params.seed + 6100u);
+    color += vec3((grain - 0.5) * 0.06 + (streak - 0.5) * 0.04);
 
-    vec3 color_a = getSchemeColor(scheme, band_index_a);
-    vec3 color_b = getSchemeColor(scheme, band_index_b);
-    float blend = smoothstep(-0.3, 0.3, band_value);
-    vec3 color = mix(color_a, color_b, blend) * palette_exposure;
-
-    // Petit grain de texture initial : c'est ce grain que l'advection va
-    // étirer en filaments cohérents au fil des itérations.
-    float grain = fbm(cyl * base_freq * 5.0, 3, 0.5, 2.0, params.seed + 6000u);
-    color += vec3((grain - 0.5) * 0.045);
+    // --- Vortex longue durée -------------------------------------------------
+    for (uint i = 0u; i < params.vortex_count; i++) {
+        Vortex vx = vortices[i];
+        float dlon = mod(lon - vx.a.x + PG_PI, PG_TAU) - PG_PI;
+        float dx = dlon * cos_lat;
+        float dy = lat - vx.a.y;
+        float r2 = dx * dx / (vx.a.z * vx.a.z) + dy * dy / (vx.a.w * vx.a.w);
+        if (r2 > 12.0) continue;
+        float G = exp(-r2);
+        float core = smoothstep(0.30, 0.60, G);
+        int kind = int(vx.b.y + 0.5);
+        vec3 vortex_color;
+        if (kind == VORTEX_GREAT_SPOT) {
+            vortex_color = params.accent_color.rgb;
+            // Anneau clair autour de la tache (« Red Spot Hollow »).
+            float collar = smoothstep(0.08, 0.22, G) * (1.0 - smoothstep(0.22, 0.40, G));
+            color = mix(color, mix(zone, vec3(0.95), 0.25), collar * 0.55);
+        } else if (kind == VORTEX_WHITE_OVAL) {
+            vortex_color = mix(zone, vec3(0.96), 0.55);
+        } else if (kind == VORTEX_BARGE) {
+            vortex_color = mix(belt * 0.70, params.accent_color.rgb * 0.6, 0.35);
+        } else {
+            vortex_color = vx.b.w > 0.0 ? mix(params.haze_color.rgb, zone, 0.45) : params.haze_color.rgb * 0.82;
+        }
+        // Structure interne : spirale légère (la rotation l'enroule ensuite).
+        float swirl = fbm(vec3(dx / vx.a.z, dy / vx.a.w, float(i)) * 2.5, 3, 0.5, 2.0, params.seed + 7000u + i);
+        vortex_color *= 0.92 + 0.16 * swirl;
+        color = mix(color, vortex_color, core);
+    }
 
     imageStore(dye_texture, pos, vec4(clamp(color, 0.02, 0.92), 1.0));
 }

@@ -1,5 +1,17 @@
 # Planet Generator Addon — Changelog
 
+## Non publié — lot L13 (rendu de la carte finale et géantes gazeuses)
+- `final_map` : relief ombré en pentes physiques (m/m, taille réelle des cellules et rayon réel, plus aucun pas relatif à la largeur de l'image), ombrage multidirectionnel à quatre azimuts pondérés, occlusion ambiante légère, ombrage bathymétrique qui s'efface avec la profondeur.
+- Petites cuvettes inondées (moins d'environ 40 km², audit V3) rendues en zones humides ; lacs d'eau douce plus sombres que les hauts-fonds côtiers. La donnée `water_mask` est inchangée.
+- Terres polaires froides et sèches en gravier gris (désert polaire) au lieu d'un sable beige ; calotte de glace terrestre dès -6/-15 °C.
+- Nouveau contrat d'éclairage partagé `runtime/shaders/common/surface_lighting.glslinc` (soleil nord-ouest 45°, ombre portée des nuages, composition) et `PGSurfaceCompositor` (`final_composite_clouds.glsl`) : compose `final_map` avec une couche de nuages RGBA8 en alpha droit et leurs ombres. Prévu pour les nuages au runtime (lot L17).
+- Géantes gazeuses : jets zonaux symétriques dont le nombre suit l'échelle de Rhines (rotation `rotation_period_hours`, rayon), vortex durables (grand anticyclone, ovales blancs) tournant selon l'hémisphère, régime polaire distinct, palette pilotée par `avg_temperature`.
+
+## Non publié — lot L13 (export de la hauteur)
+- Presets `complete`/`development` (or `custom` keys `heightmap_16`, `heightmap_exr`) export the surface elevation as `heightmaps/heightmap_16.png` (16-bit greyscale, quantized with `heightmaps/heightmap_16.json`, ≤ 0.5 m error) and `heightmaps/heightmap.exr` (float32 metres). Never for gas giants.
+- `PlanetGenerationResult.has_heightmap()`, `get_heightmap_paths()`, `get_heightmap_metadata()`, `load_heightmap_image()`; capability `heightmap_export`.
+- New `PGHeightmapCodec` (16-bit PNG encoder/decoder; Godot's `Image` only handles 8-bit PNG).
+
 ## Non publié — lot L8 (grands rayons à cellule fixe de 1 km²)
 - Planet radius now goes up to 12 742 km (twice the Earth). A cell always covers 1 km², so the grid follows the radius (Earth: 31 939 × 15 970 cells).
 - Beyond the monolithic envelope (~1630 km), generation is tiled: the unchanged monolithic pipeline runs on a grid k times coarser (Mars k=3, Earth k=6), then 2048² tiles of 1 km² cells are derived on the GPU (`tiled_detail_*.glsl`) and stored on disk. Ocean ratio exact via a global height histogram, sink-free D8 drainage that follows the coarse drainage tree, results independent of the tile size.

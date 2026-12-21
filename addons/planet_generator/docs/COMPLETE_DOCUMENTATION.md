@@ -457,7 +457,7 @@ spec.export_preset = "complete"
 | --- | --- |
 | `minimal` | `final_map`, `cartographic`, `eaux_map`, `river_map`, `biome_colored`; no resources/debug. |
 | `standard` | Normal user-facing maps; no resource maps and no debug-only layers. |
-| `complete` | Normal/gameplay maps **plus resource maps**; debug-only layers excluded. |
+| `complete` | Normal/gameplay maps **plus resource maps** and the raw heightmap (`heightmaps/heightmap_16.png` + `.json`, `heightmaps/heightmap.exr`; see API_AND_INSTALL.md); debug-only layers excluded. |
 | `development` | All outputs including debug/diagnostic layers. |
 | `custom` | Only `export_enabled_keys` plus mandatory metadata. |
 | `auto` | Resolves from `runtime_profile`. |

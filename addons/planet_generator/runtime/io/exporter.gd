@@ -37,6 +37,11 @@ const _ADMIN_COLOR_ROW_STRIDE := 32
 const _ADMIN_MOMENT_SCALE := 1024
 const _ADMIN_EXTRACT_MAX_RETRIES := 3
 
+# Lot L13 : noms des fichiers de hauteur brute (sous PGExportCatalog.HEIGHTMAP_DIR).
+const HEIGHTMAP_16_FILE := "heightmap_16.png"
+const HEIGHTMAP_16_METADATA_FILE := "heightmap_16.json"
+const HEIGHTMAP_EXR_FILE := "heightmap.exr"
+
 const _CACHEABLE_EXPORT_TEXTURES := {
 	"geo": true,
 	"river_biome_id": true,
@@ -321,6 +326,16 @@ func export_maps(gpu : PGGPUContext, output_dir: String, generation_params: Dict
 		var empty_water_result := _export_empty_water_map(output_dir, width, height)
 		for key in empty_water_result.keys():
 			exported_files[key] = empty_water_result[key]
+	if _abort_export_if_cancelled(export_started_usec):
+		return exported_files
+
+	# === HAUTEUR BRUTE (lot L13) : heightmap_16.png + JSON, heightmap.exr ===
+	if bool(_export_stage_plan.get("heightmap", false)):
+		stage_started = Time.get_ticks_usec()
+		var heightmap_result := _export_heightmaps(gpu, output_dir, width, height)
+		for key in heightmap_result.keys():
+			exported_files[key] = heightmap_result[key]
+		_record_stage("heightmap", stage_started)
 	if _abort_export_if_cancelled(export_started_usec):
 		return exported_files
 
@@ -612,6 +627,13 @@ func _build_export_stage_plan(output_dir: String) -> Dictionary:
 		"grid": _output_requested(output_dir, "grid_overlay", "grid_overlay.png"),
 		"final_map": _output_requested(output_dir, "final_map", "final_map.png"),
 		"resources": _resource_outputs_requested(output_dir),
+		# Lot L13 : hauteur brute (PNG 16 bits + JSON, EXR float32). Retenue par
+		# les presets Complete/Development (ou Custom), jamais pour une géante
+		# gazeuse (_output_requested ne garde que final_map pour ce type).
+		"heightmap": _any_output_requested(output_dir, [
+			[PGExportCatalog.HEIGHTMAP_16_KEY, HEIGHTMAP_16_FILE],
+			[PGExportCatalog.HEIGHTMAP_EXR_KEY, HEIGHTMAP_EXR_FILE],
+		]),
 	}
 	return plan
 
@@ -630,8 +652,11 @@ func _prune_unrequested_known_outputs(output_dir: String) -> void:
 		["Bassins", "bassin_map.png"], ["Océans", "ocean_map.png"],
 		["biome_colored", "biome_map.png"], ["cartographic", "cartographic_map.png"],
 		["grid_overlay", "grid_overlay.png"], ["final_map", "final_map.png"],
+		[PGExportCatalog.HEIGHTMAP_16_KEY, HEIGHTMAP_16_FILE],
+		[PGExportCatalog.HEIGHTMAP_16_METADATA_KEY, HEIGHTMAP_16_METADATA_FILE],
+		[PGExportCatalog.HEIGHTMAP_EXR_KEY, HEIGHTMAP_EXR_FILE],
 	]
-	var candidate_folders := ["", "maps", "overlays", "debug"]
+	var candidate_folders := ["", "maps", "overlays", "debug", PGExportCatalog.HEIGHTMAP_DIR]
 	for output in known_outputs:
 		var key := str(output[0])
 		var filename := str(output[1])
@@ -2032,6 +2057,88 @@ func _export_topographie_maps(gpu: PGGPUContext, output_dir: String,
 			result[keys[i]] = paths[i]
 		else:
 			push_error("[Exporter] ❌ Failed to queue %s: %d" % [paths[i], err])
+	return result
+
+
+## Lot L13 : exporte la hauteur de surface (geo.r, mètres, datum absolu) en
+## PNG gris 16 bits quantifié + JSON compagnon et en EXR float32. Les fichiers
+## vont directement dans `heightmaps/` (catégorie du catalogue) pour que le PNG
+## et son JSON restent côte à côte. Écriture synchrone : le PNG 16 bits est
+## encodé par PGHeightmapCodec (Godot n'écrit que du PNG 8 bits), pas par la
+## file de travailleurs Image.save_png.
+func _export_heightmaps(gpu: PGGPUContext, output_dir: String,
+		width: int, height: int) -> Dictionary:
+	var result := {}
+	var want_png := _output_requested(
+		output_dir, PGExportCatalog.HEIGHTMAP_16_KEY, HEIGHTMAP_16_FILE
+	)
+	var want_exr := _output_requested(
+		output_dir, PGExportCatalog.HEIGHTMAP_EXR_KEY, HEIGHTMAP_EXR_FILE
+	)
+	if not want_png and not want_exr:
+		return result
+	var geo_data := _read_texture(gpu, "geo")
+	if geo_data.size() != width * height * 16:
+		push_error("[Exporter] ❌ Heightmap export: geo size mismatch (%d bytes)" % geo_data.size())
+		return result
+	var heightmap_dir := output_dir.path_join(PGExportCatalog.HEIGHTMAP_DIR)
+	DirAccess.make_dir_recursive_absolute(heightmap_dir)
+	var png_path := heightmap_dir.path_join(HEIGHTMAP_16_FILE)
+	var json_path := heightmap_dir.path_join(HEIGHTMAP_16_METADATA_FILE)
+	var exr_path := heightmap_dir.path_join(HEIGHTMAP_EXR_FILE)
+
+	var exr_written := false
+	if want_exr:
+		var exr_started := Time.get_ticks_usec()
+		PGFileChecksumCache.invalidate(exr_path)
+		var height_image := PGHeightmapCodec.image_from_rgba32f(geo_data, width, height)
+		var exr_error := PGHeightmapCodec.save_exr(height_image, exr_path)
+		if exr_error == OK:
+			result[PGExportCatalog.HEIGHTMAP_EXR_KEY] = exr_path
+			exr_written = true
+		else:
+			# ERR_UNAVAILABLE : modèle d'export sans TinyEXR, ou image trop petite.
+			# Le PNG 16 bits reste la sortie de hauteur portable.
+			push_warning("[Exporter] heightmap.exr not written (error %d); heightmap_16.png remains available" % exr_error)
+			if FileAccess.file_exists(exr_path):
+				DirAccess.remove_absolute(exr_path)
+		last_metrics["heightmap_exr_ms"] = float(Time.get_ticks_usec() - exr_started) / 1000.0
+
+	if want_png:
+		var png_started := Time.get_ticks_usec()
+		var encoded := PGHeightmapCodec.encode_png16(geo_data.to_float32_array(), 4, width, height)
+		if not bool(encoded.get("ok", false)):
+			push_error("[Exporter] ❌ Heightmap 16-bit encoding failed: " + str(encoded.get("reason", "")))
+			return result
+		PGFileChecksumCache.invalidate(png_path)
+		PGFileChecksumCache.invalidate(json_path)
+		var png_file := FileAccess.open(png_path, FileAccess.WRITE)
+		if png_file == null:
+			push_error("[Exporter] ❌ Cannot write " + png_path)
+			return result
+		png_file.store_buffer(encoded["png"])
+		png_file.close()
+		var metadata: Dictionary = encoded["metadata"]
+		metadata["png_file"] = HEIGHTMAP_16_FILE
+		metadata["exr_file"] = HEIGHTMAP_EXR_FILE if exr_written else ""
+		metadata["source"] = "geo.r surface elevation"
+		metadata["units"] = "m"
+		metadata["datum"] = "absolute generator elevation (PlanetGenerationResult.get_surface_elevation_at); subtract sea_level_m for height above sea level"
+		metadata["sea_level_m"] = float(params.get("sea_level", 0.0))
+		metadata["projection"] = PGPlanetGridContract.PROJECTION_ID
+		metadata["pixel_grid"] = "same grid and row order as the other exported maps"
+		metadata["planet_radius_km"] = float(params.get("planet_radius", 0.0))
+		var json_file := FileAccess.open(json_path, FileAccess.WRITE)
+		if json_file == null:
+			push_error("[Exporter] ❌ Cannot write " + json_path)
+			DirAccess.remove_absolute(png_path)
+			return result
+		json_file.store_string(JSON.stringify(metadata, "  ", true, true))
+		json_file.close()
+		result[PGExportCatalog.HEIGHTMAP_16_KEY] = png_path
+		result[PGExportCatalog.HEIGHTMAP_16_METADATA_KEY] = json_path
+		last_metrics["heightmap_png16_ms"] = float(Time.get_ticks_usec() - png_started) / 1000.0
+		last_metrics["heightmap_step_m"] = float(metadata["step_m"])
 	return result
 
 

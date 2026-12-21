@@ -64,7 +64,7 @@ static func save(output_dir: String, generation_params: Dictionary,
 		layers[str(key)] = {
 			"path": _relative_path(output_dir, path),
 			"sha256": PGFileChecksumCache.sha256(path),
-			"kind": _kind_for_path(path),
+			"kind": "height_data" if str(key) in PGExportCatalog.HEIGHTMAP_KEYS else _kind_for_path(path),
 		}
 	var manifest := {
 		"planet_project_version": PROJECT_VERSION,
@@ -135,6 +135,10 @@ static func display_maps_from_layers(layers: Dictionary) -> Array[String]:
 	for key_value in layers.keys():
 		var path := str(layers[key_value])
 		if path.get_extension().to_lower() != "png" or not FileAccess.file_exists(path):
+			continue
+		# heightmap_16.png est une donnée 16 bits (Godot la relirait en 8 bits) :
+		# elle n'est pas une carte affichable du visualiseur.
+		if str(key_value) in PGExportCatalog.HEIGHTMAP_KEYS:
 			continue
 		var normalized := path.simplify_path()
 		if seen_paths.has(normalized):

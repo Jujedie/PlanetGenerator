@@ -38,6 +38,8 @@ static func build(generation_params: Dictionary, exported_files: Dictionary, out
 			"biome_id": "R32UI",
 			"administrative_ids": "R32UI no-data=0xFFFFFFFF",
 			"display_png": "RGBA8 sRGB",
+			"heightmap_16": "PNG greyscale 16-bit big-endian; h_m = h_min_m + value * step_m (heightmaps/heightmap_16.json)",
+			"heightmap_exr": "EXR single channel float32 metres (geo.r)",
 			"runtime_query_data": "runtime_data/runtime_data_manifest.json + binary scalar/categorical layers",
 		},
 		"layers": layers,

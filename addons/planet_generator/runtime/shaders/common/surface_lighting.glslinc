@@ -1,0 +1,66 @@
+// ============================================================================
+// SURFACE LIGHTING - éclairage partagé de la carte finale (lot L13)
+// ============================================================================
+// Contrat de rendu commun à la carte finale (`final_map.glsl`), au compositeur
+// surface + nuages (`final_composite_clouds.glsl`) et à la simulation de nuages
+// au runtime (lot L17). Toute couche posée sur `final_map` doit utiliser le
+// même soleil que l'ombrage du relief, sinon les ombres des nuages et celles
+// des montagnes partent dans des directions différentes.
+//
+// Repère image : +x = est, +y = sud. Les distances sont physiques (km), via
+// planet_geometry.glslinc ; aucune grandeur n'est relative à la largeur de
+// l'image.
+//
+// Prérequis : inclure planet_geometry.glslinc avant ce fichier.
+// ============================================================================
+
+#ifndef PG_SURFACE_LIGHTING_GLSLINC
+#define PG_SURFACE_LIGHTING_GLSLINC
+
+// Soleil conventionnel de cartographie : nord-ouest, 45° au-dessus de
+// l'horizon. L'ombrage multidirectionnel de final_map ajoute trois azimuts
+// secondaires, mais la direction dominante (et celle des ombres portées) est
+// celle-ci.
+const float PG_SUN_AZIMUTH_DEG = 315.0;
+const float PG_SUN_ELEVATION_DEG = 45.0;
+
+// Direction horizontale (repère image) d'une lumière venant de `azimuth_deg`
+// (degrés depuis le nord, sens horaire).
+vec2 pg_light_horizontal(float azimuth_deg) {
+    float a = radians(azimuth_deg);
+    return vec2(sin(a), -cos(a));
+}
+
+// Vecteur unitaire vers le soleil (x est, y sud, z zénith).
+vec3 pg_sun_direction() {
+    float e = radians(PG_SUN_ELEVATION_DEG);
+    return vec3(pg_light_horizontal(PG_SUN_AZIMUTH_DEG) * cos(e), sin(e));
+}
+
+// Décalage (en cellules, non arrondi) entre un nuage à `cloud_height_km`
+// d'altitude et son ombre au sol : l'ombre part à l'opposé du soleil.
+vec2 pg_cloud_shadow_offset(ivec2 cell, uint w, uint h, float radius_km, float cloud_height_km) {
+    vec2 cell_km = pg_cell_size_km(cell, w, h, radius_km);
+    float e = radians(PG_SUN_ELEVATION_DEG);
+    float ground_km = cloud_height_km / max(tan(e), 0.05);
+    vec2 away_from_sun = -pg_light_horizontal(PG_SUN_AZIMUTH_DEG);
+    return away_from_sun * ground_km / max(cell_km, vec2(1e-3));
+}
+
+// Compose un nuage (couleur en alpha droit, comme la texture `clouds` de la
+// génération) sur la surface déjà éclairée.
+// - surface     : couleur de final_map (linéaire 0..1, déjà ombrée)
+// - cloud       : rgb = couleur du sommet, a = opacité (0 = ciel clair)
+// - shadow_cover: opacité du nuage qui projette son ombre sur ce point
+//                 (échantillonné à -pg_cloud_shadow_offset)
+// - shadow_strength : fraction de lumière directe retirée sous un nuage
+//                 opaque (0.45 : la lumière diffuse du ciel reste)
+vec3 pg_composite_cloud(vec3 surface, vec4 cloud, float shadow_cover, float shadow_strength) {
+    float shadow = clamp(shadow_cover, 0.0, 1.0) * clamp(shadow_strength, 0.0, 1.0);
+    // L'ombre d'un nuage ne tombe que sur ce qui n'est pas déjà sous ce nuage
+    // (le sommet éclairé masque le sol).
+    vec3 shaded = surface * (1.0 - shadow * (1.0 - cloud.a));
+    return mix(shaded, cloud.rgb, clamp(cloud.a, 0.0, 1.0));
+}
+
+#endif

@@ -22,6 +22,17 @@ const MINIMAL_KEYS := ["final_map", "cartographic", "eaux_map", "river_map", "bi
 const DEBUG_KEYS := ["plaques_bordures_map", "plates_borders"]
 const OVERLAY_KEYS := ["grid_overlay", "topology_map", "topology"]
 const RESOURCE_KEYS := ["petrole", "resources", "resource", "ressource"]
+# Lot L13 : hauteur brute exportée en données (PNG gris 16 bits + JSON de
+# décodage, EXR float32). Ce ne sont pas des cartes de présentation : elles
+# coûtent une relecture RGBA32F de geo, un encodage PNG en GDScript et ~6 o/px
+# sur disque. Elles suivent donc la politique des ressources : Complete
+# (paquet de données complet), Development, ou Custom si la clé est listée ;
+# ni Minimal (export de jeu léger) ni Standard (cartes affichables seulement).
+const HEIGHTMAP_16_KEY := "heightmap_16"
+const HEIGHTMAP_16_METADATA_KEY := "heightmap_16_metadata"
+const HEIGHTMAP_EXR_KEY := "heightmap_exr"
+const HEIGHTMAP_KEYS := [HEIGHTMAP_16_KEY, HEIGHTMAP_16_METADATA_KEY, HEIGHTMAP_EXR_KEY]
+const HEIGHTMAP_DIR := "heightmaps"
 
 static func normalize_preset(value) -> String:
 	var preset := str(value).strip_edges().to_lower()
@@ -48,6 +59,8 @@ static func should_keep(key: String, params: Dictionary, path: String = "") -> b
 	if key in ALWAYS_METADATA:
 		return true
 	var preset := normalize_preset(params.get("export_preset", PRESET_STANDARD))
+	if key in HEIGHTMAP_KEYS:
+		return _keep_heightmap(key, preset, params)
 	var is_resource := _is_resource_output(key, path)
 	var is_debug := key in DEBUG_KEYS
 	match preset:
@@ -67,7 +80,21 @@ static func should_keep(key: String, params: Dictionary, path: String = "") -> b
 			return key in enabled
 	return true
 
+static func _keep_heightmap(key: String, preset: String, params: Dictionary) -> bool:
+	match preset:
+		PRESET_COMPLETE, PRESET_DEVELOPMENT:
+			return true
+		PRESET_CUSTOM:
+			var enabled = params.get("export_enabled_keys", [])
+			# Le JSON de décodage n'a de sens qu'avec le PNG 16 bits : il le suit.
+			if key == HEIGHTMAP_16_METADATA_KEY:
+				return HEIGHTMAP_16_KEY in enabled or key in enabled
+			return key in enabled
+	return false
+
 static func category_for(key: String, path: String) -> String:
+	if key in HEIGHTMAP_KEYS:
+		return HEIGHTMAP_DIR
 	if key in OVERLAY_KEYS:
 		return "overlays"
 	if key in DEBUG_KEYS:
@@ -116,10 +143,20 @@ static func finalize_outputs(output_root: String, exported_files: Dictionary,
 			resource_cleanup_targets[source.get_file()] = ""
 		if not should_keep(key, params, source):
 			# Presets control exported presentation files only. Never delete an
-			# unknown non-PNG authoritative/raw file.
-			if source.get_extension().to_lower() == "png":
+			# unknown non-PNG authoritative/raw file (heightmap JSON/EXR are known
+			# exporter products and follow their PNG).
+			if source.get_extension().to_lower() == "png" or key in HEIGHTMAP_KEYS:
 				PGFileChecksumCache.invalidate(source)
 				DirAccess.remove_absolute(source)
+			continue
+		if key in HEIGHTMAP_KEYS and source.get_extension().to_lower() != "png":
+			# Written in place by the exporter; listed in the catalog like the PNG.
+			result[key] = source
+			catalog_entries[key] = {
+				"path": _relative_path(output_root, source),
+				"category": category,
+				"sha256": PGFileChecksumCache.sha256(source),
+			}
 			continue
 		if key in ALWAYS_METADATA or source.get_extension().to_lower() != "png":
 			result[key] = source

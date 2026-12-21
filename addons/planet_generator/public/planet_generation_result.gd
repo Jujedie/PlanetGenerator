@@ -11,6 +11,11 @@ const WATER_LAND := 0
 const WATER_SALTWATER := 1
 const WATER_FRESHWATER := 2
 const INVALID_ID := -1
+## Lot L13 : clés des sorties de hauteur brute (presets complete/development,
+## ou custom avec ces clés dans export_enabled_keys).
+const HEIGHTMAP_16_KEY := PGExportCatalog.HEIGHTMAP_16_KEY
+const HEIGHTMAP_16_METADATA_KEY := PGExportCatalog.HEIGHTMAP_16_METADATA_KEY
+const HEIGHTMAP_EXR_KEY := PGExportCatalog.HEIGHTMAP_EXR_KEY
 
 var planet_id: String = ""
 var planet_name: String = ""
@@ -494,6 +499,64 @@ func get_cell_data(global_cell: Vector2i, include_river_biome: bool = true) -> D
 	}
 
 
+# ---------------------------------------------------------------------------
+# Raw heightmap exports (lot L13)
+# ---------------------------------------------------------------------------
+
+## True when this planet has a raw heightmap export (16-bit PNG and/or EXR).
+func has_heightmap() -> bool:
+	return not get_heightmap_paths().is_empty()
+
+
+## Absolute paths of the raw heightmap files that exist on disk:
+## {"png16": heightmaps/heightmap_16.png, "metadata": heightmaps/heightmap_16.json,
+##  "exr": heightmaps/heightmap.exr}. Missing outputs are omitted.
+func get_heightmap_paths() -> Dictionary:
+	var paths := {}
+	for entry in [["png16", HEIGHTMAP_16_KEY], ["metadata", HEIGHTMAP_16_METADATA_KEY],
+			["exr", HEIGHTMAP_EXR_KEY]]:
+		var path := get_layer_path(str(entry[1]))
+		if not path.is_empty() and FileAccess.file_exists(path):
+			paths[str(entry[0])] = path
+	return paths
+
+
+## Decoding parameters of heightmap_16.png (h_min_m, step_m, step_exceeds_1m,
+## sea_level_m, ...). Empty when the 16-bit export is absent.
+func get_heightmap_metadata() -> Dictionary:
+	var path := get_layer_path(HEIGHTMAP_16_METADATA_KEY)
+	if path.is_empty() or not FileAccess.file_exists(path):
+		return {}
+	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+	return (parsed as Dictionary).duplicate(true) if parsed is Dictionary else {}
+
+
+## Surface elevation as an Image.FORMAT_RF in metres, absolute generator datum
+## (same values as get_surface_elevation_at(); subtract get_sea_level_m() for
+## height above sea level). Reads heightmap.exr (exact float32) when available
+## and readable, otherwise decodes heightmap_16.png with its JSON (error ≤
+## step_m / 2, i.e. 0.5 m when step_m == 1). Returns null without a heightmap.
+## Note: Godot's EXR loader (TinyEXR) is editor-only, so exported games fall
+## back to the 16-bit PNG automatically.
+func load_heightmap_image(prefer_exr: bool = true, use_cache: bool = true) -> Image:
+	var paths := get_heightmap_paths()
+	var cache_key := "heightmap:%s" % ("exr" if prefer_exr else "png16")
+	if use_cache and _image_cache.has(cache_key):
+		return _image_cache[cache_key]
+	var image: Image = null
+	if prefer_exr and paths.has("exr"):
+		var exr := Image.new()
+		if exr.load(str(paths["exr"])) == OK:
+			if exr.get_format() != Image.FORMAT_RF:
+				exr.convert(Image.FORMAT_RF)
+			image = exr
+	if image == null and paths.has("png16") and paths.has("metadata"):
+		image = PGHeightmapCodec.load_png16_image(str(paths["png16"]), str(paths["metadata"]))
+	if image != null and use_cache:
+		_image_cache[cache_key] = image
+	return image
+
+
 func clear_image_cache() -> void:
 	_image_cache.clear()
 
@@ -525,7 +588,7 @@ func _hydrate_manifests() -> void:
 			var path := str(exported_files[key_value])
 			if path.get_extension().to_lower() == "png" and FileAccess.file_exists(path):
 				layers[str(key_value)] = path
-			elif key_value == "runtime_data_manifest" and FileAccess.file_exists(path):
+			elif (key_value == "runtime_data_manifest" or str(key_value) in PGExportCatalog.HEIGHTMAP_KEYS) and FileAccess.file_exists(path):
 				layers[str(key_value)] = path
 		display_maps = PGPlanetProject.display_maps_from_layers(layers)
 	_load_planet_manifest()

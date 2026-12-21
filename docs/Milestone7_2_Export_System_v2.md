@@ -8,7 +8,7 @@ Presets are `minimal`, `standard`, `complete`, `development` and `custom`. Filte
 
 - `minimal`: final map, cartographic map, water, rivers, biomes and metadata.
 - `standard`: normal user-facing maps and overlays, excluding resource maps and debug-only layers.
-- `complete`: everything from Standard plus all resource maps; debug-only layers remain excluded.
+- `complete`: everything from Standard plus all resource maps and the raw heightmap (`heightmaps/heightmap_16.png` + `heightmap_16.json`, `heightmaps/heightmap.exr`, lot L13); debug-only layers remain excluded.
 - `development`: everything from Complete plus diagnostic/debug layers.
 - `custom`: only explicitly enabled presentation keys, while mandatory metadata is always retained.
 
