@@ -1,6 +1,8 @@
 #[compute]
 #version 450
 
+#include "res://addons/planet_generator/runtime/shaders/common/planet_geometry.glslinc"
+
 // ============================================================================
 // EROSION FLUX ACCUMULATION SHADER - Étape 2.4 : Accumulation de Drainage
 // ============================================================================
@@ -57,18 +59,11 @@ const ivec2 NEIGHBORS[8] = ivec2[8](
     ivec2(-1,  1), ivec2(0,  1), ivec2(1,  1)
 );
 
-// Distances aux voisins
-const float NEIGHBOR_DIST[8] = float[8](
-    1.41421, 1.0, 1.41421,
-    1.0,          1.0,
-    1.41421, 1.0, 1.41421
-);
-
 // ============================================================================
 // FONCTIONS UTILITAIRES
 // ============================================================================
 
-/// Wrap X pour projection équirectangulaire
+/// Wrap X (longitude cyclique, contrat de grille)
 int wrapX(int x, int w) {
     return (x + w) % w;
 }
@@ -82,6 +77,9 @@ int clampY(int y, int h) {
 int findDrainageDirection(ivec2 pixel, float surface, int w, int h) {
     int best_dir = -1;
     float best_slope = 0.0;
+    // Dimensions réelles de la cellule (est-ouest, nord-sud) : la cellule de
+    // 1 km² s'allonge en nord-sud et s'amincit en est-ouest vers les pôles.
+    vec2 cell_shape = pg_cell_shape(pixel, uint(w), uint(h));
     
     for (int i = 0; i < 8; i++) {
         int nx = wrapX(pixel.x + NEIGHBORS[i].x, w);
@@ -90,7 +88,7 @@ int findDrainageDirection(ivec2 pixel, float surface, int w, int h) {
         vec4 n_geo = imageLoad(geo_texture, ivec2(nx, ny));
         float n_surface = n_geo.r + n_geo.a;  // height + water
         
-        float slope = (surface - n_surface) / NEIGHBOR_DIST[i];
+        float slope = (surface - n_surface) / length(vec2(NEIGHBORS[i]) * cell_shape);
         
         if (slope > best_slope) {
             best_slope = slope;

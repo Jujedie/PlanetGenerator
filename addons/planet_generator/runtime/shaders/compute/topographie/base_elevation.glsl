@@ -1,6 +1,8 @@
 #[compute]
 #version 450
 
+#include "res://addons/planet_generator/runtime/shaders/common/planet_geometry.glslinc"
+
 // ============================================================================
 // BASE ELEVATION SHADER - Étape 0 : Génération Topographique de Base
 // ============================================================================
@@ -8,7 +10,7 @@
 // - Bruit fBm multi-octaves (relief général)
 // - Plaques tectoniques (Voronoi) avec frottement aux frontières
 // - Plateaux sur les plaques continentales
-// - Seamless sur l'axe X (projection équirectangulaire)
+// - Seamless sur l'axe X (projection cylindrique équivalente de Lambert)
 //
 // Entrées (UBO) :
 // - seed           : Graine de génération
@@ -261,41 +263,12 @@ float ridgedMultifractal(vec3 p, int octaves, float gain, float lacunarity, uint
 }
 
 // ============================================================================
-// CONVERSION COORDONNÉES - Équirectangulaire vers Cylindrique
+// COORDONNÉES - voir shaders/common/planet_geometry.glslinc
 // ============================================================================
-
-// Convertit les coordonnées pixel (x, y) en coordonnées 3D cylindriques
-// CORRIGÉ : Y normalisé pour bruit isotrope (même échelle que X/Z)
-vec3 getCylindricalCoords(ivec2 pixel, uint w, uint h, float cylinder_radius) {
-    // Angle de longitude [0, 2π]
-    float angle = (float(pixel.x) / float(w)) * TAU;
-    
-    // Coordonnées cylindriques avec Y NORMALISÉ
-    float cx = cos(angle) * cylinder_radius;
-    float cz = sin(angle) * cylinder_radius;
-    // Y centré [-R*π/2, +R*π/2] pour isotropie RÉELLE du bruit
-    // Pas vertical par pixel = R*π/H ≈ 1.0, identique au pas horizontal
-    // (l'ancien facteur 2.0 donnait un pas de ~0.637, étirant les features de ~57%)
-    float cy = (float(pixel.y) / float(h) - 0.5) * cylinder_radius * PI;
-    
-    return vec3(cx, cy, cz);
-}
-
-// ============================================================================
-// CONVERSION COORDONNÉES - UV vers Sphère (pour Voronoi cohérent)
-// ============================================================================
-
-// Convertit des coordonnées UV [0,1]x[0,1] en point 3D sur sphère unitaire
-vec3 uvToSphere(vec2 uv) {
-    float lon = uv.x * TAU;              // Longitude [0, 2π]
-    float lat = (uv.y - 0.5) * PI;       // Latitude [-π/2, π/2]
-    
-    return vec3(
-        cos(lat) * cos(lon),
-        sin(lat),
-        cos(lat) * sin(lon)
-    );
-}
+// Le bruit est échantillonné sur la sphère de rayon cylinder_radius
+// (pg_cell_sphere_point) et les plaques sur la sphère unité. Un UV uniforme
+// (u = longitude, v = (1 - sin(latitude)) / 2) donne un point uniforme sur la
+// sphère : les centres de plaques ne se concentrent plus aux pôles.
 
 // Distance géodésique (arc de grand cercle) entre deux points sur la sphère
 float geodesicDistance(vec3 p1, vec3 p2) {
@@ -382,24 +355,21 @@ vec2 noise2D(vec2 p, uint seed) {
     return vec2(nx, ny) * 2.0 - 1.0;  // [-1, 1]
 }
 
-// Perturbation multi-octaves pour les bordures de plaques (Domain Warping)
-// CORRIGÉ : Utilise du bruit 3D sur coordonnées cylindriques pour un wrap seamless en X
-// L'ancien noise2D en espace UV créait une couture visible au bord horizontal
-vec2 domainWarp(vec2 uv, uint seed) {
-    // Convertir UV en coordonnées cylindriques 3D pour seamless X
-    float angle = uv.x * TAU;
-    float cy = (uv.y - 0.5) * PI;  // [-π/2, π/2] proportionnel à latitude
-    vec3 p = vec3(cos(angle), cy, sin(angle));
-    
-    vec2 offset = vec2(0.0);
+// Perturbation multi-octaves pour les bordures de plaques (Domain Warping).
+// Le décalage est un vecteur 3D appliqué sur la sphère unité : aucune
+// distorsion aux pôles, continuité naturelle en longitude.
+vec3 domainWarp(vec3 p, uint seed) {
+    vec3 offset = vec3(0.0);
     float amplitude = 0.035;
-    float frequency = 3.0;  // Ajusté pour l'espace 3D cylindrique
+    float frequency = 3.0;  // Sur la sphère unité
     
     // 4 octaves pour variété organique
     for (int i = 0; i < 4; i++) {
         float ox = valueNoise3D(p * frequency, seed + uint(i) * 5000u);
         float oy = valueNoise3D(p * frequency, seed + uint(i) * 5000u + 500u);
-        offset += vec2(ox, oy) * amplitude;
+        float oz = valueNoise3D(p * frequency, seed + uint(i) * 5000u + 250u);
+        // 0.035 en UV valait environ 0.11 à 0.22 rad ; 4.7 x 0.035 ~ 0.165 rad.
+        offset += vec3(ox, oy, oz) * amplitude * 4.7;
         amplitude *= 0.5;
         frequency *= 2.0;
     }
@@ -419,19 +389,11 @@ struct PlateInfo {
 };
 
 // Trouve la plaque la plus proche avec Voronoi SPHÉRIQUE + domain warping
-PlateInfo findClosestPlate(vec2 uv, uint seed) {
+PlateInfo findClosestPlate(vec3 unitPoint, uint seed) {
     PlateInfo info;
     
-    // Domain warping pour bordures organiques
-    vec2 warpOffset = domainWarp(uv, seed);
-    vec2 warpedUV = uv + warpOffset;
-    
-    // Wrap X, clamp Y
-    warpedUV.x = fract(warpedUV.x);
-    warpedUV.y = clamp(warpedUV.y, 0.001, 0.999);
-    
-    // Convertir en point 3D sur sphère
-    vec3 pointOnSphere = uvToSphere(warpedUV);
+    // Domain warping 3D pour bordures organiques, puis retour sur la sphère
+    vec3 pointOnSphere = normalize(unitPoint + domainWarp(pg_noise_rotate(unitPoint), seed));
     
     float minDist = 1e10;
     float secondDist = 1e10;
@@ -443,7 +405,7 @@ PlateInfo findClosestPlate(vec2 uv, uint seed) {
     for (int i = 0; i < MAX_PLATES; i++) {
         if (i >= int(params.active_plate_count)) break;
         vec2 centerUV = getPlateCenter(i, seed);
-        vec3 centerOnSphere = uvToSphere(centerUV);
+        vec3 centerOnSphere = pg_uv_to_unit_vector(centerUV);
         
         // Distance GÉODÉSIQUE (correcte sur la sphère)
         float dist = geodesicDistance(pointOnSphere, centerOnSphere);
@@ -477,11 +439,16 @@ PlateInfo findClosestPlate(vec2 uv, uint seed) {
     
     // Calcul de la convergence
     // Direction de la frontière (du centre1 vers centre2)
-    vec2 toSecond = secondCenter - closestCenter;
-    // Gérer le wrap X
-    if (toSecond.x > 0.5) toSecond.x -= 1.0;
-    if (toSecond.x < -0.5) toSecond.x += 1.0;
-    vec2 borderNormal = normalize(toSecond);
+    // Direction centre1 -> centre2 projetée dans le plan tangent local, en
+    // composantes (est, nord) comme les vélocités des plaques.
+    vec3 c1 = pg_uv_to_unit_vector(closestCenter);
+    vec3 c2 = pg_uv_to_unit_vector(secondCenter);
+    vec3 toSecond3 = c2 - c1;
+    vec2 toSecond = vec2(
+        dot(toSecond3, pg_east_at(pointOnSphere)),
+        dot(toSecond3, pg_north_at(pointOnSphere))
+    );
+    vec2 borderNormal = length(toSecond) > 1e-8 ? normalize(toSecond) : vec2(1.0, 0.0);
     
     // Vélocité relative projetée sur la normale
     vec2 relVel = vel1 - vel2;
@@ -608,12 +575,11 @@ void main() {
         return;
     }
     
-    // Coordonnées normalisées UV [0,1] pour Voronoi
-    vec2 uv = vec2(float(pixel.x) / float(params.width), 
-                   float(pixel.y) / float(params.height));
+    // Point de la cellule sur la sphère unité (contrat de grille)
+    vec3 unitPoint = pg_cell_unit_vector(pixel, params.width, params.height);
     
-    // Coordonnées cylindriques 3D pour le bruit (NORMALISÉES)
-    vec3 coords = getCylindricalCoords(pixel, params.width, params.height, params.cylinder_radius);
+    // Coordonnées 3D sur la sphère de rayon cylinder_radius pour le bruit
+    vec3 coords = pg_noise_rotate(unitPoint) * params.cylinder_radius;
     
     // === FRÉQUENCES BASÉES SUR CYLINDER_RADIUS (cohérence avec legacy) ===
     float base_freq = 2.0 * params.feature_frequency_scale / params.cylinder_radius;
@@ -697,16 +663,14 @@ void main() {
     float noiseElevation = noise1 * 1500.0 + 200.0 + clamp(noise2, 0.0, 1.0) * params.elevation_modifier * 0.4;
     
     // === PLAQUES TECTONIQUES (Voronoi sphérique) ===
-    PlateInfo plateInfo = findClosestPlate(uv, params.seed);
+    PlateInfo plateInfo = findClosestPlate(unitPoint, params.seed);
     
     // Déterminer si chaque côté de la frontière est océanique
     // Utiliser le bruit continental aux centres des plaques pour cohérence
     vec2 center1 = getPlateCenter(plateInfo.plateId, params.seed);
     vec2 center2 = getPlateCenter(plateInfo.secondPlateId, params.seed);
-    vec3 coords1 = getCylindricalCoords(ivec2(center1 * vec2(params.width, params.height)), 
-                                         params.width, params.height, params.cylinder_radius);
-    vec3 coords2 = getCylindricalCoords(ivec2(center2 * vec2(params.width, params.height)), 
-                                         params.width, params.height, params.cylinder_radius);
+    vec3 coords1 = pg_noise_rotate(pg_uv_to_unit_vector(center1)) * params.cylinder_radius;
+    vec3 coords2 = pg_noise_rotate(pg_uv_to_unit_vector(center2)) * params.cylinder_radius;
     // Utiliser MÊME seuil params.ocean_threshold pour cohérence avec isLocallyOceanic
     bool isOceanic1 = fbm(coords1 * continental_freq, 6, 0.6, 2.0, params.seed + 77777u) < params.ocean_threshold;
     bool isOceanic2 = fbm(coords2 * continental_freq, 6, 0.6, 2.0, params.seed + 77777u) < params.ocean_threshold;

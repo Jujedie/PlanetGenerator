@@ -1,6 +1,8 @@
 #[compute]
 #version 450
 
+#include "res://addons/planet_generator/runtime/shaders/common/planet_geometry.glslinc"
+
 // ============================================================================
 // PRECIPITATION SHADER - Zones climatiques réalistes
 // ============================================================================
@@ -187,20 +189,6 @@ float ridgedFbm(vec3 p, int octaves, float persistence, float lacunarity, uint s
     return (value / maxValue) * 2.0 - 1.0;  // Normaliser vers [-1, 1]
 }
 
-// ============================================================================
-// COORDONNÉES CYLINDRIQUES (seamless horizontal)
-// ============================================================================
-
-vec3 getCylindricalCoords(ivec2 pixel, uint w, uint h, float radius) {
-    float angle = (float(pixel.x) / float(w)) * TAU;
-    return vec3(
-        cos(angle) * radius,
-        // CORRIGÉ : facteur PI au lieu de 2.0 pour isotropie du bruit
-        // L'ancien facteur compressait l'axe Y, créant des bandes horizontales
-        (float(pixel.y) / float(h) - 0.5) * radius * PI,
-        sin(angle) * radius
-    );
-}
 
 // imageLoad() n'applique aucun mode d'adressage : la coordonnée doit être
 // valide avant l'accès. Utiliser la taille réelle de l'image évite qu'un
@@ -281,11 +269,14 @@ void main() {
         return;
     }
     
-    // Coordonnées cylindriques pour seamless wrap
-    vec3 coords = getCylindricalCoords(pixel, params.width, params.height, params.cylinder_radius);
+    // Point sur la sphère pour le bruit 3D (sans couture ni étirement polaire)
+    vec3 coords = pg_cell_sphere_point(pixel, params.width, params.height, params.cylinder_radius);
     
-    // Latitude normalisée [0=équateur, 1=pôle]
-    float signed_lat = ((float(pixel.y) + 0.5) / float(params.height) - 0.5) * 2.0;
+    // Latitude réelle normalisée [0=équateur, 1=pôle], signe positif au Nord
+    float signed_lat = pg_cell_latitude_norm(pixel, params.width, params.height);
+    // Signe de la latitude dans le sens des lignes de la carte (+1 vers le Sud),
+    // utilisé pour la composante méridienne du vent stockée en repère image.
+    float row_lat_sign = -sign(signed_lat);
     float lat = abs(signed_lat);
     
     // =========================================================================
@@ -321,7 +312,7 @@ void main() {
     // Bruit de modulation : ondule les bandes latitudinales pour casser la rigidité
     // Ce bruit déplace la latitude "effective" de ±8° environ
     float lat_warp = fbm(warped_coords * noise_base * 0.8, 3, 0.5, 2.0, params.seed + 7000u);
-    float longitude_angle = ((float(pixel.x) + 0.5) / float(params.width)) * TAU;
+    float longitude_angle = pg_cell_longitude(pixel, params.width, params.height);
     float lat_taper = 1.0 - smoothstep(0.80, 1.0, lat);
     float signed_warped_lat = clamp(
         signed_lat
@@ -361,11 +352,11 @@ void main() {
     float zonal_wind = mix(-1.0, 0.92, tropical_to_mid);
     zonal_wind = mix(zonal_wind, -0.72, mid_to_polar);
     float meridional_wind = mix(
-        -sign(signed_lat) * 0.24,
-        sign(signed_lat) * 0.10,
+        -row_lat_sign * 0.24,
+        row_lat_sign * 0.10,
         tropical_to_mid
     );
-    meridional_wind = mix(meridional_wind, -sign(signed_lat) * 0.07, mid_to_polar);
+    meridional_wind = mix(meridional_wind, -row_lat_sign * 0.07, mid_to_polar);
     vec2 wind = normalize(vec2(zonal_wind, meridional_wind));
 
     // Fetch océanique en amont : une côte exposée reçoit davantage d'humidité
@@ -379,9 +370,13 @@ void main() {
     float peak_from_west = atmospheric_surface;
     float peak_from_east = atmospheric_surface;
     for (int step_index = 1; step_index <= 8; step_index++) {
-        int distance_px = step_index * 3;
-        float west_height = terrainHeight(pixel - ivec2(distance_px, 0));
-        float east_height = terrainHeight(pixel + ivec2(distance_px, 0));
+        // Pas physiques constants (3 largeurs de cellule équatoriales) : près
+        // des pôles, les cellules sont plus étroites et il en faut davantage.
+        ivec2 step_offset = pg_isotropic_offset(
+            pixel, vec2(float(step_index * 3), 0.0), params.width, params.height
+        );
+        float west_height = terrainHeight(pixel - step_offset);
+        float east_height = terrainHeight(pixel + step_offset);
         float weight = 1.0 / (1.0 + float(step_index) * 0.34);
         fetch_from_west += oceanAvailability(west_height) * weight;
         fetch_from_east += oceanAvailability(east_height) * weight;
@@ -395,9 +390,10 @@ void main() {
     float directional_fetch = mix(fetch_from_east, fetch_from_west, eastward_share);
     float bilateral_fetch = (fetch_from_west + fetch_from_east) * 0.5;
     float ocean_fetch = mix(bilateral_fetch, directional_fetch, 0.56);
+    ivec2 near_offset = pg_isotropic_offset(pixel, vec2(3.0, 0.0), params.width, params.height);
     float near_upwind_height = mix(
-        max(terrainHeight(pixel + ivec2(3, 0)), params.sea_level),
-        max(terrainHeight(pixel - ivec2(3, 0)), params.sea_level),
+        max(terrainHeight(pixel + near_offset), params.sea_level),
+        max(terrainHeight(pixel - near_offset), params.sea_level),
         eastward_share
     );
     float upstream_peak = mix(peak_from_east, peak_from_west, eastward_share);

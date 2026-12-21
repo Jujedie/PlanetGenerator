@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://bcpbnaqfy5u5c"
+path="res://.godot/imported/cell_geometry_probe.glsl-1b9470946254f9df2623e86231df9985.res"
+
+[deps]
+
+source_file="res://tests/plausibility/cell_geometry_probe.glsl"
+dest_files=["res://.godot/imported/cell_geometry_probe.glsl-1b9470946254f9df2623e86231df9985.res"]
+
+[params]
+

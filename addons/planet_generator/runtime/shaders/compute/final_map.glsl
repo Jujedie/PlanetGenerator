@@ -1,6 +1,8 @@
 #[compute]
 #version 450
 
+#include "res://addons/planet_generator/runtime/shaders/common/planet_geometry.glslinc"
+
 // ============================================================================
 // FINAL MAP SHADER - Combinaison des couches visuelles
 // ============================================================================
@@ -172,8 +174,11 @@ float calculateTopoShading(ivec2 pos, int w, int h) {
     
     // Les hauteurs sont en mètres : normaliser le gradient évite que quelques
     // centaines de mètres entre pixels produisent des murs noirs artificiels.
-    float dx = (h_right - h_left) / 1650.0;
-    float dy = (h_down - h_up) / 1650.0;
+    // La pente tient compte des dimensions réelles de la cellule (1 km²,
+    // plus étroite en est-ouest et plus haute en nord-sud vers les pôles).
+    vec2 cell_shape = pg_cell_shape(pos, uint(w), uint(h));
+    float dx = (h_right - h_left) / (1650.0 * cell_shape.x);
+    float dy = (h_down - h_up) / (1650.0 * cell_shape.y);
     
     vec3 light_dir = normalize(vec3(-1.0, -1.0, 1.0));
     vec3 normal = normalize(vec3(-dx, -dy, 1.0));

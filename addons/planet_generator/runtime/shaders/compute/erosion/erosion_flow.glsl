@@ -1,6 +1,8 @@
 #[compute]
 #version 450
 
+#include "res://addons/planet_generator/runtime/shaders/common/planet_geometry.glslinc"
+
 // ============================================================================
 // EROSION FLOW SHADER - Étape 2.2 : Écoulement de l'eau
 // ============================================================================
@@ -38,7 +40,7 @@ layout(set = 1, binding = 0, std140) uniform FlowParams {
     float sea_level;         // Niveau de la mer
     float gravity;           // Accélération gravitationnelle (9.81 pour Terre)
     float pixel_size_x_m;   // Taille nominale E-O d'une cellule à l'équateur
-    float pixel_size_y_m;   // Taille N-S d'une cellule
+    float pixel_size_y_m;   // Inutilisé : dérivé du contrat de grille
 } params;
 
 // ============================================================================
@@ -59,7 +61,7 @@ const ivec2 NEIGHBORS[8] = ivec2[8](
 // FONCTIONS UTILITAIRES
 // ============================================================================
 
-/// Wrap X pour projection équirectangulaire (seamless)
+/// Wrap X (longitude cyclique, contrat de grille)
 int wrapX(int x, int w) {
     return (x + w) % w;
 }
@@ -77,17 +79,15 @@ ivec2 getNeighborCoord(ivec2 pixel, int neighborIdx, int w, int h) {
     return ivec2(nx, ny);
 }
 
-// Distance physique entre centres de cellules. En projection
-// équirectangulaire, la taille E-O diminue avec cos(latitude).
+// Distance physique entre centres de cellules. En projection cylindrique
+// équivalente, la taille E-O diminue en cos(latitude) et la taille N-S
+// augmente en 1 / cos(latitude) : l'aire reste fixe. Seule la largeur
+// équatoriale pixel_size_x_m est nécessaire, la hauteur s'en déduit.
 float getNeighborDistanceMeters(ivec2 pixel, int neighborIdx, int h) {
     vec2 offset = vec2(NEIGHBORS[neighborIdx]);
-    float latitude = ((float(pixel.y) + 0.5) / float(max(h, 1)) - 0.5) * PI;
-    float zonal_scale = max(abs(cos(latitude)), 0.05);
-    vec2 metric_offset = vec2(
-        offset.x * params.pixel_size_x_m * zonal_scale,
-        offset.y * params.pixel_size_y_m
-    );
-    return max(length(metric_offset), 1.0);
+    vec2 cell_size_m = params.pixel_size_x_m
+        * pg_cell_size_eq(pixel, params.width, uint(max(h, 1)));
+    return max(length(offset * cell_size_m), 1.0);
 }
 
 float effectiveFlowRate() {

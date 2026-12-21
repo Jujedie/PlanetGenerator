@@ -1,6 +1,8 @@
 #[compute]
 #version 450
 
+#include "res://addons/planet_generator/runtime/shaders/common/planet_geometry.glslinc"
+
 // ============================================================================
 // SEA-ICE SHADER - Étape 3.4 : Banquise et glace flottante
 // ============================================================================
@@ -117,20 +119,6 @@ float fbm(vec3 p, int octaves, float gain, float lacunarity, uint seed_offset) {
     return value / maxValue;
 }
 
-// Conversion coordonnées cylindriques
-vec3 getCylindricalCoords(ivec2 pixel, uint w, uint h) {
-    float PI = 3.14159265359;
-    float TAU = 6.28318530718;
-    float cylinder_radius = float(w) / TAU;
-    
-    float angle = (float(pixel.x) / float(w)) * TAU;
-    float cx = cos(angle) * cylinder_radius;
-    float cz = sin(angle) * cylinder_radius;
-    // CORRIGÉ : facteur PI au lieu de 2.0 pour isotropie du bruit
-    float cy = (float(pixel.y) / float(h) - 0.5) * cylinder_radius * PI;
-    
-    return vec3(cx, cy, cz);
-}
 
 ivec2 wrappedPixel(ivec2 pixel) {
     int w = int(params.width);
@@ -254,11 +242,9 @@ void main() {
     }
     
     // === FBM Noise pour variations naturelles ===
-    vec3 coords = getCylindricalCoords(pixel, params.width, params.height);
-    float cylinder_radius = float(params.width) / 6.28318530718;
-    
-    vec3 domain = coords / max(cylinder_radius, 1.0);
-    float signed_latitude = ((float(pixel.y) + 0.5) / float(params.height) - 0.5) * 2.0;
+    // Point sur la sphère unité (contrat de grille) et latitude réelle.
+    vec3 domain = pg_cell_sphere_point(pixel, params.width, params.height, 1.0);
+    float signed_latitude = pg_cell_latitude_norm(pixel, params.width, params.height);
     float absolute_latitude = abs(signed_latitude);
 
     // La zone marginale reste morcelée, mais la banquise doit se souder en

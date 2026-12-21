@@ -1,6 +1,8 @@
 #[compute]
 #version 450
 
+#include "res://addons/planet_generator/runtime/shaders/common/planet_geometry.glslinc"
+
 // ============================================================================
 // BIOME CLASSIFICATION SHADER
 // ============================================================================
@@ -124,13 +126,17 @@ float snoise(vec2 v) {
     return 130.0 * dot(m, g);
 }
 
-// Bruit 2D périodique sur la longitude. Deux projections du cylindre sont
-// combinées afin que les microclimats restent continus à la couture de carte.
-float periodicClimateNoise(float angle, float signed_latitude, float scale, vec2 offset) {
-    vec2 projected_cos = vec2(cos(angle), signed_latitude) * scale + offset;
-    vec2 projected_sin = vec2(sin(angle), signed_latitude) * scale
-        + vec2(offset.y + 17.3, offset.x - 9.7);
-    return (snoise(projected_cos) + snoise(projected_sin)) * 0.5;
+// Bruit sur la sphère unité par projection triplanaire : chaque plan est
+// pondéré par le carré de la composante normale correspondante. Le champ est
+// continu à la couture de carte et garde la même taille géographique jusqu'aux
+// pôles (l'ancienne projection (cos(lon), latitude) s'étirait en est-ouest).
+float periodicClimateNoise(vec3 unit_point, float scale, vec2 offset) {
+    vec3 w = unit_point * unit_point;
+    float a = snoise(unit_point.xy * scale + offset);
+    float b = snoise(unit_point.yz * scale + vec2(offset.y + 17.3, offset.x - 9.7));
+    float c = snoise(unit_point.zx * scale + offset + vec2(-41.1, 23.9));
+    // Normalisation : même amplitude que l'ancienne moyenne de deux bruits.
+    return (a * w.z + b * w.x + c * w.y) * 0.70710678 / sqrt(max(dot(w, w), 1e-6));
 }
 
 // Calcule un score de correspondance pour un biome donné
@@ -310,23 +316,22 @@ void main() {
         effective_elevation = elevation;  // Garder la profondeur réelle
     }
     
-    // Microclimats multi-échelles, exprimés dans le domaine cylindrique plutôt
+    // Microclimats multi-échelles, exprimés sur la sphère unité plutôt
     // qu'en pixels. Les détails gardent ainsi la même taille géographique à
-    // 512 px ou 4K et les frontières ne deviennent pas de gros lobes arrondis.
-    float longitude_angle = ((float(pixel.x) + 0.5) / float(width)) * 6.28318530718;
-    float signed_latitude = ((float(pixel.y) + 0.5) / float(height) - 0.5) * 2.0;
+    // 512 px ou 4K, et de l'équateur aux pôles.
+    vec3 unit_point = pg_noise_rotate(pg_cell_unit_vector(pixel, width, height));
     vec2 seed_offset = vec2(float(seed % 4093u) * 0.071, float(seed % 6151u) * 0.053);
     float broad_microclimate = periodicClimateNoise(
-        longitude_angle, signed_latitude, 2.8, seed_offset
+        unit_point, 2.8, seed_offset
     );
     float regional_microclimate = periodicClimateNoise(
-        longitude_angle, signed_latitude, 7.2, seed_offset + vec2(31.7, -18.2)
+        unit_point, 7.2, seed_offset + vec2(31.7, -18.2)
     );
     float local_microclimate = periodicClimateNoise(
-        longitude_angle, signed_latitude, 16.5, seed_offset + vec2(-63.1, 44.8)
+        unit_point, 16.5, seed_offset + vec2(-63.1, 44.8)
     );
     float boundary_detail = periodicClimateNoise(
-        longitude_angle, signed_latitude, 31.0, seed_offset + vec2(91.4, 12.6)
+        unit_point, 31.0, seed_offset + vec2(91.4, 12.6)
     );
     float microclimate = broad_microclimate * 0.48
         + regional_microclimate * 0.30
@@ -338,21 +343,15 @@ void main() {
     float humid_with_noise = humidity;
     if (!airless_planet) {
         float humid_broad = periodicClimateNoise(
-            longitude_angle,
-            signed_latitude,
-            4.6,
+            unit_point, 4.6,
             seed_offset + vec2(-47.0, 83.0)
         );
         float humid_regional = periodicClimateNoise(
-            longitude_angle,
-            signed_latitude,
-            12.8,
+            unit_point, 12.8,
             seed_offset + vec2(72.5, -36.2)
         );
         float humid_detail = periodicClimateNoise(
-            longitude_angle,
-            signed_latitude,
-            27.0,
+            unit_point, 27.0,
             seed_offset + vec2(-11.3, 119.7)
         );
         float humid_noise = (
@@ -535,21 +534,15 @@ void main() {
                 -candidate_phase * 0.617
             );
             float territory = periodicClimateNoise(
-                longitude_angle,
-                signed_latitude,
-                4.1,
+                unit_point, 4.1,
                 candidate_offset
             ) * 0.64;
             territory += periodicClimateNoise(
-                longitude_angle,
-                signed_latitude,
-                13.5,
+                unit_point, 13.5,
                 candidate_offset + vec2(39.2, -71.4)
             ) * 0.27;
             territory += periodicClimateNoise(
-                longitude_angle,
-                signed_latitude,
-                29.0,
+                unit_point, 29.0,
                 candidate_offset + vec2(-84.6, 25.1)
             ) * 0.09;
             float adjusted_score = candidate_scores[j]

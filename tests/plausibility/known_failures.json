@@ -27,19 +27,9 @@
       "audit": "A1"
     },
     {
-      "id": "polar_ocean.below_sea_level_is_water",
-      "reason": "A3 : water_fill.glsl et HydrologySolver refusent l'eau sous -21 °C ; les fonds marins polaires deviennent des terres (Désert Polaire).",
-      "audit": "A3"
-    },
-    {
-      "id": "temperature.global_mean_matches_parameter",
-      "reason": "A2 : les shaders calculent une latitude linéaire en y alors que la grille est équivalente (y linéaire en sin(latitude)) ; les hautes latitudes sont surreprésentées et la moyenne globale tombe vers 2 °C pour 15 °C demandés.",
-      "audit": "A2"
-    },
-    {
       "id": "temperature.earth_zonal_profile",
-      "reason": "A2 et R3 : latitude des shaders incohérente avec le contrat de grille et climat sans insolation ; tropiques trop froids d'environ 10 à 15 °C.",
-      "audit": "A2, R3"
+      "reason": "R3 : climat sans insolation ni bilan radiatif ; avec la latitude réelle (lot L6), tropiques encore 1 à 2 °C trop froids et pôles trop doux (-10 °C environ pour -22 °C attendus dans la bande 75-90°).",
+      "audit": "R3"
     },
     {
       "id": "hypsometry.mountain_world_high_land",
@@ -104,11 +94,6 @@
     {
       "id": "sensitivity.terran.max_crust_age",
       "reason": "À analyser : âge maximal de croûte sans effet mesurable sur l'altitude à 752×376 (borne ou saturation probable dans la phase crust_age).",
-      "audit": "nouveau"
-    },
-    {
-      "id": "sensitivity.terran.freshwater_max_size",
-      "reason": "À analyser : transmis au solveur hydrologique via saltwater_min_size, mais sans effet mesurable à 752×376 (aucune masse d'eau entre 500 et 1000 cellules avec la graine de test, ou seuil inopérant).",
       "audit": "nouveau"
     },
     {

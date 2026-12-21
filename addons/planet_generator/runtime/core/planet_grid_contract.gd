@@ -4,6 +4,13 @@ extends RefCounted
 ## Canonical, versioned coordinate/storage contract shared by every global layer.
 ## The projection is Lambert cylindrical equal-area with the equator as the
 ## standard parallel. X is longitude and Y is proportional to sin(latitude).
+##
+## Every cell covers the same area (1 km² with logical_dimensions()). Its
+## east-west width shrinks with cos(latitude) and its north-south height grows
+## with 1 / cos(latitude), so cells are elongated near the poles while their
+## product stays constant. Compute shaders use the same contract through
+## res://addons/planet_generator/runtime/shaders/common/planet_geometry.glslinc,
+## checked against this file by tests/plausibility/cell_geometry.
 
 const CONTRACT_VERSION := 1
 const PROJECTION_ID := "lambert_cylindrical_equal_area_v1"
@@ -63,6 +70,24 @@ static func global_cell_to_unit_vector(cell: Vector2i, dimensions: Vector2i) -> 
 		sin(lon_lat.y),
 		cos_lat * sin(lon_lat.x)
 	)
+
+## Physical size (east-west, north-south) of a cell in kilometres. The product
+## equals effective_cell_area_km2() for every cell.
+static func cell_size_km(cell: Vector2i, dimensions: Vector2i, radius_km: float) -> Vector2:
+	var lon_lat := global_cell_to_world(cell, dimensions)
+	var cos_latitude := maxf(cos(lon_lat.y), 1e-4)
+	return Vector2(
+		TAU * radius_km * cos_latitude / float(dimensions.x),
+		2.0 * radius_km / (float(dimensions.y) * cos_latitude)
+	)
+
+## Great-circle distance between two cell centres, in kilometres.
+static func cell_distance_km(a: Vector2i, b: Vector2i, dimensions: Vector2i,
+		radius_km: float) -> float:
+	var chord := global_cell_to_unit_vector(a, dimensions).distance_to(
+		global_cell_to_unit_vector(b, dimensions)
+	)
+	return 2.0 * asin(clampf(chord * 0.5, 0.0, 1.0)) * radius_km
 
 static func world_vector_to_global_cell(direction: Vector3, dimensions: Vector2i) -> Vector2i:
 	var normalized := direction.normalized()

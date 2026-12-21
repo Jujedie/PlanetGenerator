@@ -1,6 +1,8 @@
 #[compute]
 #version 450
 
+#include "res://addons/planet_generator/runtime/shaders/common/planet_geometry.glslinc"
+
 // ============================================================================
 // GAS GIANT VELOCITY INIT — champ d'écoulement statique (curl-noise)
 // ============================================================================
@@ -99,17 +101,11 @@ float fbm(vec3 p, int octaves, float persistence, float lacunarity, uint s) {
     return value / max_value;
 }
 
-vec3 getCylindricalCoords(ivec2 pixel, uint w, uint h, float cyl_r) {
-    float angle = float(pixel.x) / float(w) * 2.0 * PI;
-    float y = float(pixel.y) / float(h);
-    return vec3(cos(angle) * cyl_r, y * cyl_r * 2.0, sin(angle) * cyl_r);
-}
-
 // ============================================================================
 // CURL NOISE — champ à divergence nulle (rotationnel)
 // ============================================================================
-// tangent_lon / tangent_lat sont les directions tangentes réelles à la
-// surface du cylindre au point échantillonné : cela garde le champ cohérent
+// tangent_lon / tangent_lat sont les directions tangentes réelles (est, nord)
+// à la surface de la sphère au point échantillonné : cela garde le champ cohérent
 // avec le wrap horizontal seamless.
 vec2 curlWarp(vec3 p, vec3 tangent_lon, vec3 tangent_lat, float freq, uint seed_offset, float eps) {
     vec3 pf = p * freq;
@@ -135,14 +131,13 @@ void main() {
     int h = int(params.height);
     if (pos.x >= w || pos.y >= h) return;
 
-    float u = float(pos.x) / float(w);
-    float v = float(pos.y) / float(h);
-    float lat = (v - 0.5) * 2.0;
-    float angle = u * 2.0 * PI;
-
-    vec3 cyl = getCylindricalCoords(pos, params.width, params.height, params.cylinder_radius);
-    vec3 tangent_lon = vec3(-sin(angle), 0.0, cos(angle));
-    vec3 tangent_lat = vec3(0.0, 1.0, 0.0);
+    // Latitude réelle normalisée [-1, 1] (positive au Nord) et base tangente
+    // (est, nord) de la sphère au centre de la cellule (contrat de grille).
+    float lat = pg_cell_latitude_norm(pos, params.width, params.height);
+    vec3 unit_point = pg_cell_unit_vector(pos, params.width, params.height);
+    vec3 cyl = pg_noise_rotate(unit_point) * params.cylinder_radius;
+    vec3 tangent_lon = pg_noise_rotate(pg_east_at(unit_point));
+    vec3 tangent_lat = pg_noise_rotate(pg_north_at(unit_point));
 
     float base_freq = 1.4 / params.cylinder_radius;
 
@@ -159,9 +154,15 @@ void main() {
     float jet_mod = 0.6 + 0.4 * fbm(cyl * base_freq * 0.2, 3, 0.5, 2.0, params.seed + 5000u);
     float jet_speed = jet_sign * jet_mod * params.jet_strength;
 
-    // vx = composante longitude (le jet souffle est/ouest), vy = composante latitude
-    float vx = jet_speed + eddy.y;
-    float vy = eddy.x;
+    // Vitesse physique (est, nord) en largeurs de cellule équatoriales, puis
+    // convertie en cellules par itération pour l'advection : près des pôles
+    // une cellule est plus étroite (plus de colonnes) et plus haute (moins de
+    // lignes). Les lignes croissent vers le Sud.
+    float v_east = jet_speed + eddy.y;
+    float v_north = eddy.x;
+    vec2 cell_size_eq = pg_cell_size_eq(pos, params.width, params.height);
+    float vx = v_east / cell_size_eq.x;
+    float vy = -v_north / cell_size_eq.y;
 
     // Vorticité locale (les champs curl sont déjà rotationnels par construction,
     // leur norme donne directement une bonne mesure d'intensité tourbillonnaire)

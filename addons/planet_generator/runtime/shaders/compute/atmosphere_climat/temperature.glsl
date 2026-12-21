@@ -1,6 +1,8 @@
 #[compute]
 #version 450
 
+#include "res://addons/planet_generator/runtime/shaders/common/planet_geometry.glslinc"
+
 // ============================================================================
 // TEMPERATURE SHADER - Étape 3.1 : Calcul de Température
 // ============================================================================
@@ -73,7 +75,12 @@ const float TAU = 6.28318530718;
 const float EQUATOR_OFFSET = 9.0;      // Bonus température équateur
 const float POLE_OFFSET = 37.0;        // Refroidissement pôles
 const float LAPSE_RATE = -6.2;         // °C par 1000m au-dessus mer
-const float DEPTH_RATE = 0.7;          // Faible correction des bassins océaniques
+// Moyenne surfacique du profil latitudinal EQUATOR_OFFSET * (1 - phi^0.72)
+// - POLE_OFFSET * phi^1.42, phi = |latitude| / 90°, pondérée par cos(latitude)
+// (aire réelle sur la sphère). La retrancher garantit que avg_temperature est
+// bien la moyenne globale du profil et non sa valeur à une latitude
+// arbitraire. Valeur : 9 * (1 - 0.457876) - 37 * 0.268961 = -5.0725 °C.
+const float LATITUDE_PROFILE_AREA_MEAN = -5.0725;
 
 // ============================================================================
 // FONCTIONS UTILITAIRES - Hash et Bruit
@@ -177,19 +184,6 @@ float cellularNoise3D(vec3 p, uint seed_offset) {
     return minDist;
 }
 
-// ============================================================================
-// CONVERSION COORDONNÉES - Équirectangulaire vers Cylindrique
-// ============================================================================
-
-vec3 getCylindricalCoords(ivec2 pixel, uint w, uint h, float cylinder_radius) {
-    float angle = (float(pixel.x) / float(w)) * TAU;
-    float cx = cos(angle) * cylinder_radius;
-    float cz = sin(angle) * cylinder_radius;
-    // CORRIGÉ : facteur PI au lieu de 2.0 pour isotropie du bruit
-    float cy = (float(pixel.y) / float(h) - 0.5) * cylinder_radius * PI;
-    return vec3(cx, cy, cz);
-}
-
 ivec2 wrappedPixel(ivec2 pixel) {
     int w = int(params.width);
     int h = int(params.height);
@@ -211,8 +205,13 @@ float nearbyOceanFraction(ivec2 pixel) {
     );
     float ocean_samples = 0.0;
     for (int i = 0; i < 8; i++) {
-        int distance_px = i < 4 ? 4 : 11;
-        ocean_samples += isOceanAt(pixel + directions[i] * distance_px) ? 1.0 : 0.0;
+        // Distances physiques constantes (en largeurs de cellule équatoriales),
+        // converties en cellules selon la latitude réelle.
+        float distance_eq = i < 4 ? 4.0 : 11.0;
+        ivec2 offset = pg_isotropic_offset(
+            pixel, vec2(directions[i]) * distance_eq, params.width, params.height
+        );
+        ocean_samples += isOceanAt(pixel + offset) ? 1.0 : 0.0;
     }
     return ocean_samples / 8.0;
 }
@@ -264,14 +263,14 @@ void main() {
     vec4 geo = imageLoad(geo_texture, pixel);
     float height = geo.r;           // Altitude en mètres
     
-    // Latitude géographique signée [-1, 1]. La latitude climatique sera
-    // déplacée plus bas par les anomalies planétaires afin d'éviter des
-    // frontières parfaitement horizontales.
-    float signed_latitude = (((float(pixel.y) + 0.5) / float(params.height)) - 0.5) * 2.0;
+    // Latitude géographique réelle signée [-1, 1] (latitude / 90°, contrat de
+    // grille équivalente). La latitude climatique sera déplacée plus bas par
+    // les anomalies planétaires afin d'éviter des frontières horizontales.
+    float signed_latitude = pg_cell_latitude_norm(pixel, params.width, params.height);
     float lat_normalized = abs(signed_latitude);
     
-    // Coordonnées cylindriques pour le bruit seamless
-    vec3 coords = getCylindricalCoords(pixel, params.width, params.height, params.cylinder_radius);
+    // Point sur la sphère pour le bruit 3D (sans couture ni étirement polaire)
+    vec3 coords = pg_cell_sphere_point(pixel, params.width, params.height, params.cylinder_radius);
     
     // === 1. Circulation planétaire et variations régionales ===
     vec3 domain = coords / max(params.cylinder_radius, 1.0);
@@ -281,7 +280,7 @@ void main() {
     float planetary = fbm(warped * 2.15, 5, 0.54, 2.02, params.seed + 11003u);
     float regional = fbm(warped * 5.2, 4, 0.52, 2.04, params.seed + 17011u);
     float local = fbm(domain * 12.0, 3, 0.50, 2.08, params.seed + 23003u);
-    float angle = (float(pixel.x) / float(params.width)) * TAU;
+    float angle = pg_cell_longitude(pixel, params.width, params.height);
     float latitude_taper = 1.0 - smoothstep(0.80, 1.0, lat_normalized);
     float latitude_shift = (
         warp_a * 0.30
@@ -296,7 +295,8 @@ void main() {
     float lat_curve = pow(effective_latitude, 1.42);
     float base_temp = params.avg_temperature
         + EQUATOR_OFFSET * (1.0 - pow(effective_latitude, 0.72))
-        - POLE_OFFSET * lat_curve;
+        - POLE_OFFSET * lat_curve
+        - LATITUDE_PROFILE_AREA_MEAN;
     
     // === 3. Gradient d'altitude ===
     float altitude_temp = 0.0;
@@ -310,12 +310,12 @@ void main() {
     if (!is_below_sea) {
         float altitude_above_sea = max(0.0, height - params.sea_level);
         altitude_temp = max(LAPSE_RATE * (altitude_above_sea / 1000.0), -48.0);
-    } else {
-        // Sous le niveau de la mer : température plus stable (fond marin ou futur océan)
-        float depth_below_sea = params.sea_level - height;
-        // Gradient modéré sous la mer (l'eau profonde est froide mais stable)
-        altitude_temp = max(-DEPTH_RATE * (depth_below_sea / 1000.0), -4.0);
     }
+    // Sous le niveau de la mer, la cellule est un océan : la température de
+    // l'air se mesure à la surface libre, indépendamment de la profondeur du
+    // fond. L'ancien refroidissement de 0,7 °C/km de fond (jusqu'à -4 °C)
+    // abaissait la moyenne globale d'environ 1,6 °C sur une planète à 71 %
+    // d'océan.
     
     // === 4. Calcul final ===
     float continentality = 1.0 - ocean_fraction;
