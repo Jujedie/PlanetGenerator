@@ -255,32 +255,22 @@ Values are validated/clamped against the addon's canonical schema.
 
 | Key | Default | Valid range | Step | Unit / meaning |
 | --- | ---: | ---: | ---: | --- |
-| `seed` | 0.0 | 0.0 … 1000000000000.0 | 1.0 | — |
+| `seed` | 0 | 0 … 4294967295 (2³²-1) | 1 | larger values are clamped |
 | `planet_name` | "" | — | — | — |
 | `planet_radius` | 150.0 | 150.0 … 1500.0 | 50.0 | km |
-| `planet_density` | 5.51 | 0.5 … 10.0 | 0.01 | g/cm³ |
+| `planet_density` | 5.51 | 0.5 … 10.0 | 0.01 | g/cm³; sets surface gravity, used by crater morphology (airless types) |
 | `planet_type` | 0 | 0 … 6 | — | — |
 | `avg_temperature` | 21.0 | -273.0 … 500.0 | 1.0 | °C |
 | `export_worker_count` | 0.0 | 0.0 … 16.0 | 1.0 | — |
 
-### Erosion & tectonics
+### Relief & tectonics
 
 | Key | Default | Valid range | Step | Unit / meaning |
 | --- | ---: | ---: | ---: | --- |
 | `terrain_scale` | 150.0 | 0.0 … 10000.0 | 50.0 | m |
-| `erosion_iterations` | 100.0 | 1.0 … 5000.0 | 1.0 | — |
-| `erosion_rate` | 0.05 | 0.01 … 1.0 | 0.01 | — |
-| `rain_rate` | 0.005 | 0.001 … 1.0 | 0.001 | — |
-| `evap_rate` | 0.02 | 0.01 … 1.0 | 0.01 | — |
-| `flow_rate` | 0.25 | 0.01 … 1.0 | 0.01 | — |
-| `deposition_rate` | 0.05 | 0.01 … 1.0 | 0.01 | — |
-| `capacity_multiplier` | 1.0 | 0.5 … 10.0 | 0.5 | — |
-| `flux_iterations` | 10.0 | 10.0 … 100.0 | 10.0 | — |
-| `base_flux` | 100.0 | 1.0 … 1000.0 | 1.0 | — |
-| `propagation_rate` | 0.8 | 0.1 … 1.0 | 0.1 | — |
 | `spreading_rate` | 50.0 | 1.0 … 500.0 | 1.0 | — |
 | `max_crust_age` | 200.0 | 1.0 … 5000.0 | 1.0 | Myr |
-| `subsidence_coeff` | 2800.0 | 20.0 … 10000.0 | 20.0 | m/Myr |
+| `subsidence_coeff` | 2800.0 | 20.0 … 10000.0 | 20.0 | m of ocean-floor subsidence at 100 Ma (scales as √(age/100 Ma)) |
 
 ### Craters
 
@@ -299,8 +289,8 @@ Values are validated/clamped against the addon's canonical schema.
 | Key | Default | Valid range | Step | Unit / meaning |
 | --- | ---: | ---: | ---: | --- |
 | `ocean_ratio` | 55.0 | 0.0 … 100.0 | 0.1 | % |
-| `ice_probability` | 0.9 | 0.0 … 1.0 | 0.1 | % |
-| `global_humidity` | 0.5 | 0.0 … 1.0 | 0.1 | % |
+| `ice_probability` | 0.9 | 0.0 … 1.0 | 0.1 | fraction (0.9 = 90 %) |
+| `global_humidity` | 0.5 | 0.0 … 1.0 | 0.1 | fraction (0.5 = 50 %) |
 | `sea_level` | 0.0 | -5000.0 … 5000.0 | 50.0 | m |
 | `freshwater_max_size` | 1000.0 | 0.0 … 1000.0 | 10.0 | km² |
 | `lake_threshold` | 20.0 | 0.0 … 100.0 | 0.5 | — |
@@ -309,8 +299,8 @@ Values are validated/clamped against the addon's canonical schema.
 
 | Key | Default | Valid range | Step | Unit / meaning |
 | --- | ---: | ---: | ---: | --- |
-| `cloud_coverage` | 0.5 | 0.1 … 1.0 | 0.1 | % |
-| `cloud_density` | 0.8 | 0.1 … 1.0 | 0.1 | % |
+| `cloud_coverage` | 0.5 | 0.1 … 1.0 | 0.1 | fraction (0.5 = 50 %) |
+| `cloud_density` | 0.8 | 0.1 … 1.0 | 0.1 | fraction (0.8 = 80 %) |
 
 ### Administrative regions
 
@@ -348,7 +338,7 @@ Values are validated/clamped against the addon's canonical schema.
 
 | Key | Default | Valid range | Step | Unit / meaning |
 | --- | ---: | ---: | ---: | --- |
-| `petrole_probability` | 0.025 | 0.001 … 1.0 | 0.001 | % |
+| `petrole_probability` | 0.025 | 0.001 … 1.0 | 0.001 | fraction (0.025 = 2.5 %) |
 | `petrole_deposit_size` | 200.0 | 1.0 … 400.0 | 1.0 | km² |
 | `global_richness` | 1.0 | 0.5 … 10.0 | 0.5 | — |
 
@@ -365,6 +355,19 @@ Values are validated/clamped against the addon's canonical schema.
 | `6` | Gas giant |
 
 A seed of `0` is replaced with a randomized seed when the spec is compiled.
+
+Fractions are stored from 0 to 1 in templates, presets and generation
+parameters; the standalone interface shows them as percentages.
+
+### Retired keys
+
+`erosion_iterations`, `erosion_rate`, `rain_rate`, `evap_rate`, `flow_rate`,
+`deposition_rate`, `capacity_multiplier`, `flux_iterations`, `base_flux` and
+`propagation_rate` were removed: the hydraulic erosion loop they drove ran with
+erosion and deposition forced to zero and changed no exported map (rivers come
+from the Priority-Flood hydrology solver). Older templates and
+`.planetGeneratorParam` files that still contain them load normally; the keys
+are ignored with a warning (`PGParameterSchema.RETIRED_KEYS`).
 
 ---
 
