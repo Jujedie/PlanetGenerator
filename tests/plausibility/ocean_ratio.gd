@@ -5,12 +5,20 @@ extends Node
 ## 1 km² : le rayon suit la résolution) et pour les templates extrêmes. La
 ## grille est équivalente (contrat de Lambert), donc la part des cellules sous
 ## le niveau de la mer est directement une part de surface.
+##
+## Lot L9 : le ratio exact ne doit plus s'obtenir en remontant les fonds
+## marins (décalage vertical uniforme de L1). Pour chaque ratio strictement
+## entre 0 et 100 %, la profondeur médiane de l'océan reste sous -3000 m et
+## moins de 10 % de l'océan a moins de 200 m de fond.
 
 const C := preload("res://tests/plausibility/plausibility_common.gd")
 const REQUESTED := [0.0, 10.0, 24.0, 30.0, 55.0, 71.0, 90.0, 100.0]
 const SECOND_RESOLUTION := Vector2i(512, 256)
 const TEMPLATES := ["Dry World", "Ocean World"]
 const TOLERANCE_POINTS := 1.0
+const MAX_OCEAN_MEDIAN_M := -3000.0
+const SHALLOW_OCEAN_M := 200.0
+const MAX_SHALLOW_OCEAN_FRACTION := 0.10
 
 
 func _ready() -> void:
@@ -44,9 +52,14 @@ func _check(id: String, p: Dictionary) -> bool:
 	var heights := C.channel_r_rgba32f(layers["geo"])
 	var sea_level := float(p["sea_level"])
 	var below := 0
+	var shallow := 0
+	var depths := PackedFloat32Array()
 	for value in heights:
 		if value < sea_level:
 			below += 1
+			depths.append(value - sea_level)
+			if sea_level - value < SHALLOW_OCEAN_M:
+				shallow += 1
 	var obtained := 100.0 * float(below) / float(maxi(heights.size(), 1))
 	C.report(
 		id,
@@ -55,6 +68,18 @@ func _check(id: String, p: Dictionary) -> bool:
 		"%.1f ± %.1f %%" % [requested, TOLERANCE_POINTS],
 		"part des cellules sous le niveau de la mer"
 	)
+	if requested > 0.0 and requested < 100.0 and depths.size() > 0:
+		depths.sort()
+		var median := depths[depths.size() / 2]
+		var shallow_fraction := float(shallow) / float(depths.size())
+		C.report(
+			id + ".depth",
+			median <= MAX_OCEAN_MEDIAN_M and shallow_fraction < MAX_SHALLOW_OCEAN_FRACTION,
+			snappedf(median, 1.0),
+			"médiane <= %d m et < %d %% de l'océan à moins de %d m" % [
+				int(MAX_OCEAN_MEDIAN_M), roundi(MAX_SHALLOW_OCEAN_FRACTION * 100.0), int(SHALLOW_OCEAN_M)],
+			"%.2f %% de l'océan à moins de %d m" % [shallow_fraction * 100.0, int(SHALLOW_OCEAN_M)]
+		)
 	return true
 
 
