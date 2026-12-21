@@ -48,11 +48,14 @@ func _run() -> void:
 	C.report("climate.global_precipitation", mean_p >= 700.0 and mean_p <= 1200.0,
 		snappedf(mean_p, 1.0), "700 à 1200 mm/an")
 
-	# Bande de 5° la plus sèche sur les terres, entre 0 et 60°.
+	# Bande de 5° la plus sèche sur les terres, entre 0 et 50°. Au-delà, la
+	# sécheresse vient du froid (déserts polaires), régime différent des
+	# déserts subtropicaux de subsidence visés ici.
+	var profile := []
 	var driest_lat := -1.0
 	var driest := INF
 	var band := 0.0
-	while band < 60.0:
+	while band < 50.0:
 		var sum := 0.0
 		var count := 0
 		for y in range(resolution.y):
@@ -63,13 +66,15 @@ func _run() -> void:
 				if land[i] == 1:
 					sum += precipitation[i]
 					count += 1
+		if count > 0:
+			profile.append(roundi(sum / float(count)))
 		if count > 200 and sum / float(count) < driest:
 			driest = sum / float(count)
 			driest_lat = band + BAND_DEG * 0.5
 		band += BAND_DEG
 	C.report("climate.subtropical_deserts", driest_lat >= 15.0 and driest_lat <= 35.0,
 		driest_lat, "bande de terres la plus sèche entre 15 et 35°",
-		"%.0f mm/an" % driest)
+		"%.0f mm/an ; profil par bande de 5° : %s" % [driest, str(profile)])
 
 	var low_tilt := _climate(resolution, {"obliquity_deg": 5.0})
 	var high_tilt := _climate(resolution, {"obliquity_deg": 45.0})
