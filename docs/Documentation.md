@@ -257,6 +257,13 @@ Le paramètre **Humidité globale** (`global_humidity`) décale linéairement l'
 - `50%` : planète terrestre équilibrée
 - `100%` : planète saturée d'humidité (type monde-océan)
 
+### 5.4 Intérieur des continents et détail à pleine résolution
+Le transport d'humidité est calculé sur une grille atmosphérique grossière (256 mailles en largeur au plus), puis la pluie est reconstruite à la résolution de la carte.
+
+Sur la grille grossière, l'évapotranspiration des terres rend à l'air une fraction de la pluie donnée par la courbe de Budyko (Fu), selon l'aridité PET / P : l'humidité océanique pénètre ainsi loin dans les continents. Un relief ne fait pleuvoir que s'il soulève l'air au-delà de son niveau de condensation : les collines d'un désert restent sèches, un versant humide exposé au vent reçoit la pluie orographique. La zone de convergence intertropicale suit le soleil au fil des saisons, plus sur les continents (moussons) que sur les océans, selon l'obliquité.
+
+À pleine résolution, la pluie grossière est modulée par le relief fin (versants au vent, ombre pluviométrique), par l'exposition maritime vue avec la côte fine (façades exposées plus arrosées, baies abritées plus sèches) et par un bruit de méso-échelle qui descend jusqu'à la cellule, ce qui donne des limites de biomes dentelées au lieu de taches arrondies.
+
 ### Palette de couleurs Précipitations
 
 | Valeur | Couleur | Description |

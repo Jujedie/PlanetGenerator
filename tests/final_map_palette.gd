@@ -471,9 +471,17 @@ func _validate_final_map_shader() -> bool:
 		shader.contains("calculateTopoShading")
 		and shader.contains("climate_texture")
 		and shader.contains("smoothedBiomeMaterial")
-		and shader.contains("smoothed_land_humidity")
-		and shader.contains("humidity_sample_step = sample_step * 3")
-		and shader.contains("mix(fallback_humidity, filtered_humidity, 0.94)")
+		# Correctif « effet arcade » : l'humidité n'est plus jamais filtrée
+		# spatialement ; la couleur lit le climat local, le drainage (TWI),
+		# l'exposition, les corridors ripicoles et le bruit d'écotones.
+		and not shader.contains("smoothed_land_humidity")
+		and not shader.contains("humidity_sample_step")
+		and not shader.contains("filtered_humidity")
+		and shader.contains("topographicWetnessIndex")
+		and shader.contains("riparianCorridor")
+		and shader.contains("surfaceVariability")
+		and shader.contains("render_seed")
+		and final_map_phase_script.contains("render_seed")
 		and shader.contains("landColorDither")
 		and precipitation_shader.contains("imageStore(climate_physics")
 		and final_map_phase_script.contains(
