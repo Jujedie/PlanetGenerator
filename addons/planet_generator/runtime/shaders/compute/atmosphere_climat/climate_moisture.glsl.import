@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://1duwkfk8gds4"
+path="res://.godot/imported/climate_moisture.glsl-f9993f7b0b09233ce7f1f792af988a41.res"
+
+[deps]
+
+source_file="res://addons/planet_generator/runtime/shaders/compute/atmosphere_climat/climate_moisture.glsl"
+dest_files=["res://.godot/imported/climate_moisture.glsl-f9993f7b0b09233ce7f1f792af988a41.res"]
+
+[params]
+

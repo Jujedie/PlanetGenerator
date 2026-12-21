@@ -29,10 +29,16 @@ layout(set = 1, binding = 0, std140) uniform SmoothParams {
     uint pass_index;         // 0 ou 1 pour ping-pong
     uint seed;
     float border_noise;      // Force du bruit aux bordures (0-1)
-    float padding1;
+    float cell_area_km2;     // aire réelle d'une cellule
     float padding2;
     float padding3;
 };
+
+// Le filtre ne supprime que des îlots de 1 à 2 cellules, c'est-à-dire de
+// moins de ~2 km² sur la grille de 1 km². Sur une grille plus grossière
+// (pipeline tuilé du lot L8), une cellule isolée représente déjà un milieu
+// réel de plusieurs km² : elle est conservée.
+const float MAX_ISLAND_AREA_KM2 = 2.5;
 
 // === SET 2 : SSBO BIOMES DATA (pour récupérer les couleurs) ===
 struct BiomeData {
@@ -107,6 +113,11 @@ void main() {
     uint center_water = imageLoad(water_mask, pixel).r;
     uint center_biome = imageLoad(biome_id_in, pixel).r;
     vec4 center_color = imageLoad(biome_colored_in, pixel);
+    if (cell_area_km2 * 2.0 > MAX_ISLAND_AREA_KM2) {
+        imageStore(biome_id_out, pixel, uvec4(center_biome, 0u, 0u, 0u));
+        imageStore(biome_colored_out, pixel, center_color);
+        return;
+    }
     
     // Comptage des votes pour chaque biome voisin
     // On utilise un tableau de comptage simple (max 256 biomes)

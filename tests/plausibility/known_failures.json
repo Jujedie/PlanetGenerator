@@ -2,11 +2,6 @@
   "_comment": "Invariants de plausibilité aujourd'hui violés. Le runner tools/run_tests.py tolère leur échec mais échoue si l'un d'eux se met à passer : le lot qui corrige un défaut retire son entrée de ce fichier dans la même PR.",
   "known_failures": [
     {
-      "id": "temperature.global_mean_matches_parameter",
-      "reason": "Depuis L9 (relief tectonique), l'altitude moyenne des terres passe d'environ 200 m à 800 m (840 m sur Terre) : le gradient adiabatique abaisse la moyenne globale à 12,3 °C pour 15 °C demandés (13,6 °C avant L9). Le calage de la moyenne surfacique, altitude comprise, revient au modèle climatique physique de L10, qui retire cette entrée.",
-      "audit": "R3"
-    },
-    {
       "id": "sensitivity.terran.region_budget_variation",
       "reason": "À analyser : variation de budget des régions sans effet sur region_map.",
       "audit": "nouveau"

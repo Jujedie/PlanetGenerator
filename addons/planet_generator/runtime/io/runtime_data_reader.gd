@@ -76,6 +76,14 @@ func read_f32(layer_key: String, global_cell: Vector2i) -> Variant:
 	return bytes.decode_float(0)
 
 
+## Couche à deux composantes f32 (par exemple le vent, RG32F). null si absente.
+func read_vec2_f32(layer_key: String, global_cell: Vector2i) -> Variant:
+	var bytes := _read_cell_bytes(layer_key, global_cell, 8)
+	if bytes.size() != 8:
+		return null
+	return Vector2(bytes.decode_float(0), bytes.decode_float(4))
+
+
 func read_u32(layer_key: String, global_cell: Vector2i) -> Variant:
 	var bytes := _read_cell_bytes(layer_key, global_cell, 4)
 	if bytes.size() != 4:

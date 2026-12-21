@@ -2,40 +2,33 @@
 #version 450
 
 #include "res://addons/planet_generator/runtime/shaders/common/planet_geometry.glslinc"
+#include "res://addons/planet_generator/runtime/shaders/compute/atmosphere_climat/climate_common.glslinc"
 
 // ============================================================================
-// PRECIPITATION SHADER - Zones climatiques réalistes
+// PRECIPITATION SHADER - Précipitations physiques par cellule (lot L10)
 // ============================================================================
-// Génère une carte de précipitation réaliste avec :
-// - Grandes zones sèches et humides bien contrastées (bruit à large échelle)
-// - Modulation latitudinale (cellules de Hadley simplifiées)
-// - Influence de l'altitude et de la proximité océanique
-// - avg_precipitation contrôle l'équilibre global sec/humide
-//
-// Sortie : climate_texture.G = humidité [0, 1]
+// Les précipitations de grande échelle (mm/an) viennent du transport
+// d'humidité le long des vents sur la grille grossière (climate_moisture).
+// Ce shader les interpole à la résolution fine, ajoute l'effet orographique
+// local (versants au vent, ombre pluviométrique, en kilomètres réels) et une
+// variation régionale discrète, puis écrit :
+//   climate_texture.G  = indice d'humidité 0-1, G = P / (P + 1000 mm)
+//                        (250 mm -> 0,20 ; 1000 mm -> 0,50 ; 3000 mm -> 0,75)
+//   climate_texture.BA = vent de surface (m/s) en repère image (+x est, +y sud)
+//   climate_physics.R  = précipitation annuelle P (mm/an)
+//   climate_physics.B  = eau précipitable de la colonne (mm)
+//   climate_physics.A  = vitesse verticale de grande échelle (cm/s, > 0 ascendance)
+//   precipitation_colored = couleur RGBA8 de l'indice
 // ============================================================================
 
 layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
 
-// === BINDINGS ===
+// Set 0 (créé par l'orchestrateur).
 layout(set = 0, binding = 0, rgba32f) uniform image2D climate_texture;
 layout(set = 0, binding = 1, rgba8) uniform writeonly image2D precipitation_colored;
 layout(set = 0, binding = 2, rgba32f) uniform readonly image2D geo_texture;
 
-layout(set = 1, binding = 0, std140) uniform PrecipParams {
-    uint seed;
-    uint width;
-    uint height;
-    float avg_precipitation;  // [0, 1] - équilibre sec/humide global
-    float cylinder_radius;
-    uint atmosphere_type;
-    float sea_level;
-    float padding2;
-} params;
-
-// === SET 2: PALETTE DE COULEURS DYNAMIQUE (SSBO) ===
-// Construite depuis les biomes dans Enum.gd
-// Chaque entrée = 16 bytes : float threshold, float r, float g, float b
+// Set 2 : palette (PGPlanetData), seuils exprimés sur l'indice 0-1.
 struct PaletteEntry {
     float threshold;
     float r;
@@ -51,11 +44,28 @@ layout(set = 2, binding = 0, std430) readonly buffer ColorPalette {
     PaletteEntry entries[];
 };
 
-// ============================================================================
-// CONSTANTES
-// ============================================================================
-const float PI = 3.14159265359;
-const float TAU = 6.28318530718;
+// Set 3 : état atmosphérique grossier et champs physiques.
+layout(set = 3, binding = 0, rgba32f) uniform readonly image2D coarse_state;
+layout(set = 3, binding = 1, rgba32f) uniform readonly image2D coarse_wind;
+layout(set = 3, binding = 2, rgba32f) uniform readonly image2D coarse_geo;
+layout(set = 3, binding = 3, rgba32f) uniform image2D climate_physics;
+
+layout(push_constant, std430) uniform Params {
+    uint seed;
+    uint width;
+    uint height;
+    uint coarse_width;
+    uint coarse_height;
+    uint atmosphere_type;
+    float sea_level;
+    float radius_km;
+    float accumulation_count;  // nombre d'itérations cumulées dans coarse_state.A
+    float variation;           // amplitude relative de la variation régionale
+    float _pad0;
+    float _pad1;
+} params;
+
+const float PRECIPITATION_INDEX_REFERENCE_MM = 1000.0;
 
 // ============================================================================
 // HASH FUNCTIONS
@@ -166,59 +176,6 @@ float fbm(vec3 p, int octaves, float persistence, float lacunarity, uint seed_of
 
 // Ridge Noise - crée des crêtes anguleuses au lieu de formes arrondies
 // Utilisé pour briser la rondeur naturelle du fBm
-float ridgedFbm(vec3 p, int octaves, float persistence, float lacunarity, uint seed_offset) {
-    float value = 0.0;
-    float amplitude = 1.0;
-    float maxValue = 0.0;
-    float weight = 1.0;
-    
-    for (int i = 0; i < octaves; i++) {
-        float n = gradientNoise3D(p, seed_offset + uint(i) * 7919u);
-        // Transformation ridge : abs() crée des crêtes, 1-abs donne des vallées pointues
-        n = 1.0 - abs(n);
-        n = n * n;  // Accentuer les crêtes
-        n *= weight;
-        weight = clamp(n, 0.0, 1.0);  // Les crêtes précédentes influencent les suivantes
-        
-        value += amplitude * n;
-        maxValue += amplitude;
-        amplitude *= persistence;
-        p *= lacunarity;
-    }
-    
-    return (value / maxValue) * 2.0 - 1.0;  // Normaliser vers [-1, 1]
-}
-
-
-// imageLoad() n'applique aucun mode d'adressage : la coordonnée doit être
-// valide avant l'accès. Utiliser la taille réelle de l'image évite qu'un
-// éventuel décalage entre l'UBO et la texture transforme les samples ouest en
-// lectures hors limites. Le modulo ne reçoit jamais d'opérande négatif.
-int wrapTerrainX(int x, int width) {
-    if (x < 0) {
-        return width - 1 - ((-x - 1) % width);
-    }
-    return x % width;
-}
-
-ivec2 wrappedPixel(ivec2 pixel) {
-    ivec2 terrain_size = imageSize(geo_texture);
-    return ivec2(
-        wrapTerrainX(pixel.x, terrain_size.x),
-        clamp(pixel.y, 0, terrain_size.y - 1)
-    );
-}
-
-float terrainHeight(ivec2 pixel) {
-    return imageLoad(geo_texture, wrappedPixel(pixel)).r;
-}
-
-float oceanAvailability(float height) {
-    // Une transition douce autour du rivage évite que les échantillons du
-    // fetch reproduisent chaque pixel du masque terre/mer dans la pluie.
-    return 1.0 - smoothstep(params.sea_level - 260.0, params.sea_level + 140.0, height);
-}
-
 // ============================================================================
 // PALETTE COULEURS - Interpolation dynamique depuis SSBO
 // ============================================================================
@@ -254,198 +211,146 @@ vec4 getPrecipitationColor(float p) {
 // MAIN
 // ============================================================================
 
+vec2 coarsePos(ivec2 pixel) {
+    return (vec2(pixel) + 0.5) * vec2(
+        float(params.coarse_width) / float(params.width),
+        float(params.coarse_height) / float(params.height)
+    ) - vec2(0.5);
+}
+
+vec4 bilinear(int which, vec2 pos) {
+    int cw = int(params.coarse_width);
+    int ch = int(params.coarse_height);
+    ivec2 i0 = ivec2(floor(pos));
+    vec2 f = pos - vec2(i0);
+    int x0 = ((i0.x % cw) + cw) % cw;
+    int x1 = (x0 + 1) % cw;
+    int y0 = clamp(i0.y, 0, ch - 1);
+    int y1 = clamp(i0.y + 1, 0, ch - 1);
+    vec4 a, b, c, d;
+    if (which == 0) {
+        a = imageLoad(coarse_state, ivec2(x0, y0)); b = imageLoad(coarse_state, ivec2(x1, y0));
+        c = imageLoad(coarse_state, ivec2(x0, y1)); d = imageLoad(coarse_state, ivec2(x1, y1));
+    } else if (which == 1) {
+        a = imageLoad(coarse_wind, ivec2(x0, y0)); b = imageLoad(coarse_wind, ivec2(x1, y0));
+        c = imageLoad(coarse_wind, ivec2(x0, y1)); d = imageLoad(coarse_wind, ivec2(x1, y1));
+    } else {
+        a = imageLoad(coarse_geo, ivec2(x0, y0)); b = imageLoad(coarse_geo, ivec2(x1, y0));
+        c = imageLoad(coarse_geo, ivec2(x0, y1)); d = imageLoad(coarse_geo, ivec2(x1, y1));
+    }
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+// B-spline cubique de l'état grossier : la pluie accumulée d'une cellule
+// grossière est une moyenne de bloc ; l'interpolation bilinéaire en ferait des
+// marches visibles au pied des falaises côtières, la B-spline la lisse (C2).
+vec4 bsplineState(vec2 pos) {
+    int cw = int(params.coarse_width);
+    int ch = int(params.coarse_height);
+    ivec2 i0 = ivec2(floor(pos));
+    vec2 f = pos - vec2(i0);
+    vec2 f2 = f * f;
+    vec2 f3 = f2 * f;
+    vec2 w0 = (1.0 - 3.0 * f + 3.0 * f2 - f3) / 6.0;
+    vec2 w1 = (4.0 - 6.0 * f2 + 3.0 * f3) / 6.0;
+    vec2 w2 = (1.0 + 3.0 * f + 3.0 * f2 - 3.0 * f3) / 6.0;
+    vec2 w3 = f3 / 6.0;
+    float wx[4] = float[4](w0.x, w1.x, w2.x, w3.x);
+    float wy[4] = float[4](w0.y, w1.y, w2.y, w3.y);
+    vec4 sum = vec4(0.0);
+    for (int j = 0; j < 4; j++) {
+        int y = clamp(i0.y - 1 + j, 0, ch - 1);
+        for (int i = 0; i < 4; i++) {
+            int x = (((i0.x - 1 + i) % cw) + cw) % cw;
+            sum += imageLoad(coarse_state, ivec2(x, y)) * (wx[i] * wy[j]);
+        }
+    }
+    return sum;
+}
+
+// Cellule à `distance_km` de `pixel` dans la direction (est, nord) `dir`.
+ivec2 cellAlong(ivec2 pixel, vec2 dir, float distance_km) {
+    vec3 n = pg_cell_unit_vector(pixel, params.width, params.height);
+    vec3 d = pg_east_at(n) * dir.x + pg_north_at(n) * dir.y;
+    float angle = distance_km / max(params.radius_km, 1.0);
+    vec3 v = n * cos(angle) + d * sin(angle);
+    vec2 pos = pg_unit_vector_to_pos(v, params.width, params.height);
+    return pg_wrap_cell(ivec2(floor(pos)), params.width, params.height);
+}
+
+float surfaceAt(ivec2 pixel) {
+    return max(imageLoad(geo_texture, pixel).r - params.sea_level, 0.0);
+}
+
 void main() {
     ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
-    
     if (pixel.x >= int(params.width) || pixel.y >= int(params.height)) {
         return;
     }
-    
-    // Sans atmosphère (3) ou Stérile (5) = sec, pas de précipitations
+    vec4 climate = imageLoad(climate_texture, pixel);
+    vec4 physics = imageLoad(climate_physics, pixel);
+
+    // Sans atmosphère (3) ou stérile (5) : ni pluie ni vent.
     if (params.atmosphere_type == 3u || params.atmosphere_type == 5u) {
-        vec4 climate = imageLoad(climate_texture, pixel);
         imageStore(climate_texture, pixel, vec4(climate.r, 0.0, 0.0, 0.0));
+        imageStore(climate_physics, pixel, vec4(0.0, physics.g, 0.0, 0.0));
         imageStore(precipitation_colored, pixel, getPrecipitationColor(0.0));
         return;
     }
-    
-    // Point sur la sphère pour le bruit 3D (sans couture ni étirement polaire)
-    vec3 coords = pg_cell_sphere_point(pixel, params.width, params.height, params.cylinder_radius);
-    
-    // Latitude réelle normalisée [0=équateur, 1=pôle], signe positif au Nord
-    float signed_lat = pg_cell_latitude_norm(pixel, params.width, params.height);
-    // Signe de la latitude dans le sens des lignes de la carte (+1 vers le Sud),
-    // utilisé pour la composante méridienne du vent stockée en repère image.
-    float row_lat_sign = -sign(signed_lat);
-    float lat = abs(signed_lat);
-    
-    // =========================================================================
-    // DOMAIN WARPING - Distorsion des coordonnées pour briser les formes rondes
-    // =========================================================================
-    // Le domain warping déforme l'espace d'entrée du bruit, créant des
-    // frontières irrégulières et des formes étirées au lieu de blobs ronds.
-    
-    float noise_base = 1.0 / params.cylinder_radius;
-    float warp_scale = noise_base * 0.72;
-    
-    // Première passe de warping (grande échelle)
-    float warp_x = fbm(coords * warp_scale, 4, 0.5, 2.0, params.seed + 5000u);
-    float warp_y = fbm(coords * warp_scale + vec3(5.2, 1.3, 2.8), 4, 0.5, 2.0, params.seed + 5100u);
-    float warp_z = fbm(coords * warp_scale + vec3(2.7, 8.1, 4.3), 4, 0.5, 2.0, params.seed + 5200u);
-    
-    // Warp plus fort pour briser les bandes horizontales
-    float warp_strength = 0.28 * params.cylinder_radius;
-    vec3 warped_coords = coords + vec3(warp_x, warp_y, warp_z) * warp_strength;
-    
-    float continental = fbm(warped_coords * noise_base * 0.75, 5, 0.52, 2.02, params.seed + 1000u);
-    float regional = fbm(warped_coords * noise_base * 2.4, 4, 0.52, 2.04, params.seed + 2000u);
-    float local_detail = fbm(coords * noise_base * 7.0, 3, 0.48, 2.08, params.seed + 3000u);
-    // Le détail local était assez fort pour produire des isolignes ondulées
-    // lorsqu'il traversait les seuils de végétation de final_map. Les masses
-    // continentales et régionales portent déjà la diversité climatique : le
-    // dernier octave ne sert plus que de variation très discrète.
-    float noise = continental * 0.22 + regional * 0.14 + local_detail * 0.012;
-    
-    // =========================================================================
-    // MODULATION LATITUDINALE - Cellules de Hadley modulées par du bruit
-    // =========================================================================
-    // Bruit de modulation : ondule les bandes latitudinales pour casser la rigidité
-    // Ce bruit déplace la latitude "effective" de ±8° environ
-    float lat_warp = fbm(warped_coords * noise_base * 0.8, 3, 0.5, 2.0, params.seed + 7000u);
-    float longitude_angle = pg_cell_longitude(pixel, params.width, params.height);
-    float lat_taper = 1.0 - smoothstep(0.80, 1.0, lat);
-    float signed_warped_lat = clamp(
-        signed_lat
-        + (lat_warp * 0.24 + sin(longitude_angle * 2.0 + lat_warp * 2.2) * 0.065) * lat_taper,
-        -1.0,
-        1.0
-    );
-    float warped_lat = abs(signed_warped_lat);
-    
-    // Amplitude de modulation réduite pour laisser le bruit continental dominer
-    // On veut des tendances latitudinales, pas des bandes dures
-    float lat_moisture = 0.0;
-    // ITCZ - Équateur : boost humidité (modéré)
-    lat_moisture += 0.07 * exp(-pow((warped_lat - 0.0) / 0.19, 2.0));
-    // Subtropicaux : réduction modérée (déserts à ~30°)
-    lat_moisture -= 0.06 * exp(-pow((warped_lat - 0.33) / 0.16, 2.0));
-    // Latitudes moyennes : léger boost (~55°)
-    lat_moisture += 0.04 * exp(-pow((warped_lat - 0.61) / 0.18, 2.0));
-    // Pôles : plus sec
-    lat_moisture -= 0.10 * smoothstep(0.70, 0.98, warped_lat);
-    
-    // =========================================================================
-    // INFLUENCE DE LA GÉOGRAPHIE
-    // =========================================================================
-    vec4 geo = imageLoad(geo_texture, pixel);
-    float height = geo.r;
-    // L'atmosphère suit la surface libre de l'océan, pas le plancher marin.
-    // Utiliser geo.r directement sous sea_level transformait les dorsales et
-    // plaines abyssales en montagnes atmosphériques, créant de faux lift/rain
-    // shadows qui pouvaient se manifester comme une couture longitudinale.
-    float atmospheric_surface = max(height, params.sea_level);
-    // Vents dominants simplifiés : alizés, vents d'ouest, vents polaires.
-    // Les cellules se chevauchent sur une large bande. Une sélection abrupte
-    // de la direction créait des cassures horizontales visibles dans le fetch.
-    float tropical_to_mid = smoothstep(0.23, 0.43, warped_lat);
-    float mid_to_polar = smoothstep(0.56, 0.78, warped_lat);
-    float zonal_wind = mix(-1.0, 0.92, tropical_to_mid);
-    zonal_wind = mix(zonal_wind, -0.72, mid_to_polar);
-    float meridional_wind = mix(
-        -row_lat_sign * 0.24,
-        row_lat_sign * 0.10,
-        tropical_to_mid
-    );
-    meridional_wind = mix(meridional_wind, -row_lat_sign * 0.07, mid_to_polar);
-    vec2 wind = normalize(vec2(zonal_wind, meridional_wind));
 
-    // Fetch océanique en amont : une côte exposée reçoit davantage d'humidité
-    // qu'un intérieur continental, sans simulation itérative coûteuse. Les
-    // apports est et ouest sont calculés séparément puis mélangés pendant la
-    // transition entre cellules; ainsi le changement de vent ne découpe pas
-    // la carte en bandes.
-    float fetch_from_west = 0.0;
-    float fetch_from_east = 0.0;
-    float fetch_weight = 0.0;
-    float peak_from_west = atmospheric_surface;
-    float peak_from_east = atmospheric_surface;
-    for (int step_index = 1; step_index <= 8; step_index++) {
-        // Pas physiques constants (3 largeurs de cellule équatoriales) : près
-        // des pôles, les cellules sont plus étroites et il en faut davantage.
-        ivec2 step_offset = pg_isotropic_offset(
-            pixel, vec2(float(step_index * 3), 0.0), params.width, params.height
-        );
-        float west_height = terrainHeight(pixel - step_offset);
-        float east_height = terrainHeight(pixel + step_offset);
-        float weight = 1.0 / (1.0 + float(step_index) * 0.34);
-        fetch_from_west += oceanAvailability(west_height) * weight;
-        fetch_from_east += oceanAvailability(east_height) * weight;
-        fetch_weight += weight;
-        peak_from_west = max(peak_from_west, max(west_height, params.sea_level));
-        peak_from_east = max(peak_from_east, max(east_height, params.sea_level));
+    vec2 cpos = coarsePos(pixel);
+    vec4 state = bsplineState(cpos);
+    vec4 wind = bilinear(1, cpos);
+    float coarse_surface = bilinear(2, cpos).r;
+    float precipitation = max(state.a / max(params.accumulation_count, 1.0), 0.0) * 365.25;
+
+    // --- Orographie locale (km réels) -------------------------------------
+    // La grille grossière porte déjà le relief moyen ; on ne redistribue ici
+    // que l'écart de la cellule à la moyenne de son bloc et la pente au vent.
+    float surface = surfaceAt(pixel);
+    float speed = length(wind.rg);
+    float orographic = 1.0;
+    if (speed > 0.05) {
+        vec2 dir = wind.rg / speed;
+        // Noyaux continus le long du vent (pas de point unique) : la pente au
+        // vent est une moyenne pondérée sur 1-8 km, l'abri une moyenne douce
+        // des reliefs situés 6-36 km en amont. Évite les marches de pluie
+        // quand un échantillon franchit une côte ou une crête.
+        float near_sum = 0.0;
+        float near_weight = 0.0;
+        for (int k = 1; k <= 8; k++) {
+            float weight = 1.0 - float(k - 1) / 8.0;
+            near_sum += surfaceAt(cellAlong(pixel, -dir, float(k))) * weight;
+            near_weight += weight;
+        }
+        float upwind_near = near_sum / near_weight;
+        float far_sum = 0.0;
+        float far_weight = 0.0;
+        for (int k = 0; k < 7; k++) {
+            float height = surfaceAt(cellAlong(pixel, -dir, 6.0 + float(k) * 5.0));
+            float weight = 1.0 + height / 1000.0;
+            far_sum += height * weight;
+            far_weight += weight;
+        }
+        float upwind_far = far_sum / far_weight;
+        float windward = clamp((surface - upwind_near) / 600.0, -1.0, 1.0);
+        float shadow = smoothstep(150.0, 1800.0, upwind_far - surface);
+        orographic = (1.0 + 0.35 * windward) * (1.0 - 0.35 * shadow);
     }
-    fetch_from_west /= max(fetch_weight, 0.0001);
-    fetch_from_east /= max(fetch_weight, 0.0001);
-    float eastward_share = smoothstep(-0.52, 0.52, zonal_wind);
-    float directional_fetch = mix(fetch_from_east, fetch_from_west, eastward_share);
-    float bilateral_fetch = (fetch_from_west + fetch_from_east) * 0.5;
-    float ocean_fetch = mix(bilateral_fetch, directional_fetch, 0.56);
-    ivec2 near_offset = pg_isotropic_offset(pixel, vec2(3.0, 0.0), params.width, params.height);
-    float near_upwind_height = mix(
-        max(terrainHeight(pixel + near_offset), params.sea_level),
-        max(terrainHeight(pixel - near_offset), params.sea_level),
-        eastward_share
-    );
-    float upstream_peak = mix(peak_from_east, peak_from_west, eastward_share);
-    float altitude_above_sea = max(0.0, height - params.sea_level);
-    float orographic_lift = smoothstep(80.0, 1800.0, atmospheric_surface - near_upwind_height);
-    float rain_shadow = smoothstep(250.0, 2800.0, upstream_peak - atmospheric_surface);
-    float altitude_drying = smoothstep(2200.0, 7000.0, altitude_above_sea);
-    vec4 climate = imageLoad(climate_texture, pixel);
-    float warm_evaporation = smoothstep(-12.0, 28.0, climate.r);
-    float geographic_moisture = (
-        oceanAvailability(height) * 0.13
-        + ocean_fetch * mix(0.10, 0.23, warm_evaporation)
-        + orographic_lift * (0.12 + ocean_fetch * 0.16)
-        - rain_shadow * (1.0 - ocean_fetch * 0.35) * 0.20
-        - altitude_drying * 0.12
-    );
-    
-    // =========================================================================
-    // ASSEMBLAGE ET NORMALISATION
-    // =========================================================================
-    
-    // Le bruit brut est dans environ [-0.65, 0.65]
-    // Normalisation douce : centrer autour de 0.5 sans amplification excessive
-    // Cela préserve la diversité des valeurs intermédiaires
-    float base = 0.48 + noise;
-    
-    // Ajouter les modifications latitudinales et géographiques
-    // Pas de smoothstep : on garde la distribution naturelle du bruit
-    // pour éviter de pousser les valeurs vers les extrêmes 0.0 et 1.0
-    float modified = base + lat_moisture + geographic_moisture;
-    modified = clamp(modified, 0.0, 1.0);
-    
-    // =========================================================================
-    // APPLICATION DE avg_precipitation
-    // =========================================================================
-    // Décalage global linéaire : le réglage conserve le relief climatique et
-    // la lisibilité des valeurs intermédiaires, même sur une planète sèche.
-    float global_shift = (params.avg_precipitation - 0.5) * 0.90;
-    float humidity = clamp(modified + global_shift, 0.0, 1.0);
-    
-    // Atténuation polaire multiplicative : réduit l'humidité aux hautes latitudes
-    // indépendamment du bruit (empêche les bords de monter)
-    float polar_damping = mix(0.46, 1.0, smoothstep(-24.0, 2.0, climate.r));
-    humidity *= polar_damping;
-    
-    // Clamp de sécurité final
-    humidity = clamp(humidity, 0.0, 1.0);
-    
-    // =========================================================================
-    // ÉCRITURE
-    // =========================================================================
-    
-    imageStore(climate_texture, pixel, vec4(climate.r, humidity, wind.x, wind.y));
-    imageStore(precipitation_colored, pixel, getPrecipitationColor(humidity));
+    orographic *= exp(clamp((surface - coarse_surface) / 2500.0, -0.5, 0.5));
+    precipitation *= clamp(orographic, 0.35, 2.2);
+
+    // --- Variation régionale discrète (échelles atmosphériques de référence)
+    vec3 p = pg_noise_rotate(pg_cell_unit_vector(pixel, params.width, params.height)) * PGC_ATMOSPHERE_REFERENCE_RADIUS_KM;
+    float variation = fbm(p / 900.0, 3, 0.5, 2.0, params.seed + 1000u) * 0.7
+        + fbm(p / 250.0, 2, 0.5, 2.0, params.seed + 2000u) * 0.3;
+    precipitation *= exp(variation * params.variation * 2.0);
+    precipitation = max(precipitation, 0.0);
+
+    float index = precipitation / (precipitation + PRECIPITATION_INDEX_REFERENCE_MM);
+    // Repère image : +x = est, +y = sud.
+    vec2 wind_image = vec2(wind.r, -wind.g);
+    imageStore(climate_texture, pixel, vec4(climate.r, index, wind_image));
+    imageStore(climate_physics, pixel, vec4(precipitation, physics.g, state.r, wind.b));
+    imageStore(precipitation_colored, pixel, getPrecipitationColor(index));
 }

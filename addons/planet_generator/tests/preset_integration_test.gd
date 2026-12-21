@@ -161,6 +161,14 @@ func _check_cell_query(result: PlanetGenerationResult, cell: Vector2i) -> void:
     _check(_is_finite_number(surface), "finite surface elevation at %s" % str(cell))
     _check(_is_finite_number(temperature), "finite temperature at %s" % str(cell))
     _check(_is_finite_number(precipitation), "finite precipitation at %s" % str(cell))
+    # Champs physiques du climat (lot L10).
+    var precipitation_mm := result.get_precipitation_mm_at(cell)
+    var wind := result.get_wind_at(cell)
+    _check(_is_finite_number(precipitation_mm) and precipitation_mm >= 0.0, "precipitation in mm/year at %s" % str(cell))
+    _check(_is_finite_number(wind.x) and _is_finite_number(wind.y) and wind.length() < 60.0, "surface wind in m/s at %s" % str(cell))
+    _check(_is_finite_number(result.get_seasonal_amplitude_at(cell)), "seasonal amplitude at %s" % str(cell))
+    _check(_is_finite_number(result.get_precipitable_water_at(cell)), "precipitable water at %s" % str(cell))
+    _check(_is_finite_number(result.get_vertical_motion_at(cell)), "vertical motion at %s" % str(cell))
 
     var water_type := result.get_water_type_at(cell)
     _check(water_type in [
