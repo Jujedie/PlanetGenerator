@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://fbxajeetbm7w"
+path="res://.godot/imported/export_plates.glsl-2bac5388d528cbe195a6dfddea09d319.res"
+
+[deps]
+
+source_file="res://addons/planet_generator/runtime/shaders/compute/export/export_plates.glsl"
+dest_files=["res://.godot/imported/export_plates.glsl-2bac5388d528cbe195a6dfddea09d319.res"]
+
+[params]
+

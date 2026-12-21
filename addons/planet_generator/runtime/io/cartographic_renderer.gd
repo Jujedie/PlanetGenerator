@@ -1,9 +1,14 @@
 class_name PGCartographicRenderer
 extends RefCounted
 
-## CPU reference renderer for cartographic output. It never mutates physical
-## simulation buffers. The tiled path can call the same pixel rules on haloed
-## tile data; the legacy path uses render_full_map after GPU readback.
+## Cartographic output renderer. It never mutates physical simulation buffers.
+## render_full_map is the CPU reference (also used on haloed tile data by the
+## tiled path); render_full_map_gpu applies the same pixel rules in
+## export_cartography.glsl and is the normal export path.
+
+const GPU_SHADER_PATH := "res://addons/planet_generator/runtime/shaders/compute/export/export_cartography.glsl"
+const GPU_SHADER_NAME := "export_cartography"
+const _GPU_PALETTE_HEADER_ENTRIES := 7
 
 const VIEW_PLANET := "planet"
 const VIEW_REGIONAL := "regional"
@@ -110,6 +115,187 @@ static func render_full_map(geo_data: PackedByteArray, water_data: PackedByteArr
 		"major_contour_m": intervals.y,
 	}
 
+## GPU version of render_full_map. Reads geo, water_mask and (optionally)
+## biome_id directly from the simulation textures, so no 16-byte-per-cell geo
+## readback is needed. Returns {} when the shader or a required texture is
+## missing; the caller then falls back to the CPU reference.
+static func render_full_map_gpu(gpu: PGGPUContext, radius_km: float,
+		sea_level: float, palette: PGCartographicPalette,
+		options: Dictionary = {}) -> Dictionary:
+	if gpu == null or gpu.rd == null:
+		return {}
+	if not gpu.pipelines.has(GPU_SHADER_NAME) or not gpu.shaders.has(GPU_SHADER_NAME):
+		return {}
+	for texture_name in ["geo", "water_mask"]:
+		if not gpu.textures.has(texture_name) or not gpu.textures[texture_name].is_valid():
+			return {}
+	var rd := gpu.rd
+	var geo_format := rd.texture_get_format(gpu.textures["geo"])
+	var dimensions := Vector2i(geo_format.width, geo_format.height)
+	var view := str(options.get("view", VIEW_PLANET))
+	var intervals := contour_intervals(view)
+	var waterless_surface := bool(options.get("waterless_surface", false))
+	var waterless_min := float(options.get("waterless_min_elevation", INF))
+	var waterless_max := float(options.get("waterless_max_elevation", -INF))
+	if waterless_surface and (
+		not is_finite(waterless_min)
+		or not is_finite(waterless_max)
+		or waterless_max <= waterless_min
+	):
+		# Rare path (topography stage skipped): derive the dry relief range once.
+		var geo_data := gpu.readback_texture_raw("geo")
+		var range_values := _relative_height_range(geo_data, sea_level)
+		waterless_min = range_values.x
+		waterless_max = range_values.y
+	if not is_finite(waterless_min) or not is_finite(waterless_max):
+		waterless_min = 0.0
+		waterless_max = 0.0
+
+	var has_biome: bool = gpu.textures.has("biome_id") and gpu.textures["biome_id"].is_valid()
+	var temporaries: Array[RID] = []
+	var biome_rid: RID
+	if has_biome:
+		biome_rid = gpu.textures["biome_id"]
+	else:
+		# The shader always declares the binding; give it a 1x1 placeholder.
+		var placeholder_format := RDTextureFormat.new()
+		placeholder_format.width = 1
+		placeholder_format.height = 1
+		placeholder_format.format = PGGPUContext.FORMAT_R32UI
+		placeholder_format.usage_bits = RenderingDevice.TEXTURE_USAGE_STORAGE_BIT
+		biome_rid = rd.texture_create(placeholder_format, RDTextureView.new())
+		temporaries.append(biome_rid)
+	var output_format := RDTextureFormat.new()
+	output_format.width = dimensions.x
+	output_format.height = dimensions.y
+	output_format.format = PGGPUContext.FORMAT_RGBA8
+	output_format.usage_bits = (
+		RenderingDevice.TEXTURE_USAGE_STORAGE_BIT
+		| RenderingDevice.TEXTURE_USAGE_CAN_COPY_FROM_BIT
+	)
+	var output_rid := rd.texture_create(output_format, RDTextureView.new())
+	if not output_rid.is_valid() or not biome_rid.is_valid():
+		for rid in temporaries:
+			gpu.release_rid(rid)
+		gpu.release_rid(output_rid)
+		return {}
+
+	var shader: RID = gpu.shaders[GPU_SHADER_NAME]
+	var texture_set := rd.uniform_set_create([
+		gpu.create_texture_uniform(0, gpu.textures["geo"]),
+		gpu.create_texture_uniform(1, gpu.textures["water_mask"]),
+		gpu.create_texture_uniform(2, biome_rid),
+		gpu.create_texture_uniform(3, output_rid),
+	], shader, 0)
+	var palette_bytes := _build_gpu_palette_buffer(
+		palette, sea_level, radius_km, intervals, waterless_min, waterless_max
+	)
+	var palette_buffer := rd.storage_buffer_create(palette_bytes.size(), palette_bytes)
+	var palette_uniform := RDUniform.new()
+	palette_uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER
+	palette_uniform.binding = 0
+	palette_uniform.add_id(palette_buffer)
+	var palette_set := rd.uniform_set_create([palette_uniform], shader, 1)
+	var image: Image = null
+	if texture_set.is_valid() and palette_set.is_valid():
+		var push := PackedByteArray()
+		push.resize(16)
+		push.encode_u32(0, dimensions.x)
+		push.encode_u32(4, dimensions.y)
+		push.encode_u32(8, palette.terrain_stops.size())
+		push.encode_u32(12, (1 if waterless_surface else 0) | (2 if has_biome else 0))
+		var compute_list := rd.compute_list_begin()
+		rd.compute_list_bind_compute_pipeline(compute_list, gpu.pipelines[GPU_SHADER_NAME])
+		rd.compute_list_bind_uniform_set(compute_list, texture_set, 0)
+		rd.compute_list_bind_uniform_set(compute_list, palette_set, 1)
+		rd.compute_list_set_push_constant(compute_list, push, push.size())
+		rd.compute_list_dispatch(compute_list, ceili(dimensions.x / 16.0), ceili(dimensions.y / 16.0), 1)
+		rd.compute_list_end()
+		gpu.submit_gpu_work()
+		gpu.sync_for_cpu("export_readback:cartography")
+		var data := rd.texture_get_data(output_rid, 0)
+		if data.size() == dimensions.x * dimensions.y * 4:
+			image = Image.create_from_data(dimensions.x, dimensions.y, false, Image.FORMAT_RGBA8, data)
+	# Uniform sets first: freeing a referenced resource invalidates its set.
+	gpu.release_rid(texture_set)
+	gpu.release_rid(palette_set)
+	gpu.release_rid(palette_buffer)
+	gpu.release_rid(output_rid)
+	for rid in temporaries:
+		gpu.release_rid(rid)
+	if image == null:
+		return {}
+
+	var label_placements := _draw_markers_on_image(image, dimensions, palette, view,
+		options.get("markers", []))
+	return {
+		"image": image,
+		"labels": label_placements,
+		"palette": palette.name,
+		"palette_version": palette.version,
+		"view": view,
+		"minor_contour_m": intervals.x,
+		"major_contour_m": intervals.y,
+		"renderer": "gpu",
+	}
+
+static func _relative_height_range(geo_data: PackedByteArray, sea_level: float) -> Vector2:
+	var minimum := INF
+	var maximum := -INF
+	for index in range(geo_data.size() / 16):
+		var relative_height := geo_data.decode_float(index * 16) - sea_level
+		minimum = minf(minimum, relative_height)
+		maximum = maxf(maximum, relative_height)
+	return Vector2(minimum, maximum)
+
+static func _build_gpu_palette_buffer(palette: PGCartographicPalette, sea_level: float,
+		radius_km: float, intervals: Vector2, waterless_min: float,
+		waterless_max: float) -> PackedByteArray:
+	if palette.terrain_stops.is_empty():
+		palette._set_fallback_stops()
+	var entries: Array = [
+		[palette.saltwater.r, palette.saltwater.g, palette.saltwater.b, palette.hillshade_strength],
+		[palette.freshwater.r, palette.freshwater.g, palette.freshwater.b, palette.biome_modulation_strength],
+		[palette.coastline.r, palette.coastline.g, palette.coastline.b, 0.0],
+		[palette.minor_contour.r, palette.minor_contour.g, palette.minor_contour.b, 0.0],
+		[palette.major_contour.r, palette.major_contour.g, palette.major_contour.b, 0.0],
+		[sea_level, radius_km, intervals.x, intervals.y],
+		[waterless_min, waterless_max, 0.0, 0.0],
+	]
+	assert(entries.size() == _GPU_PALETTE_HEADER_ENTRIES)
+	for stop in palette.terrain_stops:
+		var stop_color: Color = stop[1]
+		entries.append([float(stop[0]), stop_color.r, stop_color.g, stop_color.b])
+	var bytes := PackedByteArray()
+	bytes.resize(entries.size() * 16)
+	for i in range(entries.size()):
+		for c in range(4):
+			bytes.encode_float(i * 16 + c * 4, float(entries[i][c]))
+	return bytes
+
+static func _draw_markers_on_image(image: Image, dimensions: Vector2i,
+		palette: PGCartographicPalette, view: String, markers: Array) -> Array:
+	var label_placements: Array = []
+	if markers.is_empty():
+		return label_placements
+	var output := image.get_data()
+	for marker_value in markers:
+		if not marker_value is Dictionary:
+			continue
+		var marker: Dictionary = marker_value
+		var lon := deg_to_rad(float(marker.get("longitude_deg", 0.0)))
+		var lat := deg_to_rad(float(marker.get("latitude_deg", 0.0)))
+		var cell := PGPlanetGridContract.world_to_global_cell(lon, lat, dimensions)
+		_draw_marker(output, dimensions, cell, palette.marker, line_width(view))
+		label_placements.append({
+			"text": str(marker.get("label", "")),
+			"cell": cell,
+			"longitude_deg": float(marker.get("longitude_deg", 0.0)),
+			"latitude_deg": float(marker.get("latitude_deg", 0.0)),
+		})
+	image.set_data(dimensions.x, dimensions.y, false, Image.FORMAT_RGBA8, output)
+	return label_placements
+
 static func render_grid_overlay(dimensions: Vector2i, palette: PGCartographicPalette,
 		options: Dictionary = {}) -> Dictionary:
 	var pixel_count := dimensions.x * dimensions.y
@@ -117,11 +303,24 @@ static func render_grid_overlay(dimensions: Vector2i, palette: PGCartographicPal
 	output.resize(pixel_count * 4)
 	var view := str(options.get("view", VIEW_PLANET))
 	var alpha := clampi(int(options.get("alpha", 166)), 0, 255)
-	if view != VIEW_LOCAL:
+	if view != VIEW_LOCAL and pixel_count > 0:
+		# A meridian depends only on the column and a parallel only on the row
+		# (see _is_coordinate_grid), so build two template rows once and copy
+		# them instead of testing every pixel.
+		var grid_pixel := PackedByteArray()
+		grid_pixel.resize(4)
+		_write_color(grid_pixel, 0, palette.grid, alpha)
+		var meridian_row := PackedByteArray()
+		meridian_row.resize(dimensions.x * 4)
+		var full_row := PackedByteArray()
+		full_row.resize(dimensions.x * 4)
+		for x in range(dimensions.x):
+			full_row.encode_u32(x * 4, grid_pixel.decode_u32(0))
+			if _is_meridian_column(x, dimensions, view):
+				meridian_row.encode_u32(x * 4, grid_pixel.decode_u32(0))
+		output.clear()
 		for y in range(dimensions.y):
-			for x in range(dimensions.x):
-				if _is_coordinate_grid(x, y, dimensions, view):
-					_write_color(output, (y * dimensions.x + x) * 4, palette.grid, alpha)
+			output.append_array(full_row if _is_parallel_row(y, dimensions, view) else meridian_row)
 	return {
 		"image": Image.create_from_data(dimensions.x, dimensions.y, false, Image.FORMAT_RGBA8, output),
 		"view": view,
@@ -209,25 +408,30 @@ static func _is_coast(water_data: PackedByteArray, x: int, y: int,
 			return true
 	return false
 
+static func _grid_steps(view: String) -> Vector2:
+	return Vector2(10.0, 5.0) if view == VIEW_REGIONAL else Vector2(30.0, 15.0)
+
+static func _is_meridian_column(x: int, dimensions: Vector2i, view: String) -> bool:
+	var lon_step := _grid_steps(view).x
+	var lon_deg := rad_to_deg(PGPlanetGridContract.global_cell_to_world(Vector2i(x, 0), dimensions).x)
+	var next_lon_deg := rad_to_deg(PGPlanetGridContract.global_cell_to_world(
+		Vector2i((x + 1) % dimensions.x, 0), dimensions).x)
+	if next_lon_deg < lon_deg:
+		next_lon_deg += 360.0
+	return floori((lon_deg + 180.0) / lon_step) != floori((next_lon_deg + 180.0) / lon_step)
+
+static func _is_parallel_row(y: int, dimensions: Vector2i, view: String) -> bool:
+	var lat_step := _grid_steps(view).y
+	var lat_deg := rad_to_deg(PGPlanetGridContract.global_cell_to_world(Vector2i(0, y), dimensions).y)
+	var next_lat_deg := rad_to_deg(PGPlanetGridContract.global_cell_to_world(
+		Vector2i(0, mini(y + 1, dimensions.y - 1)), dimensions).y)
+	return floori((lat_deg + 90.0) / lat_step) != floori((next_lat_deg + 90.0) / lat_step)
+
+## Per-pixel form of the grid rule (meridian column or parallel row).
 static func _is_coordinate_grid(x: int, y: int, dimensions: Vector2i, view: String) -> bool:
 	if view == VIEW_LOCAL:
 		return false
-	var lon_step := 10.0 if view == VIEW_REGIONAL else 30.0
-	var lat_step := 5.0 if view == VIEW_REGIONAL else 15.0
-	var world := PGPlanetGridContract.global_cell_to_world(Vector2i(x, y), dimensions)
-	var right := PGPlanetGridContract.global_cell_to_world(Vector2i((x + 1) % dimensions.x, y), dimensions)
-	var down := PGPlanetGridContract.global_cell_to_world(Vector2i(x, mini(y + 1, dimensions.y - 1)), dimensions)
-	var lon_deg := rad_to_deg(world.x)
-	var next_lon_deg := rad_to_deg(right.x)
-	if next_lon_deg < lon_deg:
-		next_lon_deg += 360.0
-	var lon_bucket := floori((lon_deg + 180.0) / lon_step)
-	var next_lon_bucket := floori((next_lon_deg + 180.0) / lon_step)
-	if lon_bucket != next_lon_bucket:
-		return true
-	var lat_deg := rad_to_deg(world.y)
-	var next_lat_deg := rad_to_deg(down.y)
-	return floori((lat_deg + 90.0) / lat_step) != floori((next_lat_deg + 90.0) / lat_step)
+	return _is_meridian_column(x, dimensions, view) or _is_parallel_row(y, dimensions, view)
 
 static func _modulate_biome(color: Color, biome_id: int, strength: float) -> Color:
 	if strength <= 0.0 or biome_id == 0xFFFFFFFF:

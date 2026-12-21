@@ -29,6 +29,21 @@ static func normalize_preset(value) -> String:
 		return preset
 	return PRESET_STANDARD
 
+const INTEGRITY_EXHAUSTIVE := "exhaustive"
+const INTEGRITY_SAMPLED := "sampled"
+
+## Integrity check depth for an export. "integrity_mode" in params wins;
+## otherwise Minimal and Standard use the deterministic sampled checks and
+## Complete, Development (release validation) and Custom stay exhaustive.
+static func integrity_mode(params: Dictionary) -> String:
+	var requested := str(params.get("integrity_mode", "")).strip_edges().to_lower()
+	if requested in [INTEGRITY_EXHAUSTIVE, INTEGRITY_SAMPLED]:
+		return requested
+	var preset := normalize_preset(params.get("export_preset", PRESET_STANDARD))
+	if preset in [PRESET_MINIMAL, PRESET_STANDARD]:
+		return INTEGRITY_SAMPLED
+	return INTEGRITY_EXHAUSTIVE
+
 static func should_keep(key: String, params: Dictionary, path: String = "") -> bool:
 	if key in ALWAYS_METADATA:
 		return true
