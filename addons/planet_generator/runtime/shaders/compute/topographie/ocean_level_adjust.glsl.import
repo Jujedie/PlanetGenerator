@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://2a6x3tmf17kt"
+path="res://.godot/imported/ocean_level_adjust.glsl-f2ce705df70d7b3995af4e41cdc86053.res"
+
+[deps]
+
+source_file="res://addons/planet_generator/runtime/shaders/compute/topographie/ocean_level_adjust.glsl"
+dest_files=["res://.godot/imported/ocean_level_adjust.glsl-f2ce705df70d7b3995af4e41cdc86053.res"]
+
+[params]
+
