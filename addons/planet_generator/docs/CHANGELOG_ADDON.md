@@ -7,7 +7,7 @@
 - Rayon des géantes gazeuses jusqu'à 140 000 km (`gas_giant_max` dans le schéma ; les rocheuses restent à 12 742 km). `PGPlanetDescriptor.get_grid_dimensions()` suit le type de planète, `uses_atmospheric_tiles()` indique le chemin tuilé (rayon > ~1630 km). Le job de génération classique d'une telle géante produit la carte globale à la résolution grossière.
 - Paramètres optionnels : `gas_giant_coarse_width` (256 à 4096), `gas_giant_tile_size` (64 à 4096, 1024 par défaut), `gas_giant_detail_gain`, `gas_giant_rhines_radius_km`.
 - Mesures sous lavapipe (4 cœurs) : champ grossier 2048×1024 environ 2,9 s (une fois par planète, 40 Mo) ; tuile 1024² (1 048 576 km²) environ 0,46 s.
-- Choix assumé : sous ~1630 km l'échelle de Rhines reste celle des maquettes (rayon de référence 150 km) ; au-delà elle suit le rayon réel, d'où une discontinuité du nombre de bandes à la frontière.
+- Échelle de Rhines continue : jusqu'à ~1630 km elle reste celle des maquettes (rayon de la planète) ; de là à Jupiter le rayon de Rhines est interpolé en logarithme vers la référence de Jupiter (150 km, 12 bandes), puis proportionnel au rayon (`PGGasGiantAtmosphere.rhines_radius_for`). Plus de saut de bandes à la frontière.
 
 ## Non publié — lot L18 (génération de planètes à la demande)
 - `PGPlanetDescriptor` (`public/planet_descriptor.gd`) : une planète = graine + paramètres + version du générateur, environ 1,4 Ko en JSON (100 descripteurs : 140 Ko). Identifiant stable `get_id()` (indépendant du nom de la planète et de la version de l'add-on). `check_version()` compare la révision des sorties (`PGPlanetDescriptor.OUTPUT_REVISION`, à incrémenter dès qu'un lot change ce que produit une même graine) : un descripteur qui ne redonnerait plus la même planète est signalé.

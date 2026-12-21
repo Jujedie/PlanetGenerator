@@ -40,6 +40,8 @@ const GasGiantPhase := preload("res://addons/planet_generator/runtime/gpu/phases
 const TILE_SHADER_PATH := "res://addons/planet_generator/runtime/shaders/compute/gas_giant_tile.glsl"
 const TILE_SHADER_NAME := "gas_giant_tile"
 
+## Rayon à partir duquel l'échelle de Rhines quitte celle des maquettes (frontière monolithique).
+const RHINES_BLEND_START_KM := 1630.0
 ## Rayon moyen de Jupiter (km) : référence de l'échelle de Rhines du générateur
 ## (12 bandes par hémisphère à 10 h de rotation et jets de 4 unités).
 const JUPITER_RADIUS_KM := 69911.0
@@ -128,8 +130,23 @@ static func coarse_parameters(generation_params: Dictionary) -> Dictionary:
 	result["global_cell_area_km2"] = PGPlanetGridContract.effective_cell_area_km2(radius, coarse)
 	result["gas_giant_atmospheric"] = true
 	if not result.has("gas_giant_rhines_radius_km"):
-		result["gas_giant_rhines_radius_km"] = GasGiantPhase.RHINES_REF_RADIUS_KM * radius / JUPITER_RADIUS_KM
+		result["gas_giant_rhines_radius_km"] = rhines_radius_for(radius)
 	return result
+
+
+## Rayon utilisé pour l'échelle de Rhines d'une géante de rayon réel `radius`.
+## Jusqu'à la frontière du chemin monolithique (~1630 km) c'est le rayon lui-même
+## (comme les maquettes) ; de là à Jupiter il est interpolé en logarithme vers la
+## référence de Jupiter (150 km, 12 bandes), pour qu'aucun saut de bandes n'apparaisse
+## à la frontière ; au-delà de Jupiter il croît proportionnellement au rayon.
+static func rhines_radius_for(radius: float) -> float:
+	var ref := GasGiantPhase.RHINES_REF_RADIUS_KM
+	if radius <= RHINES_BLEND_START_KM:
+		return radius
+	if radius >= JUPITER_RADIUS_KM:
+		return ref * radius / JUPITER_RADIUS_KM
+	var t := log(radius / RHINES_BLEND_START_KM) / log(JUPITER_RADIUS_KM / RHINES_BLEND_START_KM)
+	return exp(lerpf(log(RHINES_BLEND_START_KM), log(ref), t))
 
 
 func _init(generation_params: Dictionary) -> void:

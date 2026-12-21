@@ -25,6 +25,9 @@ const WINDOW := 192
 var _failures: Array[String] = []
 
 
+const GasGiantPhase := preload("res://addons/planet_generator/runtime/gpu/phases/gas_giant_phase.gd")
+
+
 func _ready() -> void:
 	call_deferred("_run")
 
@@ -57,11 +60,31 @@ func _hash(image: Image) -> String:
 	return context.finish().hex_encode()
 
 
+func _test_rhines_continuity() -> void:
+	# Pas de saut de bandes à la frontière monolithique, ni à Jupiter ; 12 bandes à Jupiter.
+	var bands := func(radius: float) -> float:
+		return GasGiantPhase.rhines_band_count(9.9, PGGasGiantAtmosphere.rhines_radius_for(radius), 4.0, 12.0)
+	var below: float = bands.call(1629.0)
+	var above: float = bands.call(1631.0)
+	_check(absf(below - above) < 0.2, "bandes continues à 1630 km (%.2f / %.2f)" % [below, above])
+	var jup_below: float = bands.call(69900.0)
+	var jup_above: float = bands.call(69920.0)
+	_check(absf(jup_below - jup_above) < 0.2, "bandes continues à Jupiter (%.2f / %.2f)" % [jup_below, jup_above])
+	var previous: float = bands.call(1631.0)
+	var smooth := true
+	for radius in [2000.0, 5000.0, 12000.0, 30000.0, 60000.0]:
+		var current: float = bands.call(radius)
+		smooth = smooth and absf(current - previous) < 6.0
+		previous = current
+	_check(smooth, "variation progressive entre la frontière et Jupiter")
+
+
 func _run() -> void:
 	_test_equivalence()
 	_test_determinism_order_and_tile_size()
 	_test_seams_and_poles()
 	_test_jupiter_scale()
+	_test_rhines_continuity()
 	if _failures.is_empty():
 		print("GAS_GIANT_TILES: OK")
 	else:
