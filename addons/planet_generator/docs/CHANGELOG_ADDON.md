@@ -1,5 +1,9 @@
 # Planet Generator Addon — Changelog
 
+## 4.0.1
+
+Correctif de rendu des eaux peu profondes. `PGPlanetDescriptor.OUTPUT_REVISION` passe à 2 : le début du talus sous le plateau continental est plus doux (`base_elevation.glsl`, exposant 0,8 → 1,25 ; part de l'océan à moins de 200 m inchangée). `final_map.glsl` : teinte de la mer calculée sur une profondeur lissée (`smoothedSeaDepth`), turquoise limité au liseré côtier, rampes de profondeur qui se recouvrent. `COULEURS_ELEVATIONS` : paliers bathymétriques de −1 à −800 m resserrés. Résumé : [`../../../CHANGELOG.md`](../../../CHANGELOG.md).
+
 ## 4.0.0
 
 Premier numéro commun au standalone et à l'add-on (plus de suffixe `-addon.N`). API publique version 2, étendue sans rien retirer. Le détail des lots ci-dessous remplace les anciennes entrées « Non publié ». Résumé pour les utilisateurs : [`../../../CHANGELOG.md`](../../../CHANGELOG.md).
