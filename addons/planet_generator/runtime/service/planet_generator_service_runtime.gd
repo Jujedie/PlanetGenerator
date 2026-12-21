@@ -15,6 +15,24 @@ var _job_counter: int = 0
 var _shutting_down: bool = false
 
 
+## Niveau du journal du générateur ("error", "warning", "info", "debug").
+## Par défaut "warning" dans un projet hôte : l'add-on reste silencieux.
+func set_log_level(level: Variant) -> void:
+	PGLog.set_level(level)
+
+
+func get_log_level() -> String:
+	return PGLog.get_level_name()
+
+
+## Libère les shaders et pipelines GPU gardés en cache entre deux
+## générations (par exemple avant une scène gourmande en mémoire vidéo).
+## Sans effet pendant une génération : la demande passe après elle dans la
+## file du worker GPU.
+func release_gpu_cache() -> bool:
+	return PGGPUGenerationWorker.release_gpu_cache()
+
+
 func get_api_version() -> int:
 	return PGAddonInfo.API_VERSION
 

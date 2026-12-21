@@ -1,5 +1,11 @@
 # Planet Generator Addon — Changelog
 
+## Non publié — lot L5 (infrastructure GPU)
+- Shaders and compute pipelines are now cached on the shared RenderingDevice and reused by every following generation (batch, add-on jobs); `PlanetGeneratorServiceRuntime.release_gpu_cache()` and `PGGPUContext.release_persistent_resources()` free them explicitly, and the worker shutdown frees them before the device.
+- The performance report publishes real GPU time per phase (`gpu_phase_ms`, `gpu_timing`) measured with `RenderingDevice.capture_timestamp`; `phase_enqueue_and_cpu_ms` keeps the CPU-side enqueue times.
+- New leveled logger `PGLog` (error, warning, info, debug). Default is `warning` in host projects, `info` in the standalone (`planet_generator/logging/level`), overridable with `PG_LOG_LEVEL` or `PlanetGeneratorServiceRuntime.set_log_level()`.
+- New shared dispatch API in `PGGPUContext`: `begin_compute()` batches several dispatches in one compute list with barriers, `pack_push_constants()`, `get_or_create_uniform_set()`, `read_buffer()`. Phases are not migrated yet.
+
 ## 3.1.0-addon.1
 - Synchronized the generation core with standalone Planet Generator 3.1.0 (`76c1513c49539716f541dac67294ce29479b57de`).
 - Added explicit disabled-hydrology GPU initialization for airless/sterile worlds, with CPU fallback.

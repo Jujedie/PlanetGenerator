@@ -125,6 +125,11 @@ func _on_current_finished(seed: int, run_dir: String) -> void:
 		"peak_vram_bytes": int(perf.get("peak_vram_bytes", 0)),
 		"peak_system_ram_bytes": int(perf.get("peak_system_ram_bytes", 0)),
 		"gpu_simulation_wall_ms": float(perf.get("gpu_simulation_wall_ms", 0.0)),
+		# Temps GPU réels (horodatages) ; ceux de la 1re génération incluent la
+		# compilation des pipelines, mis en cache pour les suivantes.
+		"gpu_time_ms": float(perf.get("gpu_timing", {}).get("total_ms", 0.0)),
+		"gpu_phase_ms": perf.get("gpu_phase_ms", {}).duplicate(true),
+		"pipeline_cache_hits": int(perf.get("pipeline_cache_hits", 0)),
 		"output": run_dir,
 	})
 
@@ -173,12 +178,14 @@ func _finish_batch(cancelled: bool) -> void:
 	running = false
 
 	var total_ms: float = 0.0
+	var gpu_total_ms: float = 0.0
 	var peak_vram: int = 0
 	var peak_ram: int = 0
 	var succeeded: int = 0
 	var integrity_pass: int = 0
 	for run in _runs:
 		total_ms += float(run.get("elapsed_ms", 0.0))
+		gpu_total_ms += float(run.get("gpu_time_ms", 0.0))
 		peak_vram = maxi(peak_vram, int(run.get("peak_vram_bytes", 0)))
 		peak_ram = maxi(peak_ram, int(run.get("peak_system_ram_bytes", 0)))
 		if bool(run.get("ok", false)):
@@ -196,6 +203,7 @@ func _finish_batch(cancelled: bool) -> void:
 		"failed": _runs.size() - succeeded,
 		"integrity_pass": integrity_pass,
 		"average_elapsed_ms": total_ms / float(measured),
+		"average_gpu_time_ms": gpu_total_ms / float(measured),
 		"peak_vram_bytes": peak_vram,
 		"peak_system_ram_bytes": peak_ram,
 		"runs": _runs.duplicate(true),

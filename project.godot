@@ -48,6 +48,10 @@ enabled=PackedStringArray("res://addons/planet_generator/plugin.cfg")
 locale/translations=PackedStringArray("res://data/translations/base.de.translation", "res://data/translations/base.en.translation", "res://data/translations/base.fr.translation", "res://data/translations/base.ru.translation")
 locale/locale_filter_mode=1
 
+[planet_generator]
+
+logging/level="info"
+
 [rendering]
 
 textures/canvas_textures/default_texture_filter=0

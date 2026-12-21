@@ -155,9 +155,9 @@ func _read_growth_batch_status(
 	# This is the only synchronization introduced by early convergence. The
 	# transfer is one uvec2 per 16x16 workgroup (64 KiB at 2048x1024), not a full
 	# region texture readback.
-	ctx.gpu.sync_for_cpu(sync_reason)
+	# read_buffer() synchronise puis lit, en préservant les horodatages GPU.
 	var byte_count := group_count * 8
-	var flags := ctx.rd.buffer_get_data(stats_buffer, 0, byte_count)
+	var flags := ctx.gpu.read_buffer(stats_buffer, 0, byte_count, sync_reason)
 	if flags.size() != byte_count:
 		return {"changed": true, "unassigned": -1}
 	# Native bulk reinterpretation is substantially cheaper than two byte-array
