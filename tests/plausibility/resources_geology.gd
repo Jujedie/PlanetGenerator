@@ -117,7 +117,7 @@ func _criterion(name: String, f: Dictionary, i: int) -> bool:
 	var temp: float = f["climate"][i * 4]
 	var humidity: float = f["climate"][i * 4 + 1]
 	if humidity > 1.5:
-		humidity = humidity / 2000.0
+		humidity = humidity / (humidity + 1000.0)
 	match name:
 		"convergent":
 			return not ocean and boundary > 0.05
@@ -142,13 +142,13 @@ func _criterion(name: String, f: Dictionary, i: int) -> bool:
 
 ## [id du contrôle, ressources de la famille, critère, référence, ressources
 ## dont seules les cellules de la référence comptent].
-## Les évaporites sont mesurées sur le template Dry World : le climat actuel
-## de la planète de référence n'a presque pas de terres arides (humidité
-## minimale vers 0,4, à revoir avec le lot L10).
+## Les évaporites sont aussi mesurées sur le template Dry World, où les
+## terres arides dominent.
 const DRY_FAMILIES := [
 	["evaporites_arid", ["Sel", "Gypse", "Strontium"], "arid", "land"],
 ]
 const FAMILIES := [
+	["evaporites_arid_earth", ["Sel", "Gypse", "Strontium"], "arid", "land"],
 	["porphyry_cu_mo_arc", ["Cuivre", "Molybdène", "Rhénium", "Arsenic"], "convergent", "land"],
 	["placer_gold_rivers", ["Or", "Gravier"], "river", "land"],
 	["bauxite_tropical_humid", ["Bauxite", "Gallium"], "tropical_humid", "land"],

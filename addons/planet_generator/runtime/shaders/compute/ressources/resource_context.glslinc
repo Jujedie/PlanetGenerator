@@ -38,10 +38,11 @@ const int CTX_COUNT = 17;
 
 const uint PLANET_NO_ATMOS = 3u;
 
-// Humidité normalisée 0..1. Le canal G du climat est aujourd'hui un indice
-// 0..1 ; s'il passe en mm/an (lot L10), on le ramène sur la même échelle.
+// Humidité normalisée 0..1. Depuis L10, le canal G du climat vaut
+// P / (P + 1000 mm) : 0,15 ≈ 180 mm/an (aride), 0,3 ≈ 430 mm, 0,5 = 1000 mm,
+// 0,7 ≈ 2300 mm. Une valeur > 1,5 serait des mm/an bruts, ramenés pareil.
 float rc_humidity(float g) {
-    return g <= 1.5 ? clamp(g, 0.0, 1.0) : clamp(g / 2000.0, 0.0, 1.0);
+    return g <= 1.5 ? clamp(g, 0.0, 1.0) : g / (g + 1000.0);
 }
 
 bool rc_is_ocean(uint water_type) {
@@ -96,7 +97,8 @@ void rc_compute_contexts(
         * smoothstep(5.0, 15.0, temp_c) * (1.0 - smoothstep(15.0, 50.0, relief));
     float river = flux_hi > flux_lo ? smoothstep(flux_lo, flux_hi, flux) : 0.0;
     ctx[CTX_PLACER] = hydro * land * river * (1.0 - smoothstep(2500.0, 4000.0, rel));
-    ctx[CTX_TOURBIERE] = hydro * land * smoothstep(0.55, 0.75, humidity)
+    // Tourbières boréales et tempérées : dès ~500 mm/an quand il fait frais.
+    ctx[CTX_TOURBIERE] = hydro * land * smoothstep(0.30, 0.42, humidity)
         * smoothstep(-8.0, -2.0, temp_c) * (1.0 - smoothstep(10.0, 16.0, temp_c))
         * flat_land * lowland;
     ctx[CTX_VOLCANIQUE] = land * max(conv * smoothstep(800.0, 2000.0, rel), div);
