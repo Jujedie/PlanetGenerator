@@ -84,8 +84,6 @@ static func run_until_climate(p: Dictionary) -> Dictionary:
 	orchestrator.run_base_elevation_phase(p, w, h)
 	orchestrator.run_crust_age_phase(p, w, h)
 	orchestrator.run_cratering_phase(p, w, h)
-	orchestrator.run_pre_erosion_climate_phase(p, w, h)
-	orchestrator.run_erosion_phase(p, w, h)
 	orchestrator.run_atmosphere_phase(p, w, h)
 	gpu.sync_for_cpu("plausibility_climate")
 	var result := {

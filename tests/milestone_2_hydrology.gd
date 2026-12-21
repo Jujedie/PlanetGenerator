@@ -161,14 +161,6 @@ func _generate_snapshot(obsolete_river_iterations: int) -> Dictionary:
 		# ont été calibrés sur cette géographie.
 		"ocean_ratio": 34.0,
 		"terrain_scale": 150.0,
-		"erosion_iterations": 12,
-		"rain_rate": 0.02,
-		"evap_rate": 0.01,
-		"flow_rate": 0.35,
-		"erosion_rate": 0.15,
-		"deposition_rate": 0.12,
-		"capacity_multiplier": 2.5,
-		"flux_iterations": 2,
 		"spreading_rate": 50.0,
 		"max_crust_age": 200.0,
 		"subsidence_coeff": 2800.0,
@@ -192,8 +184,6 @@ func _generate_snapshot(obsolete_river_iterations: int) -> Dictionary:
 
 	orchestrator.run_base_elevation_phase(params, test_resolution.x, test_resolution.y)
 	orchestrator.run_crust_age_phase(params, test_resolution.x, test_resolution.y)
-	orchestrator.run_pre_erosion_climate_phase(params, test_resolution.x, test_resolution.y)
-	orchestrator.run_erosion_phase(params, test_resolution.x, test_resolution.y)
 	orchestrator.run_atmosphere_phase(params, test_resolution.x, test_resolution.y)
 	orchestrator.run_water_phase(params, test_resolution.x, test_resolution.y)
 

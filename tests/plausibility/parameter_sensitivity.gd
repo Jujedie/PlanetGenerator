@@ -22,9 +22,19 @@ const FAMILIES := [
 ## Couches internes : une modification limitée à ces couches n'est visible
 ## dans aucune carte exportée et ne compte donc pas comme un effet.
 const INTERNAL_LAYERS := ["geo.state"]
-## Valeurs de test explicites lorsque la règle générale coûterait trop cher.
+## Valeurs de test explicites lorsque la règle générale ne convient pas.
 const VALUE_OVERRIDES := {
-	"erosion_iterations": 10.0,
+	"planet_density": 10.0,
+}
+## Curseurs testés sur une autre famille que celle de leur catégorie, avec le
+## contexte où leur effet existe. La densité ne fixe que la gravité, qui ne
+## sert qu'à la transition cratère simple / complexe (diamètre ≈ 29 km / g) des
+## planètes sans atmosphère. Sur un corps de 150 km de rayon (g ≈ 0,23 m/s² à
+## 5,51 g/cm³), cette transition vaut ≈ 126 km : elle n'est franchie qu'avec
+## une densité de 10 g/cm³ (≈ 69 km) et les plus grands cratères permis
+## (rayon plafonné à 25 % du rayon planétaire, soit 37,5 km).
+const KEY_CONTEXT_OVERRIDES := {
+	"planet_density": {"family": "airless", "base": {"crater_max_radius": 37.0}},
 }
 ## Rayon 150 km et cellules fixes de 1 km² (100 ha), comme les autres scènes.
 const RESOLUTION := C.DEFAULT_RESOLUTION
@@ -54,12 +64,21 @@ func _run() -> void:
 			if str(definition.get("kind", "")) != "slider":
 				continue
 			var key := str(definition["key"])
-			if key in IGNORED_KEYS or not (str(definition["category"]) in family["categories"]):
+			if key in IGNORED_KEYS:
+				continue
+			var key_reference := reference
+			var overrides := base_overrides.duplicate()
+			if KEY_CONTEXT_OVERRIDES.has(key):
+				var context: Dictionary = KEY_CONTEXT_OVERRIDES[key]
+				if str(context["family"]) != str(family["name"]):
+					continue
+				overrides.merge(context.get("base", {}), true)
+				key_reference = C.fingerprint(C.run_full(C.params(RESOLUTION, overrides)))
+			elif not (str(definition["category"]) in family["categories"]):
 				continue
 			var value := _test_value(definition)
-			var overrides := base_overrides.duplicate()
 			overrides[key] = value
-			var changed := _changed_layers(reference, C.fingerprint(C.run_full(C.params(RESOLUTION, overrides))))
+			var changed := _changed_layers(key_reference, C.fingerprint(C.run_full(C.params(RESOLUTION, overrides))))
 			var visible := changed.filter(func(layer_name): return not (layer_name in INTERNAL_LAYERS))
 			C.report(
 				"sensitivity.%s.%s" % [family["name"], key],
