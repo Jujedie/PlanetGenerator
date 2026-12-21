@@ -105,18 +105,16 @@ func write_climate_physics_from_rgba32f(climate_rgba32f: PackedByteArray,
 	var physics := physics_rgba32f.to_float32_array()
 	var wind := PackedFloat32Array()
 	wind.resize(pixel_count * 2)
-	var layers := {
-		"precipitation_mm": PackedFloat32Array(),
-		"seasonal_amplitude_c": PackedFloat32Array(),
-		"precipitable_water_mm": PackedFloat32Array(),
-		"vertical_motion_cm_s": PackedFloat32Array(),
-	}
-	for key in layers.keys():
-		(layers[key] as PackedFloat32Array).resize(pixel_count)
-	var precipitation_mm: PackedFloat32Array = layers["precipitation_mm"]
-	var amplitude: PackedFloat32Array = layers["seasonal_amplitude_c"]
-	var water: PackedFloat32Array = layers["precipitable_water_mm"]
-	var vertical: PackedFloat32Array = layers["vertical_motion_cm_s"]
+	# Les Packed*Array sont copiés à l'affectation : on les crée et les
+	# dimensionne directement (pas via un dictionnaire).
+	var precipitation_mm := PackedFloat32Array()
+	var amplitude := PackedFloat32Array()
+	var water := PackedFloat32Array()
+	var vertical := PackedFloat32Array()
+	precipitation_mm.resize(pixel_count)
+	amplitude.resize(pixel_count)
+	water.resize(pixel_count)
+	vertical.resize(pixel_count)
 	for index in range(pixel_count):
 		var base := index * 4
 		# Repère image (+y vers le sud) -> composantes est / nord.
