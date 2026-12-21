@@ -725,20 +725,24 @@ vec3 terranWaterHypsometry(float depth, vec3 source_water) {
     // noir-bleu. L'ancienne rampe 80-1200 m peignait tout le plateau en
     // turquoise clair et noyait les côtes.
     //
-    // Correctif « effet arcade » : la couleur suit les paliers réels de la
-    // bathymétrie au lieu d'une rampe 150-1500 m qui étalait un halo flou
-    // autour des côtes. Le plateau (< ~140 m, profondeur du dernier maximum
-    // glaciaire) garde une teinte homogène, la rupture de pente (140-400 m)
-    // marque une limite nette, puis le talus et la plaine abyssale
-    // s'assombrissent.
-    const vec3 SHALLOW = vec3(0.100, 0.300, 0.360);
-    const vec3 SHELF = vec3(0.042, 0.140, 0.250);
+    // Correctif « effet arcade » : la couleur suit la profondeur réelle au
+    // lieu d'une rampe 150-1500 m qui étalait un halo flou autour des côtes.
+    // Correctif « taches d'eau peu profonde » : l'ancien plateau (aplat
+    // turquoise jusqu'à ~70 m, puis rupture nette 140-400 m) dessinait de
+    // larges taches claires à bord dur, surtout sur les mers intérieures et les
+    // plaines noyées. Le turquoise ne subsiste plus que sur quelques mètres
+    // d'eau (liseré côtier) ; ensuite chaque palier fond dans le suivant par
+    // des rampes qui se recouvrent, sans bord visible entre plateau et talus.
+    const vec3 COAST = vec3(0.062, 0.196, 0.292);
+    const vec3 SHALLOW = vec3(0.047, 0.152, 0.258);
+    const vec3 SHELF = vec3(0.036, 0.116, 0.224);
     const vec3 SLOPE = vec3(0.026, 0.084, 0.192);
     const vec3 MID = vec3(0.020, 0.064, 0.168);
     const vec3 DEEP = vec3(0.012, 0.040, 0.125);
-    vec3 color = mix(SHALLOW, SHELF, smoothstep(4.0, 70.0, depth));
-    color = mix(color, SLOPE, smoothstep(140.0, 400.0, depth));
-    color = mix(color, MID, smoothstep(400.0, 2000.0, depth));
+    vec3 color = mix(COAST, SHALLOW, smoothstep(0.0, 18.0, depth));
+    color = mix(color, SHELF, smoothstep(10.0, 160.0, depth));
+    color = mix(color, SLOPE, smoothstep(120.0, 1100.0, depth));
+    color = mix(color, MID, smoothstep(600.0, 2500.0, depth));
     color = mix(color, DEEP, smoothstep(2000.0, 5000.0, depth));
     return mix(color, source_water, 0.03);
 }

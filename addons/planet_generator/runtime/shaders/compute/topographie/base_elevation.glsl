@@ -938,7 +938,7 @@ void main() {
             elevation = -softLimit(-elevation, 170.0, 200.0);
         } else if (field >= params.slope_threshold) {
             float t = (params.shelf_threshold - field) / max(params.shelf_threshold - params.slope_threshold, 1e-5);
-            elevation = mix(-170.0, ridgeDepth, pow(clamp(t, 0.0, 1.0), 0.8));
+            elevation = mix(-170.0, ridgeDepth, pow(clamp(t, 0.0, 1.0), 1.25));
         } else {
             elevation = ridgeDepth + noise1 * 180.0;
         }
