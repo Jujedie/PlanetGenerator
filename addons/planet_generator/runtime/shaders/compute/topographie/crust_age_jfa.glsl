@@ -112,7 +112,27 @@ void main() {
         // limite divergente et actuellement sous le niveau marin. Cela empêche
         // les rifts continentaux et les intérieurs de plaques de devenir des
         // sources de subsidence océanique.
-        bool isRidge = boundary_signal < RIDGE_THRESHOLD && terrain_height < params.sea_level;
+        // Le seuil sur le signal (exprimé en km) peut tomber sous la taille
+        // d'une cellule sur une grille grossière : toute cellule immergée en
+        // limite divergente dont une voisine appartient à une autre plaque est
+        // aussi une dorsale, ce qui rend la détection indépendante de la
+        // résolution (lot L9).
+        bool isRidge = false;
+        if (terrain_height < params.sea_level) {
+            isRidge = boundary_signal < RIDGE_THRESHOLD;
+            if (!isRidge && boundary_signal < 0.0) {
+                float plate_id = plate_data.r;
+                ivec2 offsets[4] = ivec2[4](ivec2(1, 0), ivec2(-1, 0), ivec2(0, 1), ivec2(0, -1));
+                for (int k = 0; k < 4; k++) {
+                    ivec2 n = ivec2(wrapX(pixel.x + offsets[k].x, int(params.width)),
+                        clampY(pixel.y + offsets[k].y, int(params.height)));
+                    if (imageLoad(plates_texture, n).r != plate_id) {
+                        isRidge = true;
+                        break;
+                    }
+                }
+            }
+        }
         
         vec4 result;
         if (isRidge) {
