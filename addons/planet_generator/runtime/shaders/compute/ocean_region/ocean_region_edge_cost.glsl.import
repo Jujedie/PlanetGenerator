@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://ca2wy7uukfucb"
+path="res://.godot/imported/ocean_region_edge_cost.glsl-297195ee5bf9fc0054aa5511826db76b.res"
+
+[deps]
+
+source_file="res://addons/planet_generator/runtime/shaders/compute/ocean_region/ocean_region_edge_cost.glsl"
+dest_files=["res://.godot/imported/ocean_region_edge_cost.glsl-297195ee5bf9fc0054aa5511826db76b.res"]
+
+[params]
+

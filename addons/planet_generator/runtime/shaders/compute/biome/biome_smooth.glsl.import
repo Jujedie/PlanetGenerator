@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://cbefteccnkuo1"
+path="res://.godot/imported/biome_smooth.glsl-bd286bacde95f6711557a53b83b93c5f.res"
+
+[deps]
+
+source_file="res://addons/planet_generator/runtime/shaders/compute/biome/biome_smooth.glsl"
+dest_files=["res://.godot/imported/biome_smooth.glsl-bd286bacde95f6711557a53b83b93c5f.res"]
+
+[params]
+

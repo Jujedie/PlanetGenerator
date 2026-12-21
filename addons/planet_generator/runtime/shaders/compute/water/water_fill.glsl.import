@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://ds847x4y58g5c"
+path="res://.godot/imported/water_fill.glsl-29a1efa1c6409b60afab7f626e8be496.res"
+
+[deps]
+
+source_file="res://addons/planet_generator/runtime/shaders/compute/water/water_fill.glsl"
+dest_files=["res://.godot/imported/water_fill.glsl-29a1efa1c6409b60afab7f626e8be496.res"]
+
+[params]
+

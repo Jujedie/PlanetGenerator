@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://bwj1b2mlow4ee"
+path="res://.godot/imported/export_topography.glsl-92c77026e364c08d2310a9b9b858446d.res"
+
+[deps]
+
+source_file="res://addons/planet_generator/runtime/shaders/compute/export/export_topography.glsl"
+dest_files=["res://.godot/imported/export_topography.glsl-92c77026e364c08d2310a9b9b858446d.res"]
+
+[params]
+

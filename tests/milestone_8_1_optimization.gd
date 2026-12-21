@@ -9,22 +9,22 @@ func _ready() -> void:
 	file.store_string("planet-generator")
 	file.close()
 
-	FileChecksumCache.clear()
-	FileChecksumCache.reset_metrics()
-	var first := FileChecksumCache.sha256(temp_file)
-	var second := FileChecksumCache.sha256(temp_file)
+	PGFileChecksumCache.clear()
+	PGFileChecksumCache.reset_metrics()
+	var first := PGFileChecksumCache.sha256(temp_file)
+	var second := PGFileChecksumCache.sha256(temp_file)
 	assert(not first.is_empty())
 	assert(first == second)
-	var cache_metrics := FileChecksumCache.metrics()
+	var cache_metrics := PGFileChecksumCache.metrics()
 	assert(int(cache_metrics.get("misses", 0)) == 1)
 	assert(int(cache_metrics.get("hits", 0)) >= 1)
 
 	# A rewrite must invalidate/recompute the checksum even if the path is reused.
-	FileChecksumCache.invalidate(temp_file)
+	PGFileChecksumCache.invalidate(temp_file)
 	file = FileAccess.open(temp_file, FileAccess.WRITE)
 	file.store_string("planet-generator-optimized")
 	file.close()
-	var third := FileChecksumCache.sha256(temp_file)
+	var third := PGFileChecksumCache.sha256(temp_file)
 	assert(third != first)
 
 	var base_hashes := {"height": "a", "water": "b"}

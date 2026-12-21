@@ -150,7 +150,7 @@ func _generate_snapshot(obsolete_river_iterations: int) -> Dictionary:
 	var params := {
 		"seed": test_seed,
 		"resolution": test_resolution,
-		"planet_type": Enum.TYPE_TERRAN,
+		"planet_type": PGPlanetData.TYPE_TERRAN,
 		"planet_radius": 150.0,
 		"planet_density": 5.51,
 		"avg_temperature": 15.0,
@@ -176,14 +176,14 @@ func _generate_snapshot(obsolete_river_iterations: int) -> Dictionary:
 		"river_iterations": obsolete_river_iterations,
 	}
 
-	var gpu := GPUContext.new(test_resolution)
+	var gpu := PGGPUContext.new(test_resolution)
 	if not gpu or not gpu.rd:
 		push_error("Milestone 2 test could not create a RenderingDevice")
 		return {}
 
-	var orchestrator := GPUOrchestrator.new(gpu, test_resolution, params)
+	var orchestrator := PGGPUOrchestrator.new(gpu, test_resolution, params)
 	if not orchestrator or not orchestrator.rd:
-		push_error("Milestone 2 test could not initialize GPUOrchestrator")
+		push_error("Milestone 2 test could not initialize PGGPUOrchestrator")
 		gpu.cleanup()
 		return {}
 
@@ -259,30 +259,30 @@ func _generate_snapshot(obsolete_river_iterations: int) -> Dictionary:
 			"land": int(land_check[2]), "sea": int(sea_check[2]),
 		}
 
-		var land_merge := HierarchyBuilder.compute_merge_map(
+		var land_merge := PGHierarchyBuilder.compute_merge_map(
 			land_regions, test_resolution.x, test_resolution.y
 		)
-		var sea_merge := HierarchyBuilder.compute_merge_map(
+		var sea_merge := PGHierarchyBuilder.compute_merge_map(
 			sea_regions, test_resolution.x, test_resolution.y
 		)
-		var land_hierarchy := HierarchyBuilder.build_land(
+		var land_hierarchy := PGHierarchyBuilder.build_land(
 			land_regions, test_resolution.x, test_resolution.y, land_merge, params
 		)
-		var sea_hierarchy := HierarchyBuilder.build_sea(
+		var sea_hierarchy := PGHierarchyBuilder.build_sea(
 			sea_regions, test_resolution.x, test_resolution.y, sea_merge, params,
 			land_regions, land_merge, land_hierarchy, water_data
 		)
 		var land_counts := [
 			_count_raw_ids(land_regions),
-			HierarchyBuilder._unique_values(land_hierarchy[0]).size(),
-			HierarchyBuilder._unique_values(land_hierarchy[1]).size(),
-			HierarchyBuilder._unique_values(land_hierarchy[2]).size(),
+			PGHierarchyBuilder._unique_values(land_hierarchy[0]).size(),
+			PGHierarchyBuilder._unique_values(land_hierarchy[1]).size(),
+			PGHierarchyBuilder._unique_values(land_hierarchy[2]).size(),
 		]
 		var sea_counts := [
 			_count_raw_ids(sea_regions),
-			HierarchyBuilder._unique_values(sea_hierarchy[0]).size(),
-			HierarchyBuilder._unique_values(sea_hierarchy[1]).size(),
-			HierarchyBuilder._unique_values(sea_hierarchy[2]).size(),
+			PGHierarchyBuilder._unique_values(sea_hierarchy[0]).size(),
+			PGHierarchyBuilder._unique_values(sea_hierarchy[1]).size(),
+			PGHierarchyBuilder._unique_values(sea_hierarchy[2]).size(),
 		]
 		result["administrative_counts"] = {"land": land_counts, "sea": sea_counts}
 		result["administrative_hierarchy"] = (
@@ -313,23 +313,23 @@ func _generate_snapshot(obsolete_river_iterations: int) -> Dictionary:
 				"normalization_extreme_oversized", -1
 			)) == 0
 		)
-		var land_info := HierarchyBuilder._scan(
+		var land_info := PGHierarchyBuilder._scan(
 			land_regions, test_resolution.x, test_resolution.y, land_merge
 		)
 		var department_weights: Dictionary = land_info[3]
-		var region_stats := HierarchyBuilder.measure_group_weights(
+		var region_stats := PGHierarchyBuilder.measure_group_weights(
 			land_hierarchy[0], department_weights
 		)
 		var region_weights := _aggregate_mapping_weights(
 			land_hierarchy[0], department_weights
 		)
-		var country_stats := HierarchyBuilder.measure_group_weights(
+		var country_stats := PGHierarchyBuilder.measure_group_weights(
 			_group_mapping(land_hierarchy[0], land_hierarchy[1]), region_weights
 		)
 		var country_weights := _aggregate_mapping_weights(
 			_group_mapping(land_hierarchy[0], land_hierarchy[1]), region_weights
 		)
-		var continent_stats := HierarchyBuilder.measure_group_weights(
+		var continent_stats := PGHierarchyBuilder.measure_group_weights(
 			_group_mapping(land_hierarchy[1], land_hierarchy[2]), country_weights
 		)
 		result["administrative_size_stats"] = {
@@ -337,7 +337,7 @@ func _generate_snapshot(obsolete_river_iterations: int) -> Dictionary:
 			"countries": country_stats,
 			"continents": continent_stats,
 		}
-		var land_targets := HierarchyBuilder.compute_land_hierarchy_targets(
+		var land_targets := PGHierarchyBuilder.compute_land_hierarchy_targets(
 			land_counts[0], params
 		)
 		var land_cells := maxf(float(department_stats.get("cells", 1)), 1.0)
@@ -357,7 +357,7 @@ func _generate_snapshot(obsolete_river_iterations: int) -> Dictionary:
 		# par l'application.
 		var export_dir := ProjectSettings.globalize_path("user://milestone_2_hierarchy")
 		DirAccess.make_dir_recursive_absolute(export_dir)
-		var exporter := PlanetExporter.new()
+		var exporter := PGPlanetExporter.new()
 		exporter.params = params
 		exporter._nb_threads = 1
 		# Reproduire aussi l'état des anciennes générations déjà en mémoire : le
@@ -623,5 +623,5 @@ func _count_downstream_type_violations(
 	return violations
 
 func _quit(exit_code: int) -> void:
-	GPUContext.shutdown_shared_device()
+	PGGPUContext.shutdown_shared_device()
 	get_tree().quit(exit_code)

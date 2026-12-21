@@ -23,7 +23,7 @@ func _run_world_preview(profile: String) -> void:
 	var params := {
 		"seed": 616988363 if is_desert_case else 3001918132,
 		"resolution": resolution,
-		"planet_type": Enum.TYPE_TERRAN,
+		"planet_type": PGPlanetData.TYPE_TERRAN,
 		"planet_radius": 150.0,
 		"planet_density": 5.51,
 		"avg_temperature": 43.0 if is_desert_case else (-7.0 if profile == "cold" else (34.0 if profile == "arid" else 21.0)),
@@ -59,12 +59,12 @@ func _run_world_preview(profile: String) -> void:
 		"ocean_iterations": resolution.x,
 		"global_richness": 1.0,
 	}
-	var gpu := GPUContext.new(resolution)
+	var gpu := PGGPUContext.new(resolution)
 	if gpu == null or gpu.rd == null:
 		push_error("World palette preview could not create a RenderingDevice")
 		_quit(1)
 		return
-	var orchestrator := GPUOrchestrator.new(gpu, resolution, params)
+	var orchestrator := PGGPUOrchestrator.new(gpu, resolution, params)
 	if orchestrator == null or orchestrator.rd == null:
 		push_error("World palette preview could not create the orchestrator")
 		gpu.cleanup()
@@ -99,12 +99,12 @@ func _run_world_preview(profile: String) -> void:
 	print("[FinalMapPalette] world_biomes=", biome_path)
 	print("[FinalMapPalette] world_ice=", ice_path)
 	orchestrator.cleanup()
-	GPUContext.shutdown_shared_device()
+	PGGPUContext.shutdown_shared_device()
 	_quit(0 if valid else 1)
 
 
 func _run_surface_preview_pipeline(
-	orchestrator: GPUOrchestrator,
+	orchestrator: PGGPUOrchestrator,
 	params: Dictionary,
 	resolution: Vector2i
 ) -> void:
@@ -122,12 +122,12 @@ func _run_surface_preview_pipeline(
 	orchestrator.run_final_map_phase(params, width, height)
 
 
-func _print_surface_preview_stats(gpu: GPUContext, resolution: Vector2i) -> void:
+func _print_surface_preview_stats(gpu: PGGPUContext, resolution: Vector2i) -> void:
 	var geo := gpu.readback_texture_raw("geo")
 	var climate := gpu.readback_texture_raw("climate")
 	var water_mask := gpu.readback_texture_raw("water_mask")
 	var biome_ids := gpu.readback_texture_raw("biome_id")
-	var biomes: Array = Enum.get_biomes_for_gpu(Enum.TYPE_TERRAN)
+	var biomes: Array = PGPlanetData.get_biomes_for_gpu(PGPlanetData.TYPE_TERRAN)
 	var elevations: Array[float] = []
 	var humidities: Array[float] = []
 	var biome_counts: Dictionary = {}
@@ -138,7 +138,7 @@ func _print_surface_preview_stats(gpu: GPUContext, resolution: Vector2i) -> void
 		humidities.append(climate.decode_float(pixel_index * 16 + 4))
 		var biome_id := int(biome_ids.decode_u32(pixel_index * 4))
 		if biome_id >= 0 and biome_id < biomes.size():
-			var biome_name: String = (biomes[biome_id] as Biome).get_nom()
+			var biome_name: String = (biomes[biome_id] as PGBiome).get_nom()
 			biome_counts[biome_name] = int(biome_counts.get(biome_name, 0)) + 1
 	elevations.sort()
 	humidities.sort()
@@ -163,15 +163,15 @@ func _quantiles(values: Array[float]) -> Dictionary:
 
 
 func _run() -> void:
-	var terran_biomes: Array = Enum.get_biomes_for_gpu(Enum.TYPE_TERRAN)
+	var terran_biomes: Array = PGPlanetData.get_biomes_for_gpu(PGPlanetData.TYPE_TERRAN)
 	var resolution := Vector2i(terran_biomes.size() * PREVIEW_WIDTH_PER_BIOME, PREVIEW_HEIGHT)
-	var gpu := GPUContext.new(resolution)
+	var gpu := PGGPUContext.new(resolution)
 	if gpu == null or gpu.rd == null:
 		push_error("Final-map palette test could not create a RenderingDevice")
 		_quit(1)
 		return
-	var orchestrator := GPUOrchestrator.new(gpu, resolution, {
-		"planet_type": Enum.TYPE_TERRAN,
+	var orchestrator := PGGPUOrchestrator.new(gpu, resolution, {
+		"planet_type": PGPlanetData.TYPE_TERRAN,
 		"sea_level": 0.0,
 	})
 	if (
@@ -204,7 +204,7 @@ func _run() -> void:
 	gpu.rd.texture_update(gpu.textures["ice_caps"], 0, inputs["ice"])
 
 	orchestrator._run_final_map_shader(
-		{"planet_type": Enum.TYPE_TERRAN, "sea_level": 0.0},
+		{"planet_type": PGPlanetData.TYPE_TERRAN, "sea_level": 0.0},
 		resolution.x,
 		resolution.y
 	)
@@ -223,7 +223,7 @@ func _run() -> void:
 	if not valid:
 		push_error("Final-map biome palette contract failed")
 	orchestrator.cleanup()
-	GPUContext.shutdown_shared_device()
+	PGGPUContext.shutdown_shared_device()
 	_quit(0 if valid else 1)
 
 
@@ -251,7 +251,7 @@ func _build_inputs(biomes: Array, resolution: Vector2i) -> Dictionary:
 		var elevation := lerpf(40.0, 5200.0, height_ratio)
 		for x in range(resolution.x):
 			var biome_index := mini(x / PREVIEW_WIDTH_PER_BIOME, biomes.size() - 1)
-			var biome: Biome = biomes[biome_index]
+			var biome: PGBiome = biomes[biome_index]
 			var pixel_index := y * resolution.x + x
 			var float_offset := pixel_index * 16
 			var byte_offset := pixel_index * 4
@@ -315,7 +315,7 @@ func _inject_water_river_probe(inputs: Dictionary, biomes: Array,
 		resolution: Vector2i) -> Dictionary:
 	var land_biome_index := -1
 	for index in range(biomes.size()):
-		if not (biomes[index] as Biome).get_water_need():
+		if not (biomes[index] as PGBiome).get_water_need():
 			land_biome_index = index
 			break
 	if land_biome_index < 0:
@@ -363,15 +363,15 @@ func _validate_palette(biomes: Array, final_data: PackedByteArray, resolution: V
 	if final_data.size() != resolution.x * resolution.y * 4:
 		return false
 	var palette_colors := {}
-	for biome_value in Enum.BIOMES:
-		var biome: Biome = biome_value
+	for biome_value in PGPlanetData.BIOMES:
+		var biome: PGBiome = biome_value
 		var color := biome.get_couleur_vegetation()
 		if not is_finite(color.r) or not is_finite(color.g) or not is_finite(color.b):
 			return false
 		if color.a < 0.999 or maxf(color.r, maxf(color.g, color.b)) < 0.08:
 			return false
 		palette_colors[color.to_html(false)] = true
-	if palette_colors.size() != Enum.BIOMES.size():
+	if palette_colors.size() != PGPlanetData.BIOMES.size():
 		return false
 	var rendered_colors := {}
 	for biome_index in range(biomes.size()):
@@ -467,12 +467,12 @@ func _validate_palette(biomes: Array, final_data: PackedByteArray, resolution: V
 
 
 func _validate_final_map_shader() -> bool:
-	var shader := FileAccess.get_file_as_string("res://shader/compute/final_map.glsl")
+	var shader := FileAccess.get_file_as_string("res://addons/planet_generator/runtime/shaders/compute/final_map.glsl")
 	var precipitation_shader := FileAccess.get_file_as_string(
-		"res://shader/compute/atmosphere_climat/precipitation.glsl"
+		"res://addons/planet_generator/runtime/shaders/compute/atmosphere_climat/precipitation.glsl"
 	)
 	var orchestrator_script := FileAccess.get_file_as_string(
-		"res://src/classes/classes_gpu/orchestrator.gd"
+		"res://addons/planet_generator/runtime/gpu/orchestrator.gd"
 	)
 	return (
 		shader.contains("calculateTopoShading")
@@ -505,7 +505,7 @@ func _luminance(color: Color) -> float:
 
 func _biome_index(biomes: Array, name: String) -> int:
 	for index in range(biomes.size()):
-		if (biomes[index] as Biome).get_nom() == name:
+		if (biomes[index] as PGBiome).get_nom() == name:
 			return index
 	return -1
 
@@ -521,8 +521,8 @@ func _rendered_color(
 
 
 func _biome_color(name: String) -> Color:
-	for biome_value in Enum.BIOMES:
-		var biome: Biome = biome_value
+	for biome_value in PGPlanetData.BIOMES:
+		var biome: PGBiome = biome_value
 		if biome.get_nom() == name:
 			return biome.get_couleur_vegetation()
 	return Color.MAGENTA

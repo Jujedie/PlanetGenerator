@@ -7,9 +7,9 @@ func _ready() -> void:
 	img.fill(Color(0.2, 0.4, 0.6, 1.0))
 	var png := root.path_join("final_map.png")
 	assert(img.save_png(png) == OK)
-	var project_path := PlanetProject.save(root, {"planet_name": "Test", "seed": 42}, {"final_map": png})
+	var project_path := PGPlanetProject.save(root, {"planet_name": "Test", "seed": 42}, {"final_map": png})
 	assert(not project_path.is_empty())
-	var loaded := PlanetProject.load_project(project_path)
+	var loaded := PGPlanetProject.load_project(project_path)
 	assert(loaded["ok"])
 	assert(loaded["maps"].size() == 1)
 	assert(str(loaded["maps"][0]).ends_with("final_map.png"))
@@ -34,7 +34,7 @@ func _test_canonical_ui_map_order(root: String) -> bool:
 		assert(image.save_png(destination) == OK)
 		# Intentionally shuffled keys to prove exporter/dictionary order is ignored.
 		layers["layer_%02d" % (names.size() - i)] = destination
-	var ordered := PlanetProject.display_maps_from_layers(layers)
+	var ordered := PGPlanetProject.display_maps_from_layers(layers)
 	var ordered_names: Array[String] = []
 	for path in ordered:
 		ordered_names.append(path.get_file())

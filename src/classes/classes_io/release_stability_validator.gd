@@ -51,7 +51,7 @@ const NON_DETERMINISTIC_LAYER_KEYS := {
 
 static func validate_export_tree(project_directory: String) -> Dictionary:
 	var checks: Array[Dictionary] = []
-	var project := PlanetProject.load_project(project_directory)
+	var project := PGPlanetProject.load_project(project_directory)
 	_add(checks, "project.load", "PASS" if bool(project.get("ok", false)) else "FAIL",
 		"planet_project.json resolves every referenced layer." if bool(project.get("ok", false)) else str(project.get("reason", "project load failed")), {
 			"missing_layers": project.get("missing_layers", []),
@@ -96,8 +96,8 @@ static func validate_export_tree(project_directory: String) -> Dictionary:
 				# call sites may reuse the bounded checksum cache, but this gate
 				# deliberately invalidates first so a coarse filesystem mtime can
 				# never turn a same-size rewrite into a false PASS.
-				FileChecksumCache.invalidate(path)
-				if FileChecksumCache.sha256(path) != expected_hash:
+				PGFileChecksumCache.invalidate(path)
+				if PGFileChecksumCache.sha256(path) != expected_hash:
 					checksum_mismatches.append(str(key))
 		if path.get_extension().to_lower() != "png":
 			continue
@@ -128,7 +128,7 @@ static func validate_export_tree(project_directory: String) -> Dictionary:
 
 
 static func deterministic_layer_hashes(project_directory: String) -> Dictionary:
-	var project_path := project_directory.path_join(PlanetProject.FILE_NAME)
+	var project_path := project_directory.path_join(PGPlanetProject.FILE_NAME)
 	var manifest := _read_json(project_path)
 	var hashes: Dictionary = {}
 	if manifest.is_empty():
@@ -224,20 +224,20 @@ static func validate_package_resources() -> Dictionary:
 	var required := [
 		"res://project.godot",
 		"res://export_presets.cfg",
-		CartographicPalette.DEFAULT_PATH,
+		PGCartographicPalette.DEFAULT_PATH,
 		"res://data/scn/master.tscn",
 	]
 	var missing: Array[String] = []
 	for path in required:
 		if not FileAccess.file_exists(str(path)):
 			missing.append(str(path))
-	var shader_dir := DirAccess.open("res://shader/compute")
+	var shader_dir := DirAccess.open("res://addons/planet_generator/runtime/shaders/compute")
 	var shader_count := 0
 	var empty_shaders: Array[String] = []
 	if shader_dir != null:
-		shader_count = _scan_shader_tree("res://shader/compute", empty_shaders)
+		shader_count = _scan_shader_tree("res://addons/planet_generator/runtime/shaders/compute", empty_shaders)
 	else:
-		missing.append("res://shader/compute")
+		missing.append("res://addons/planet_generator/runtime/shaders/compute")
 	var ok := missing.is_empty() and empty_shaders.is_empty() and shader_count > 0
 	return {
 		"ok": ok,

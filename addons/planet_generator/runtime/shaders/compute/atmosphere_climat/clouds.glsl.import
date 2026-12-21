@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://oj0aqcl0yj8j"
+path="res://.godot/imported/clouds.glsl-d32e811cfa86e809a5bfb1f2f509485c.res"
+
+[deps]
+
+source_file="res://addons/planet_generator/runtime/shaders/compute/atmosphere_climat/clouds.glsl"
+dest_files=["res://.godot/imported/clouds.glsl-d32e811cfa86e809a5bfb1f2f509485c.res"]
+
+[params]
+

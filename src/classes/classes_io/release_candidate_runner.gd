@@ -18,7 +18,7 @@ var _options: Dictionary = {}
 var _output_root := ""
 var _jobs: Array[Dictionary] = []
 var _job_index := 0
-var _current: PlanetGenerator = null
+var _current: PGPlanetGeneratorBackend = null
 var _current_job: Dictionary = {}
 var _current_started_usec := 0
 var _cancel_requested := false
@@ -40,8 +40,8 @@ static func default_options() -> Dictionary:
 		# consume a very large amount of disk and wall-clock time. A 1.0 release
 		# report is not complete until this gate is run on target hardware.
 		"include_large_tiled_test": false,
-		"large_planet_radius_km": PlanetGridContract.MAX_REFERENCE_RADIUS_KM,
-		"large_dimensions": PlanetGridContract.MAX_LOGICAL_DIMENSIONS,
+		"large_planet_radius_km": PGPlanetGridContract.MAX_REFERENCE_RADIUS_KM,
+		"large_dimensions": PGPlanetGridContract.MAX_LOGICAL_DIMENSIONS,
 		"large_vram_limit_bytes": 5 * 1024 * 1024 * 1024,
 		# Produced by tools/run_m8_regression_suite.py. Keeping this external
 		# prevents tests that call get_tree().quit() from interfering with the
@@ -109,8 +109,8 @@ func start(base_params: Dictionary, output_root: String, options: Dictionary = {
 	_cancel_requested = false
 	# Start release measurements with a cold, bounded checksum cache so results
 	# are reproducible and no previous UI/export session retains memory here.
-	FileChecksumCache.clear()
-	FileChecksumCache.reset_metrics()
+	PGFileChecksumCache.clear()
+	PGFileChecksumCache.reset_metrics()
 	running = true
 	call_deferred("_launch_next")
 	return true
@@ -137,7 +137,7 @@ func _launch_next() -> void:
 	var params := _params_for_job(_current_job)
 	var name := "RC_%03d_%s" % [_job_index, str(_current_job.get("kind", "run"))]
 	var run_dir := _output_root.path_join("%03d_%s" % [_job_index, str(_current_job.get("kind", "run"))])
-	_current = PlanetGenerator.new(name, params, run_dir)
+	_current = PGPlanetGeneratorBackend.new(name, params, run_dir)
 	_current.finished.connect(_on_generation_finished.bind(run_dir), CONNECT_ONE_SHOT)
 	_current.generation_cancelled.connect(_on_generation_cancelled.bind(run_dir), CONNECT_ONE_SHOT)
 	_current_started_usec = Time.get_ticks_usec()
@@ -154,14 +154,14 @@ func _params_for_job(job: Dictionary) -> Dictionary:
 	params["resolution"] = resolution
 	params["global_dimensions"] = resolution
 	params["run_integrity_checks"] = true
-	params["export_preset"] = ExportCatalog.PRESET_DEVELOPMENT
+	params["export_preset"] = PGExportCatalog.PRESET_DEVELOPMENT
 	params["release_test_cancel_after_phase"] = ""
 	params["tiled_global_generation"] = false
 	if str(job.get("kind", "")) == "cancel":
 		params["release_test_cancel_after_phase"] = str(job.get("cancel_after_phase", ""))
 	if str(job.get("kind", "")) == "large_tiled":
-		var radius := float(_options.get("large_planet_radius_km", PlanetGridContract.MAX_REFERENCE_RADIUS_KM))
-		var dimensions: Vector2i = _options.get("large_dimensions", PlanetGridContract.MAX_LOGICAL_DIMENSIONS)
+		var radius := float(_options.get("large_planet_radius_km", PGPlanetGridContract.MAX_REFERENCE_RADIUS_KM))
+		var dimensions: Vector2i = _options.get("large_dimensions", PGPlanetGridContract.MAX_LOGICAL_DIMENSIONS)
 		params["planet_radius"] = radius
 		params["global_dimensions"] = dimensions
 		params["resolution"] = dimensions
@@ -214,7 +214,7 @@ func _base_result(elapsed_ms: float) -> Dictionary:
 	var performance: Dictionary = {}
 	var export_metrics: Dictionary = {}
 	if _current != null:
-		# PlanetGenerator releases its live orchestrator before emitting finished.
+		# PGPlanetGeneratorBackend releases its live orchestrator before emitting finished.
 		# M8 therefore consumes the cached lifecycle snapshot, not live GPU objects.
 		performance = _current.last_performance_report.duplicate(true)
 		if performance.is_empty() and _current.tiled_pipeline != null:
@@ -283,7 +283,7 @@ func _validate_tiled_run(run_dir: String) -> Dictionary:
 		"message": "Completed tiled dataset manifest is readable.",
 	})
 
-	var expected_dimensions: Vector2i = _options.get("large_dimensions", PlanetGridContract.MAX_LOGICAL_DIMENSIONS)
+	var expected_dimensions: Vector2i = _options.get("large_dimensions", PGPlanetGridContract.MAX_LOGICAL_DIMENSIONS)
 	var grid: Dictionary = manifest.get("grid", {})
 	var dimensions_value = grid.get("dimensions", [])
 	var dimensions_ok = dimensions_value is Array and dimensions_value.size() >= 2
@@ -432,7 +432,7 @@ func _finish(cancelled: bool) -> void:
 		"regression_gate_pending": regression_gate_required,
 		"runs": _results,
 		"optimization_metrics": {
-			"checksum_cache": FileChecksumCache.metrics(),
+			"checksum_cache": PGFileChecksumCache.metrics(),
 		},
 		"environment": {
 			"godot_version": Engine.get_version_info(),

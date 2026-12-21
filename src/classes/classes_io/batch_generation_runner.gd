@@ -2,7 +2,7 @@ class_name BatchGenerationRunner
 extends Node
 
 ## Milestone 7.6 — sequential batch generation / benchmark harness.
-## Reuses the normal PlanetGenerator path so benchmark runs exercise the same
+## Reuses the normal PGPlanetGeneratorBackend path so benchmark runs exercise the same
 ## backend and export/integrity code as an interactive generation.
 
 signal batch_progress(completed: int, total: int, seed: int, status: String)
@@ -15,7 +15,7 @@ var _seed_start: int = 0
 var _completed: int = 0
 var _output_root: String = ""
 var _prefix: String = "Planet"
-var _current: PlanetGenerator = null
+var _current: PGPlanetGeneratorBackend = null
 var _current_started_usec: int = 0
 var _cancel_requested: bool = false
 var _runs: Array[Dictionary] = []
@@ -74,7 +74,7 @@ func _launch_next() -> void:
 	var params: Dictionary = _base_params.duplicate(true)
 	params["seed"] = seed
 	params["run_integrity_checks"] = true
-	params["export_preset"] = ExportCatalog.PRESET_DEVELOPMENT
+	params["export_preset"] = PGExportCatalog.PRESET_DEVELOPMENT
 
 	var safe_prefix: String = _prefix.validate_filename()
 	if safe_prefix.is_empty():
@@ -83,7 +83,7 @@ func _launch_next() -> void:
 	var run_dir: String = _output_root.path_join("seed_%d" % seed)
 	DirAccess.make_dir_recursive_absolute(run_dir)
 
-	_current = PlanetGenerator.new(planet_name, params, run_dir)
+	_current = PGPlanetGeneratorBackend.new(planet_name, params, run_dir)
 	_current.finished.connect(_on_current_finished.bind(seed, run_dir), CONNECT_ONE_SHOT)
 	_current.generation_cancelled.connect(_on_current_cancelled.bind(seed), CONNECT_ONE_SHOT)
 	_current.generation_progress.connect(_on_current_generation_progress.bind(seed))

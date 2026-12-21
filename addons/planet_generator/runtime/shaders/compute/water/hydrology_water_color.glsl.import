@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://bxis81oslkr4c"
+path="res://.godot/imported/hydrology_water_color.glsl-4c08cca7e95589275db6d34851770f8e.res"
+
+[deps]
+
+source_file="res://addons/planet_generator/runtime/shaders/compute/water/hydrology_water_color.glsl"
+dest_files=["res://.godot/imported/hydrology_water_color.glsl-4c08cca7e95589275db6d34851770f8e.res"]
+
+[params]
+

@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://duh2v321f0con"
+path="res://.godot/imported/river_classify.glsl-cfdae2709c7c4359dd511f75f15270b2.res"
+
+[deps]
+
+source_file="res://addons/planet_generator/runtime/shaders/compute/water/river_classify.glsl"
+dest_files=["res://.godot/imported/river_classify.glsl-cfdae2709c7c4359dd511f75f15270b2.res"]
+
+[params]
+

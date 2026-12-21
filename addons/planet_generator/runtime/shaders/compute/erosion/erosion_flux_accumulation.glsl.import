@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://cloaxixj46610"
+path="res://.godot/imported/erosion_flux_accumulation.glsl-90014f56003967270e6ad6153907ae10.res"
+
+[deps]
+
+source_file="res://addons/planet_generator/runtime/shaders/compute/erosion/erosion_flux_accumulation.glsl"
+dest_files=["res://.godot/imported/erosion_flux_accumulation.glsl-90014f56003967270e6ad6153907ae10.res"]
+
+[params]
+

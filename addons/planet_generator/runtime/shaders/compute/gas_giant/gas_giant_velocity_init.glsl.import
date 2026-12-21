@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://cjlii2a5mw36r"
+path="res://.godot/imported/gas_giant_velocity_init.glsl-4d30fa68ebf3220d98cb0de20b74e846.res"
+
+[deps]
+
+source_file="res://addons/planet_generator/runtime/shaders/compute/gas_giant/gas_giant_velocity_init.glsl"
+dest_files=["res://.godot/imported/gas_giant_velocity_init.glsl-4d30fa68ebf3220d98cb0de20b74e846.res"]
+
+[params]
+

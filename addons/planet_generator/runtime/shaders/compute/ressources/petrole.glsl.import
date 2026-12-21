@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://dpcw1gmlyx7p1"
+path="res://.godot/imported/petrole.glsl-5cc41d2e642db4fbbe81cc8a842c98cb.res"
+
+[deps]
+
+source_file="res://addons/planet_generator/runtime/shaders/compute/ressources/petrole.glsl"
+dest_files=["res://.godot/imported/petrole.glsl-5cc41d2e642db4fbbe81cc8a842c98cb.res"]
+
+[params]
+

@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://clg4qrx0n1wdb"
+path="res://.godot/imported/region_cleanup.glsl-c7724b99fde8f5691f6e34417e96e79d.res"
+
+[deps]
+
+source_file="res://addons/planet_generator/runtime/shaders/compute/region/region_cleanup.glsl"
+dest_files=["res://.godot/imported/region_cleanup.glsl-c7724b99fde8f5691f6e34417e96e79d.res"]
+
+[params]
+

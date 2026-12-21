@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://cchy3x55h8kov"
+path="res://.godot/imported/tiled_erosion.glsl-279dd458b966fffbf4ccfd6ce7abbe28.res"
+
+[deps]
+
+source_file="res://addons/planet_generator/runtime/shaders/compute/tiled_global/tiled_erosion.glsl"
+dest_files=["res://.godot/imported/tiled_erosion.glsl-279dd458b966fffbf4ccfd6ce7abbe28.res"]
+
+[params]
+

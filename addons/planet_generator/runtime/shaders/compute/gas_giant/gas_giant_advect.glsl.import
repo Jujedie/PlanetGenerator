@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://b17lm1q0atjgj"
+path="res://.godot/imported/gas_giant_advect.glsl-9e11854fa1f289df233d7b3105387645.res"
+
+[deps]
+
+source_file="res://addons/planet_generator/runtime/shaders/compute/gas_giant/gas_giant_advect.glsl"
+dest_files=["res://.godot/imported/gas_giant_advect.glsl-9e11854fa1f289df233d7b3105387645.res"]
+
+[params]
+

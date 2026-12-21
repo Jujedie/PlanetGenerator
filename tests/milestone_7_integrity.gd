@@ -17,7 +17,7 @@ func _ready() -> void:
 			land.encode_u32(i * 4, 0xFFFFFFFF if is_water else (10 if x < 4 else 11))
 			sea.encode_u32(i * 4, (20 if x < 4 else 21) if is_water else 0xFFFFFFFF)
 			flux.encode_float(i * 4, 0.0)
-	var report := PlanetIntegrityChecker.validate_snapshot({
+	var report := PGPlanetIntegrityChecker.validate_snapshot({
 		"water_mask": water,
 		"region_map": land,
 		"ocean_region_map": sea,
@@ -30,7 +30,7 @@ func _ready() -> void:
 	})
 	assert(report["result"] == "PASS", JSON.stringify(report, "  "))
 
-	# Local size floors must match DepartmentNormalizer rather than a stricter
+	# Local size floors must match PGDepartmentNormalizer rather than a stricter
 	# global-only interpretation.
 	var local_width := 6
 	var local_height := 2
@@ -43,7 +43,7 @@ func _ready() -> void:
 		local_land.encode_u32(i * 4, 30 if (i % local_width) < 3 else 31)
 	var local_flow := PackedByteArray(); local_flow.resize(local_pixels); local_flow.fill(255)
 	var local_flux := PackedByteArray(); local_flux.resize(local_pixels * 4)
-	var local_report := PlanetIntegrityChecker.validate_snapshot({
+	var local_report := PGPlanetIntegrityChecker.validate_snapshot({
 		"water_mask": local_water,
 		"region_map": local_land,
 		"ocean_region_map": local_sea,
@@ -60,7 +60,7 @@ func _ready() -> void:
 	land.encode_u32((1 * width + 4) * 4, 12)
 	land.encode_u32((1 * width + 6) * 4, 12)
 	land.encode_u32((0 * width + 5) * 4, 12)
-	var bad := PlanetIntegrityChecker.validate_snapshot({
+	var bad := PGPlanetIntegrityChecker.validate_snapshot({
 		"water_mask": water,
 		"region_map": land,
 		"ocean_region_map": sea,

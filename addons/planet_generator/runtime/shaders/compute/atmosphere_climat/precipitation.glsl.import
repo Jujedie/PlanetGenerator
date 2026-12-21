@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://cm065yao0b4xd"
+path="res://.godot/imported/precipitation.glsl-1df81016b8a08fb113fa986f4da7a874.res"
+
+[deps]
+
+source_file="res://addons/planet_generator/runtime/shaders/compute/atmosphere_climat/precipitation.glsl"
+dest_files=["res://.godot/imported/precipitation.glsl-1df81016b8a08fb113fa986f4da7a874.res"]
+
+[params]
+

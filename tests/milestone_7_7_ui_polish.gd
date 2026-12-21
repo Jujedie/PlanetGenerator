@@ -8,28 +8,28 @@ func _ready() -> void:
 	assert(str(ProjectSettings.get_setting("display/window/stretch/scale_mode", "")) == "fractional")
 	assert(UIPolish.human_bytes(1024) == "1.00 KiB")
 	assert(UIPolish.human_bytes(1024 * 1024).ends_with("MiB"))
-	assert(ExportCatalog.should_keep("plaques_map", {"export_preset": ExportCatalog.PRESET_STANDARD}))
-	assert(ExportCatalog.should_keep("river_type_map", {"export_preset": ExportCatalog.PRESET_STANDARD}))
-	assert(not ExportCatalog.should_keep(
+	assert(PGExportCatalog.should_keep("plaques_map", {"export_preset": PGExportCatalog.PRESET_STANDARD}))
+	assert(PGExportCatalog.should_keep("river_type_map", {"export_preset": PGExportCatalog.PRESET_STANDARD}))
+	assert(not PGExportCatalog.should_keep(
 		"aluminium_map",
-		{"export_preset": ExportCatalog.PRESET_STANDARD},
+		{"export_preset": PGExportCatalog.PRESET_STANDARD},
 		"user://export/maps/resources/aluminium_map.png"
 	))
-	assert(ExportCatalog.should_keep(
+	assert(PGExportCatalog.should_keep(
 		"aluminium_map",
-		{"export_preset": ExportCatalog.PRESET_COMPLETE},
+		{"export_preset": PGExportCatalog.PRESET_COMPLETE},
 		"user://export/maps/resources/aluminium_map.png"
 	))
-	assert(not ExportCatalog.should_keep(
-		"plaques_bordures_map", {"export_preset": ExportCatalog.PRESET_COMPLETE}
+	assert(not PGExportCatalog.should_keep(
+		"plaques_bordures_map", {"export_preset": PGExportCatalog.PRESET_COMPLETE}
 	))
-	assert(ExportCatalog.should_keep(
-		"plaques_bordures_map", {"export_preset": ExportCatalog.PRESET_DEVELOPMENT}
+	assert(PGExportCatalog.should_keep(
+		"plaques_bordures_map", {"export_preset": PGExportCatalog.PRESET_DEVELOPMENT}
 	))
-	assert(ExportCatalog.should_keep("eaux_map", {"export_preset": ExportCatalog.PRESET_MINIMAL}))
-	assert(ExportCatalog.should_keep("biome_colored", {"export_preset": ExportCatalog.PRESET_MINIMAL}))
-	assert(not ExportCatalog.should_keep(
-		"temperature_colored", {"export_preset": ExportCatalog.PRESET_MINIMAL}
+	assert(PGExportCatalog.should_keep("eaux_map", {"export_preset": PGExportCatalog.PRESET_MINIMAL}))
+	assert(PGExportCatalog.should_keep("biome_colored", {"export_preset": PGExportCatalog.PRESET_MINIMAL}))
+	assert(not PGExportCatalog.should_keep(
+		"temperature_colored", {"export_preset": PGExportCatalog.PRESET_MINIMAL}
 	))
 	print("Milestone 7.7 UI polish regression: PASS")
 	get_tree().quit()

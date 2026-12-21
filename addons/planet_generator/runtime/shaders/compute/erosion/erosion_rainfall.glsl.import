@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://cfityiocqalh7"
+path="res://.godot/imported/erosion_rainfall.glsl-3467bee58b6ec46bf6b3c663b74cfe19.res"
+
+[deps]
+
+source_file="res://addons/planet_generator/runtime/shaders/compute/erosion/erosion_rainfall.glsl"
+dest_files=["res://.godot/imported/erosion_rainfall.glsl-3467bee58b6ec46bf6b3c663b74cfe19.res"]
+
+[params]
+
