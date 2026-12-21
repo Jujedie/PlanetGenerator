@@ -22,7 +22,8 @@
 // - sea_level      : Niveau de la mer
 // - cylinder_radius: Rayon du cylindre pour le bruit (width / (2*PI))
 // - ocean_threshold: seuil du champ de croûte au percentile océan demandé
-// - pass_mode      : 0 = génération, 1 = histogramme du champ de croûte seul
+// - pass_mode      : 0 = génération, 1 = histogramme du champ grossier,
+//                    2 = histogramme du champ de croûte complet
 //
 // Sorties :
 // - GeoTexture (RGBA32F) : R=height, G=bedrock, B=sediment, A=water_height
@@ -56,7 +57,7 @@ layout(set = 1, binding = 0, std140) uniform GenerationParams {
     float sea_level;        // Niveau de la mer
     float cylinder_radius;  // Rayon cylindre = width / (2*PI)
     float ocean_threshold;  // Seuil croûte océanique/continentale, percentile exact
-    float pass_mode;        // 0 = génération, 1 = histogramme du champ de croûte
+    float pass_mode;        // 0 = génération, 1 = champ grossier, 2 = champ complet
     float planet_radius_km; // Échelle physique, indépendante de la texture
     uint active_plate_count;// Nombre de plaques adapté à la surface
     float feature_frequency_scale;
@@ -66,9 +67,9 @@ layout(set = 1, binding = 0, std140) uniform GenerationParams {
     float max_elevation_m;  // Relief maximal soutenable (dépend de la gravité)
     float max_depth_m;      // Profondeur maximale des fosses (idem)
     float tectonic_rate;    // Vitesse relative des plaques (taux d'expansion / 50 km/Ma)
+    float coarse_threshold; // seuil du champ sans détail de côte (passe 1)
     float _pad0;
     float _pad1;
-    float _pad2;
 } params;
 
 // Histogramme du bruit continental (pass_mode = 1). La phase en déduit le
@@ -284,6 +285,100 @@ float ridgedMultifractal(vec3 p, int octaves, float gain, float lacunarity, uint
     return value;
 }
 
+
+// ============================================================================
+// DÉTAIL À ÉCHELLE PHYSIQUE (côtes fractales, micro-relief)
+// ============================================================================
+// Les octaves sont définies en kilomètres, pas en cellules : la forme des
+// continents ne dépend pas de la résolution. La série s'arrête à
+// MIN_DETAIL_CELLS cellules, en dessous le bruit ne ferait que du moucheté
+// (repliement sous la maille). Pas de normalisation par la somme des
+// amplitudes : les octaves larges gardent la même amplitude quelle que soit
+// la résolution, seules les plus fines apparaissent ou non.
+const float MIN_DETAIL_CELLS = 2.5;
+const int MAX_DETAIL_OCTAVES = 12;
+
+// Côté d'une cellule en km (aire équivalente, 1 km² sur la grille logique).
+float cellSizeKm() {
+    return params.planet_radius_km * sqrt(4.0 * PI / float(max(params.width * params.height, 1u)));
+}
+
+// Nombre d'octaves (lacunarité 2) de lambda0Km jusqu'à MIN_DETAIL_CELLS cellules.
+int detailOctaves(float lambda0Km, float minCells) {
+    float finest = minCells * cellSizeKm();
+    if (lambda0Km < finest) return 0;
+    return clamp(int(floor(log2(lambda0Km / finest))) + 1, 0, MAX_DETAIL_OCTAVES);
+}
+
+// fBm simplex de longueur d'onde de départ lambda0Km ; amplitude 1 pour la
+// première octave, `gain` pour la suivante, etc.
+float physicalFbm(vec3 unitRot, float lambda0Km, float gain, float minCells, uint seedOff) {
+    int n = detailOctaves(lambda0Km, minCells);
+    float value = 0.0;
+    float amp = 1.0;
+    vec3 p = unitRot * (params.planet_radius_km / max(lambda0Km, 1e-3));
+    for (int i = 0; i < MAX_DETAIL_OCTAVES; i++) {
+        if (i >= n) break;
+        value += amp * simplexNoise3D(p, seedOff + uint(i) * 1013u);
+        amp *= gain;
+        p *= 2.0;
+    }
+    return value;
+}
+
+// Crêtes ramifiées : multifractale « ridged » (Musgrave) à échelle physique.
+// Chaque octave est pondérée par le signal de la précédente : les crêtes
+// fines naissent sur les crêtes larges et s'en écartent en branches, les
+// vallées restent lisses. Coordonnées déformées pour casser le parallélisme.
+// Résultat dans [0, 1] ; RIDGE_MEAN sert de niveau de référence (vallées en
+// dessous, arêtes au-dessus).
+const float RIDGE_MEAN = 0.32;
+float physicalRidges(vec3 unitRot, float lambda0Km, uint seedOff) {
+    int n = detailOctaves(lambda0Km, MIN_DETAIL_CELLS);
+    vec3 p = unitRot * (params.planet_radius_km / max(lambda0Km, 1e-3));
+    vec3 warp = vec3(
+        simplexNoise3D(p * 0.5, seedOff + 71u),
+        simplexNoise3D(p * 0.5, seedOff + 72u),
+        simplexNoise3D(p * 0.5, seedOff + 73u));
+    p += warp * 0.6;
+    float value = 0.0;
+    float amp = 0.55;
+    float weight = 1.0;
+    float norm = 0.0;
+    for (int i = 0; i < MAX_DETAIL_OCTAVES; i++) {
+        if (i >= n) break;
+        float signal = 1.0 - abs(simplexNoise3D(p, seedOff + uint(i) * 2027u));
+        signal *= signal;
+        signal *= weight;
+        weight = clamp(signal * 1.6, 0.0, 1.0);
+        value += signal * amp;
+        norm += amp;
+        amp *= 0.5;
+        p *= 2.0;
+    }
+    // Normalisé sur les octaves présentes : le niveau moyen dérive peu avec
+    // la résolution (l'hypsométrie reste comparable d'une grille à l'autre).
+    return norm > 0.0 ? value / norm : RIDGE_MEAN;
+}
+
+
+// Détail de côte : fBm simplex de ~8 fois la plus fine octave du bruit
+// continental jusqu'à quelques cellules. Gain 0,6 (exposant de Hurst ~0,74) :
+// dimension fractale de la côte ~1,28 mesurée (Bretagne ou Grande-Bretagne :
+// 1,2 à 1,3) ; arrêt à 3 cellules pour ne pas moucheter le rivage.
+const float COAST_DETAIL_AMPLITUDE = 0.36;
+const float COAST_DETAIL_GAIN = 0.6;
+const float COAST_DETAIL_MIN_CELLS = 3.0;
+float coastDetail(vec3 unitRot, float continentalFreqUnit) {
+    float lambda0 = params.planet_radius_km / max(continentalFreqUnit * 4.0, 1e-3);
+    // Côtes découpées (rias, fjords, archipels) ou régulières selon les
+    // régions : modulation à l'échelle de ~20 fois lambda0.
+    float region = simplexNoise3D(unitRot * (params.planet_radius_km / (20.0 * lambda0)), params.seed + 626262u);
+    float rugged = mix(0.35, 1.6, smoothstep(-0.45, 0.45, region));
+    return COAST_DETAIL_AMPLITUDE * rugged
+        * physicalFbm(unitRot, lambda0, COAST_DETAIL_GAIN, COAST_DETAIL_MIN_CELLS, params.seed + 515151u);
+}
+
 // ============================================================================
 // COORDONNÉES - voir shaders/common/planet_geometry.glslinc
 // ============================================================================
@@ -408,6 +503,32 @@ const float NOISE_FIELD_WEIGHT = 0.60;
 // continentale pour le choix du type de frontière : large, pour que le type
 // ne bascule pas d'une cellule à l'autre au gré du bruit.
 const float PLATE_NATURE_BAND = 0.25;
+// Atténuation des creux du détail de côte loin à l'intérieur des terres
+// (en unités du champ de croûte au-dessus du seuil grossier).
+const float INLAND_DETAIL_FIELD = 0.06;
+const float INLAND_DETAIL_DAMP = 0.7;
+// Largeur (unités du champ) au-dessus de la côte grossière sur laquelle une
+// crique océanique perd progressivement le soulèvement tectonique.
+const float INLET_FIELD_BAND = 0.03;
+// Pas d'échantillonnage de la passe 1 (la phase lit le total de l'histogramme).
+const int COARSE_SAMPLE_STEP = 4;
+// Marges actives : portée (en largeurs de chaîne) et force de l'atténuation
+// du détail de côte près des frontières de plaques.
+const float ACTIVE_MARGIN_CHAINS = 4.0;
+const float ACTIVE_MARGIN_DAMP = 0.85;
+// Micro-relief des terres : longueur d'onde de départ, amplitude de base et
+// part de l'altitude ; amplitude des crêtes en part du soulèvement.
+const float HILLS_LAMBDA_KM = 40.0;
+const float HILLS_BASE_M = 45.0;
+const float HILLS_RELATIVE = 0.20;
+const float HILLS_BOUNDARY_DAMP = 0.9;
+// Gain élevé : l'énergie va aux petites longueurs d'onde (collines,
+// vallons), peu aux ondulations de 40 km qui passeraient pour des vallées.
+const float HILLS_GAIN = 0.7;
+const float RIDGE_RELATIVE = 0.72;
+const float RIDGE_VALLEY_FACTOR = 0.5;
+// Longueur d'onde de départ des crêtes, en largeurs de chaîne.
+const float RIDGE_LAMBDA_CHAINS = 2.0;
 
 struct PlateInfo {
     int plateId;
@@ -687,6 +808,13 @@ void main() {
         return;
     }
 
+    // Passe 1 : un échantillon d'une cellule sur COARSE_SAMPLE_STEP² suffit
+    // (cellules d'aire égale ; seul le facteur d'atténuation en dépend).
+    if (params.pass_mode > 0.5 && params.pass_mode < 1.5
+            && (pixel.x % COARSE_SAMPLE_STEP != 0 || pixel.y % COARSE_SAMPLE_STEP != 0)) {
+        return;
+    }
+
     vec3 unitPoint = pg_cell_unit_vector(pixel, params.width, params.height);
     vec3 coords = pg_noise_rotate(unitPoint) * params.cylinder_radius;
 
@@ -697,10 +825,39 @@ void main() {
 
     // === NATURE DE LA CROÛTE (plaques + bruit continental) ===
     PlateInfo plateInfo = findClosestPlate(unitPoint, params.seed);
+    vec3 rotUnit = pg_noise_rotate(unitPoint);
     float continentalNoise = fbm(coords * continental_freq, 6, 0.6, 2.0, params.seed + 77777u);
-    float field = crustField(plateInfo.smoothedAffinity, continentalNoise);
+    // Côte fractale : le spectre du bruit continental est prolongé jusqu'à
+    // quelques cellules, sinon la côte suit un contour lisse sous ~10 km. Le
+    // détail entre dans le champ de croûte (seuil au percentile : ratio
+    // océan exact, îles et baies), mais pas dans la nature des plaques ni le
+    // type des frontières, qui restent à grande échelle : sinon le profil
+    // tectonique basculerait d'une cellule à l'autre (murs).
+    float coarseField = crustField(plateInfo.smoothedAffinity, continentalNoise);
+    if (params.pass_mode > 0.5 && params.pass_mode < 1.5) {
+        // Passe 1 : histogramme du champ grossier, pour situer la côte avant
+        // d'y ajouter le détail.
+        float t1 = (coarseField - NOISE_HISTOGRAM_MIN) / (NOISE_HISTOGRAM_MAX - NOISE_HISTOGRAM_MIN);
+        uint bin1 = uint(clamp(t1 * float(NOISE_HISTOGRAM_BINS), 0.0, float(NOISE_HISTOGRAM_BINS - 1u)));
+        atomicAdd(noise_histogram.bins[bin1], 1u);
+        return;
+    }
+    float detail = coastDetail(rotUnit, continental_freq * params.cylinder_radius);
+    // À l'intérieur des terres, les creux du détail sont atténués : la côte
+    // se découpe en baies et en îles, sans semer de cuvettes marines au
+    // milieu des plaines basses. Continu : le facteur ne s'applique qu'aux
+    // valeurs négatives et vaut 1 sur la côte grossière.
+    float inlandDamp = smoothstep(params.coarse_threshold, params.coarse_threshold + INLAND_DETAIL_FIELD, coarseField);
+    if (detail < 0.0) detail *= 1.0 - INLAND_DETAIL_DAMP * inlandDamp;
+    // Marges actives (frontières de plaques) : côtes plus régulières, comme
+    // au Chili ou au Pérou ; le découpage fin y créerait des falaises
+    // sous-marines artificielles entre fosse et cordillère.
+    float chainAngle = max(params.chain_width_km, 1.0) / max(params.planet_radius_km, 1.0);
+    float activeMargin = exp(-plateInfo.borderDist / (ACTIVE_MARGIN_CHAINS * chainAngle));
+    detail *= 1.0 - ACTIVE_MARGIN_DAMP * activeMargin;
+    float field = crustField(plateInfo.smoothedAffinity, continentalNoise + detail);
 
-    if (params.pass_mode > 0.5) {
+    if (params.pass_mode > 1.5) {
         float t = (field - NOISE_HISTOGRAM_MIN) / (NOISE_HISTOGRAM_MAX - NOISE_HISTOGRAM_MIN);
         uint bin = uint(clamp(t * float(NOISE_HISTOGRAM_BINS), 0.0, float(NOISE_HISTOGRAM_BINS - 1u)));
         atomicAdd(noise_histogram.bins[bin], 1u);
@@ -738,7 +895,29 @@ void main() {
         float extra = clamp(noise2, 0.0, 1.0) * params.elevation_modifier * 0.45 * coastRamp;
         float interiorNoise = fbmSimplex(coords * tectonic_freq, 6, 0.55, 2.0, params.seed + 20000u);
         float interiorRelief = interiorNoise * 160.0 * (1.0 - plateInfo.borderStrength) * coastRamp;
-        float raw = interior * coastRamp + roughness + extra + interiorRelief + max(tectonic, -600.0);
+        float plains = interior * coastRamp + roughness + extra + interiorRelief;
+        float raw = plains + max(tectonic, -600.0);
+        // Micro-relief (collines, vallons) à échelle physique, plus marqué
+        // sur les terres hautes : quelques dizaines de mètres en plaine,
+        // quelques centaines sur les plateaux.
+        float uplift = max(tectonic, 0.0);
+        float hills = physicalFbm(rotUnit, HILLS_LAMBDA_KM, HILLS_GAIN, MIN_DETAIL_CELLS, params.seed + 616161u);
+        // Près des frontières de plaques, ce sont les crêtes qui portent le
+        // relief local : des collines génériques y dessineraient des vallons
+        // parallèles à la frontière (faux canyons sur les grilles grossières).
+        float hillsAmp = HILLS_BASE_M + HILLS_RELATIVE * max(plains, 0.0);
+        hillsAmp *= coastRamp * (1.0 - HILLS_BOUNDARY_DAMP * activeMargin);
+        // Chaînes : crêtes ramifiées dont l'amplitude suit le soulèvement
+        // tectonique. Les vallées sont moins creusées que les arêtes ne sont
+        // hautes : la ligne de crête reste continue, l'érosion (L11) creuse
+        // ensuite les vallées.
+        float ridgeAmp = RIDGE_RELATIVE * uplift * coastRamp;
+        float ridges = 0.0;
+        if (ridgeAmp > 1.0) {
+            ridges = physicalRidges(rotUnit, RIDGE_LAMBDA_CHAINS * max(params.chain_width_km, 4.0), params.seed + 717171u) - RIDGE_MEAN;
+            if (ridges < 0.0) ridges *= RIDGE_VALLEY_FACTOR;
+        }
+        raw += hills * hillsAmp + ridges * ridgeAmp;
         // Altitude strictement positive : la côte est fixée par le champ.
         // Les terres les plus basses sont littorales : si le remappage du
         // ratio océan doit immerger quelques cellules, ce sont des rivages et
@@ -763,8 +942,13 @@ void main() {
         } else {
             elevation = ridgeDepth + noise1 * 180.0;
         }
-        // Les fosses creusent ; les arcs insulaires peuvent émerger.
-        elevation += tectonic;
+        // Les fosses creusent ; les arcs insulaires peuvent émerger. Une baie
+        // ou une crique creusée par le détail de côte dans une terre grossière
+        // ne reçoit pas le soulèvement de la cordillère voisine : elle reste
+        // un bras de mer (fjord, ria) au lieu de ressortir en terre, ce qui
+        // obligerait le remappage du ratio à noyer les plaines côtières.
+        float coarseLand = smoothstep(params.coarse_threshold, params.coarse_threshold + INLET_FIELD_BAND, coarseField);
+        elevation += min(tectonic, 0.0) + max(tectonic, 0.0) * (1.0 - coarseLand);
     }
 
     // Détail des hauts reliefs (crêtes), proportionnel à l'altitude.
