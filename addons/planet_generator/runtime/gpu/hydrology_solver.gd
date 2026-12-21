@@ -12,7 +12,6 @@ const DIR_SINK := 255
 const WATER_NONE := 0
 const WATER_SALT := 1
 const WATER_FRESH := 2
-const WATER_MIN_TEMP := -21.0
 const WATER_MAX_TEMP := 100.0
 const MIN_ROUTING_EPSILON_M := 0.01
 
@@ -1288,14 +1287,17 @@ func _saltwater_color(atmosphere_type: int) -> Array[int]:
 		4: return [49, 61, 56]    # eau morte, sombre et polluée
 		_: return [37, 82, 138]   # palette Terran historique
 
+## Vrai si la cellule peut porter le fluide de surface, liquide ou gelé. Un lac
+## gelé reste un lac (la glace est décidée par la phase banquise) ; seul le
+## magma, solidifié en roche sous 150 °C, garde une borne basse.
 func _temperature_allows_surface_fluid(temperature: float, atmosphere_type: int) -> bool:
 	match atmosphere_type:
 		1:
-			return temperature >= -55.0 and temperature <= 550.0
+			return temperature <= 550.0
 		2:
 			return temperature >= 150.0 and temperature <= 550.0
 		_:
-			return temperature >= WATER_MIN_TEMP and temperature <= WATER_MAX_TEMP
+			return temperature <= WATER_MAX_TEMP
 
 func _freshwater_color(atmosphere_type: int) -> Array[int]:
 	match atmosphere_type:

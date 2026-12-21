@@ -6,7 +6,8 @@
 // ============================================================================
 // Étape 1 du système d'eau :
 // - Identifie uniquement les pixels sous le niveau de la mer (eau potentielle)
-// - Vérifie la plage thermique du fluide propre au type de planète
+// - Vérifie seulement la borne d'ébullition du fluide (une mer gelée reste
+//   une mer : la banquise est décidée plus tard par ice_caps.glsl)
 //
 // Les lacs sont construits après le Priority-Flood à partir de la profondeur
 // et de l'aire réelles des bassins, jamais à partir d'un minimum local isolé.
@@ -51,20 +52,24 @@ layout(set = 1, binding = 0, std140) uniform WaterParams {
 const uint WATER_NONE = 0u;
 const uint WATER_POTENTIAL = 1u;  // Eau potentielle (sera classifiée après)
 
-// Limites de l'eau liquide Terran / monde mort.
-const float WATER_MIN_TEMP = -21.0;    // Point de congélation (°C)
+// Limite haute de l'eau Terran / monde mort. Il n'y a volontairement plus de
+// limite basse : une mer gelée reste une mer (banquise), la température ne
+// décide que de l'état de surface, calculé ensuite par ice_caps.glsl.
 const float WATER_MAX_TEMP = 100.0;  // Point d'ébullition (°C)
 
+// Vrai si la cellule peut porter le fluide de surface du monde, liquide ou
+// gelé. Seul le magma volcanique garde une borne basse : sous 150 °C il se
+// solidifie en roche, ce qui en fait réellement de la terre.
 bool temperatureAllowsSurfaceFluid(float temperature) {
     if (params.atmosphere_type == 1u) {
         // Saumures/acides et solvants exotiques du type toxique.
-        return temperature >= -55.0 && temperature <= 550.0;
+        return temperature <= 550.0;
     }
     if (params.atmosphere_type == 2u) {
         // Le masque hydrologique représente ici de la lave ou du magma.
         return temperature >= 150.0 && temperature <= 550.0;
     }
-    return temperature >= WATER_MIN_TEMP && temperature <= WATER_MAX_TEMP;
+    return temperature <= WATER_MAX_TEMP;
 }
 
 // ============================================================================

@@ -85,7 +85,7 @@ layout(set = 2, binding = 0, std430) readonly buffer BiomeLUT {
 // CRYOSPHERE FALLBACK COLOR BY ATMOSPHERE
 // ============================================================================
 
-const vec3 ICE_TERRAN = vec3(0.88, 0.92, 0.93);
+const vec3 ICE_TERRAN = vec3(0.90, 0.94, 0.97);
 const vec3 ICE_TOXIC = vec3(0.78, 0.86, 0.73);
 const vec3 ICE_VOLCANIC = vec3(0.76, 0.77, 0.76);
 const vec3 ICE_AIRLESS = vec3(0.76, 0.84, 0.88);
@@ -586,7 +586,16 @@ float landCryosphereCoverage(
         1.0
     );
     float retention = mix(0.72, 1.0, height_retention);
-    return clamp(coldness * condensate_supply * retention, 0.0, 1.0);
+    float coverage = coldness * condensate_supply * retention;
+    if (atmosphere_type == 0u || atmosphere_type == 4u) {
+        // Calotte permanente : sous environ -15 °C de moyenne annuelle, la
+        // neige ne fond jamais et s'accumule même avec très peu de
+        // précipitations (Antarctique, Groenland). Un sol polaire nu et beige
+        // n'existe que dans des cas rares (vallées sèches) ignorés ici.
+        float ice_sheet = 1.0 - smoothstep(-17.0, -8.0, temperature);
+        coverage = max(coverage, ice_sheet);
+    }
+    return clamp(coverage, 0.0, 1.0);
 }
 
 // ============================================================================
@@ -767,14 +776,19 @@ void main() {
     
     // === STEP 4: Land snow/frost from continuous physical conditions ===
     // This is deliberately separate from ice_caps, which remains water-only.
-    if (!is_water && !is_river) {
+    // Rivers are included: under a permanent snow cover or an ice sheet a
+    // river is frozen and buried, so it must not cut blue lines through ice.
+    if (!is_water) {
         float land_ice = landCryosphereCoverage(
             climate.r,
             display_humidity,
             max(relative_height, 0.0),
             params.atmosphere_type
         );
-        float land_ice_opacity = smoothstep(0.06, 0.88, land_ice) * 0.90;
+        // Une calotte complète couvre entièrement le sol ; la neige partielle
+        // garde un peu de terrain visible.
+        float land_ice_opacity = smoothstep(0.06, 0.88, land_ice)
+            * mix(0.90, 0.98, smoothstep(0.85, 1.0, land_ice));
         color = mix(
             color,
             getCryosphereColor(params.atmosphere_type),
@@ -785,14 +799,12 @@ void main() {
     // === STEP 5: Water-only sea-ice overlay (highest priority) ===
     // Defensive is_water check prevents a stale or malformed ice texture from
     // ever painting an ice cap over land.
+    // ice.a est une concentration continue (0..1) : une banquise compacte
+    // couvre entièrement l'eau, une lisière laisse voir la mer au prorata.
     if (has_surface_ice && is_water) {
-        vec3 cryosphere_color = mix(
-            getCryosphereColor(params.atmosphere_type),
-            ice.rgb,
-            0.78
-        );
-        float ice_opacity = smoothstep(0.025, 0.92, ice.a) * 0.84;
-        color = mix(color, cryosphere_color, ice_opacity);
+        // La glace flotte : elle ne reprend pas l'ombrage du fond marin.
+        float ice_opacity = smoothstep(0.03, 0.95, ice.a);
+        color = mix(color, ice.rgb, ice_opacity);
     }
 
     if (!is_water && !is_river) {

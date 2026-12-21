@@ -2,11 +2,6 @@
   "_comment": "Invariants de plausibilité aujourd'hui violés. Le runner tools/run_tests.py tolère leur échec mais échoue si l'un d'eux se met à passer : le lot qui corrige un défaut retire son entrée de ce fichier dans la même PR.",
   "known_failures": [
     {
-      "id": "polar_ocean.below_sea_level_is_water",
-      "reason": "A3 : water_fill.glsl et HydrologySolver refusent l'eau sous -21 °C ; les fonds marins polaires deviennent des terres (Désert Polaire).",
-      "audit": "A3"
-    },
-    {
       "id": "temperature.global_mean_matches_parameter",
       "reason": "A2 : les shaders calculent une latitude linéaire en y alors que la grille est équivalente (y linéaire en sin(latitude)) ; les hautes latitudes sont surreprésentées et la moyenne globale tombe vers 2 °C pour 15 °C demandés.",
       "audit": "A2"

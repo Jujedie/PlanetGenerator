@@ -37,6 +37,13 @@ func _run() -> void:
 	valid = valid and solver._temperature_allows_surface_fluid(460.0, PGPlanetData.TYPE_TOXIC)
 	valid = valid and solver._temperature_allows_surface_fluid(260.0, PGPlanetData.TYPE_VOLCANIC)
 	valid = valid and not solver._temperature_allows_surface_fluid(260.0, PGPlanetData.TYPE_TERRAN)
+	# Une mer gelée reste une mer : seul le magma se solidifie en terre (A3).
+	valid = valid and solver._temperature_allows_surface_fluid(-60.0, PGPlanetData.TYPE_TERRAN)
+	valid = valid and solver._temperature_allows_surface_fluid(-60.0, PGPlanetData.TYPE_DEAD)
+	valid = valid and solver._temperature_allows_surface_fluid(-120.0, PGPlanetData.TYPE_TOXIC)
+	valid = valid and not solver._temperature_allows_surface_fluid(100.0, PGPlanetData.TYPE_VOLCANIC)
+	valid = valid and _biome_temperature_contains("Banquise", -30)
+	valid = valid and _biome_temperature_contains("Océan Profond", 0)
 
 	var final_shader := FileAccess.get_file_as_string("res://addons/planet_generator/runtime/shaders/compute/final_map.glsl")
 	var ice_shader := FileAccess.get_file_as_string(
@@ -52,10 +59,12 @@ func _run() -> void:
 	valid = valid and final_shader.contains("atmosphere_type <= 4u")
 	valid = valid and final_shader.contains("temperature,\n    float humidity,\n    float relative_height")
 	valid = valid and final_shader.contains("if (has_surface_ice && is_water)")
-	valid = valid and ice_shader.contains("if (water.a <= 0.0)")
-	valid = valid and ice_shader.contains("smoothstep(-11.0, 0.5, temperature)")
-	valid = valid and ice_shader.contains("mix(0.90, 0.28, probability_response)")
-	valid = valid and ice_shader.contains("polar_compaction")
+	# Banquise strictement maritime, en kilomètres et non en pixels (lot L2).
+	valid = valid and ice_shader.contains("if (isLand(pixel)")
+	valid = valid and ice_shader.contains("planet_radius_km")
+	valid = valid and ice_shader.contains("coastDistanceKm")
+	valid = valid and not ice_shader.contains("752.0")
+	valid = valid and not ice_shader.contains("getCylindricalCoords")
 	valid = valid and ice_shader.contains("probability / 0.9")
 	valid = valid and not ice_shader.contains("sqrt(probability)")
 	valid = valid and not ice_shader.contains("condensateSupply")
