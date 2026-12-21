@@ -21,6 +21,7 @@ var generation_params: Dictionary
 var _cleaned_up: bool = false
 var last_phase_timings_ms: Dictionary = {}
 var last_hydrology_stats: Dictionary = {}
+var last_erosion_stats: Dictionary = {}
 var last_administrative_stats: Dictionary = {}
 var last_performance_report: Dictionary = {}
 var was_cancelled: bool = false
@@ -50,6 +51,7 @@ const ADMIN_GROWTH_BATCH_SIZE := 16
 const _BaseElevationPhase := preload("res://addons/planet_generator/runtime/gpu/phases/base_elevation_phase.gd")
 const _CrustAgePhase := preload("res://addons/planet_generator/runtime/gpu/phases/crust_age_phase.gd")
 const _CrateringPhase := preload("res://addons/planet_generator/runtime/gpu/phases/cratering_phase.gd")
+const _ErosionPhase := preload("res://addons/planet_generator/runtime/gpu/phases/erosion_phase.gd")
 const _AtmospherePhase := preload("res://addons/planet_generator/runtime/gpu/phases/atmosphere_phase.gd")
 const _WaterPhase := preload("res://addons/planet_generator/runtime/gpu/phases/water_phase.gd")
 const _IceCapsPhase := preload("res://addons/planet_generator/runtime/gpu/phases/ice_caps_phase.gd")
@@ -575,7 +577,7 @@ func run_simulation() -> void:
 	was_cancelled = false
 	_cancel_reason = ""
 	_phase_counter = 0
-	_phase_total = 1 if int(generation_params.get("planet_type", 0)) == PGPlanetData.TYPE_GAZEUZE else 11
+	_phase_total = 1 if int(generation_params.get("planet_type", 0)) == PGPlanetData.TYPE_GAZEUZE else 12
 	var simulation_started_usec = Time.get_ticks_usec()
 	
 	print("  Résolution de la simulation : ", w, "x", h)
@@ -621,6 +623,11 @@ func run_simulation() -> void:
 		["crust_age", "crust_age_temp", "geo_temp", "flux_temp"], "after_cratering"
 	)
 	
+	# === ÉTAPE 0.8 : ÉROSION FLUVIALE (FastScape, lot L11) ===
+	# Avant le climat, pour que température, lacs et biomes voient les vallées.
+	if not _run_timed_phase("erosion", run_erosion_phase.bind(generation_params, w, h)):
+		return
+
 	# === ÉTAPE 3 : ATMOSPHÈRE & CLIMAT ===
 	# IMPORTANT: Doit être exécuté AVANT la classification des eaux
 	# car les rivières dépendent des précipitations (climate texture canal G)
@@ -808,6 +815,9 @@ func run_crust_age_phase(params: Dictionary, w: int, h: int) -> void:
 
 func run_cratering_phase(params: Dictionary, w: int, h: int) -> void:
 	_CrateringPhase.new(self).run(params, w, h)
+
+func run_erosion_phase(params: Dictionary, w: int, h: int) -> void:
+	_ErosionPhase.new(self).run(params, w, h)
 
 func run_atmosphere_phase(params: Dictionary, w: int, h: int) -> void:
 	_AtmospherePhase.new(self).run(params, w, h)

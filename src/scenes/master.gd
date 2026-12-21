@@ -1445,6 +1445,9 @@ func _compile_generation_params() -> Dictionary:
 		"spreading_rate": ui["spreading_rate"],
 		"max_crust_age": ui["max_crust_age"],
 		"subsidence_coeff": ui["subsidence_coeff"],
+		"fluvial_erodibility": ui["fluvial_erodibility"],
+		"erosion_duration": ui["erosion_duration"],
+		"hillslope_diffusion": ui["hillslope_diffusion"],
 
 		"crater_density": ui["crater_density"],
 		# Crater radii are physical values in kilometres. They must not depend on

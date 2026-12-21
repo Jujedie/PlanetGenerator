@@ -1,4 +1,5 @@
 #include "pg_native_admin.h"
+#include "pg_native_hydrology.h"
 
 #include <gdextension_interface.h>
 
@@ -13,6 +14,7 @@ static void initialize_pg_native(ModuleInitializationLevel p_level) {
 		return;
 	}
 	GDREGISTER_CLASS(PGNativeAdmin);
+	GDREGISTER_CLASS(PGNativeHydrology);
 }
 
 static void uninitialize_pg_native(ModuleInitializationLevel p_level) {

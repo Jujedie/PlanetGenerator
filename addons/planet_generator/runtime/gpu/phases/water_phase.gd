@@ -70,10 +70,17 @@ func run(params: Dictionary, w: int, h: int) -> void:
 		print("  ⏭️ Planète sans eau liquide (type=", atmosphere_type, ")")
 		return
 
-	var saltwater_min_size := maxi(int(params.get("saltwater_min_size", 1000)), 1)
-	var freshwater_min_size := maxi(int(params.get("freshwater_min_size", 32)), 1)
 	var lake_threshold := maxf(float(params.get("lake_threshold", 5.0)), 0.01)
 	var river_precip_scale := maxf(float(params.get("river_precip_scale", 1.0)), 0.0)
+	# Grandeurs physiques (lot L11, pour le pipeline tuilé de L8) : le flux
+	# local vaut précipitation × aire de la cellule en km², et la bande polaire
+	# ouverte couvre la même calotte quelle que soit la résolution.
+	var radius_km := maxf(float(params.get("planet_radius", 150.0)), 1.0)
+	var cell_area_km2 := PGHydrologySolver.cell_area_km2(params, w, h)
+	# Tailles minimales des masses d'eau en km², converties en cellules.
+	var saltwater_min_size := maxi(roundi(float(params.get("saltwater_min_size", 1000)) / cell_area_km2), 1)
+	var freshwater_min_size := maxi(roundi(float(params.get("freshwater_min_size", 32)) / cell_area_km2), 1)
+	var polar_rows := PGHydrologySolver.polar_outlet_rows(h, radius_km)
 
 	print("  Seed: ", seed_val, " | Sea Level: ", sea_level)
 	print("  Lake minimum: ", lake_threshold, "m depth / ", freshwater_min_size, " cells")
@@ -110,6 +117,7 @@ func run(params: Dictionary, w: int, h: int) -> void:
 		freshwater_min_size,
 		saltwater_min_size,
 		atmosphere_type,
+		polar_rows,
 	)
 	var surface_wall_ms := float(Time.get_ticks_usec() - surface_started) / 1000.0
 	# Geo/climate are no longer needed on CPU after the exact surface solve.
@@ -177,7 +185,9 @@ func run(params: Dictionary, w: int, h: int) -> void:
 
 	# 4. Chaque cellule terrestre reçoit exactement une contribution locale.
 	var source_and_readback_started := Time.get_ticks_usec()
-	_dispatch_river_sources(w, h, groups_x, groups_y, sea_level, river_precip_scale)
+	_dispatch_river_sources(
+		w, h, groups_x, groups_y, sea_level, river_precip_scale * cell_area_km2, polar_rows
+	)
 	var local_flux_data := ctx.gpu.readback_texture_raw("river_flux")
 	var source_and_readback_ms := float(Time.get_ticks_usec() - source_and_readback_started) / 1000.0
 
@@ -197,6 +207,7 @@ func run(params: Dictionary, w: int, h: int) -> void:
 		precomputed_flow_direction,
 		routing_seam_links,
 		routing_order,
+		polar_rows,
 	)
 	local_flux_data = PackedByteArray()
 	routing_order = PackedInt32Array()
@@ -238,9 +249,13 @@ func run(params: Dictionary, w: int, h: int) -> void:
 	# 6. Une hiérarchie basée sur le flux accumulé est monotone vers l'aval :
 	# affluent -> rivière -> fleuve. L'ancienne promotion sur 500 passes est
 	# supprimée, tout comme sa dépendance à une distance arbitraire.
-	var map_pixels := float(w * h)
-	var reference_pixels := 2000.0 * 1000.0
-	var density_scale := clampf(sqrt(reference_pixels / maxf(map_pixels, 1.0)), 0.5, 4.0)
+	# Échelle de densité du réseau rapportée à la surface de la planète en km²
+	# (cellules de la grille logique 1 km²), et non au nombre de pixels de la
+	# grille de travail : une grille grossière garde les mêmes seuils.
+	var logical := PGPlanetGridContract.logical_dimensions(radius_km)
+	var map_area_km2 := float(logical.x) * float(logical.y)
+	var reference_area_km2 := 2000.0 * 1000.0
+	var density_scale := clampf(sqrt(reference_area_km2 / maxf(map_area_km2, 1.0)), 0.5, 4.0)
 	var river_affluent_threshold := max_flux * 0.005 * density_scale
 	var river_riviere_threshold := max_flux * 0.02 * density_scale
 	var river_fleuve_threshold := max_flux * 0.08 * density_scale
@@ -440,7 +455,8 @@ func _dispatch_hydrology_water_color(w: int, h: int, groups_x: int,
 	ctx.gpu.release_rid(tex_set)
 
 
-func _dispatch_river_sources(w: int, h: int, groups_x: int, groups_y: int, sea_level: float, precip_scale: float) -> void:
+func _dispatch_river_sources(w: int, h: int, groups_x: int, groups_y: int, sea_level: float,
+		precip_scale: float, polar_rows: int) -> void:
 	if not ctx.gpu.shaders.has("river_sources") or not ctx.gpu.shaders["river_sources"].is_valid():
 		return
 
@@ -464,13 +480,14 @@ func _dispatch_river_sources(w: int, h: int, groups_x: int, groups_y: int, sea_l
 
 	var tex_set = ctx.rd.uniform_set_create(tex_uniforms, ctx.gpu.shaders["river_sources"], 0)
 
-	# UBO (16 bytes)
+	# UBO (32 octets, std140)
 	var buffer_bytes = PackedByteArray()
-	buffer_bytes.resize(16)
+	buffer_bytes.resize(32)
 	buffer_bytes.encode_u32(0, w)
 	buffer_bytes.encode_u32(4, h)
 	buffer_bytes.encode_float(8, sea_level)
 	buffer_bytes.encode_float(12, precip_scale)
+	buffer_bytes.encode_u32(16, polar_rows)
 
 	var param_buffer = ctx.rd.uniform_buffer_create(buffer_bytes.size(), buffer_bytes)
 	var param_uniform = RDUniform.new()

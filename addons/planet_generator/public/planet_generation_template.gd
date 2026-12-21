@@ -22,6 +22,9 @@ extends Resource
 @export var max_crust_age: float = 200.0
 ## Thermal subsidence of the ocean floor at 100 Ma, in metres.
 @export var subsidence_coeff: float = 2800.0
+@export var fluvial_erodibility: float = 3.0
+@export var erosion_duration: float = 1.0
+@export var hillslope_diffusion: float = 0.2
 
 @export_category("Craters")
 @export var crater_density: float = 0.5
