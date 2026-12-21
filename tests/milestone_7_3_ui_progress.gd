@@ -3,7 +3,7 @@ extends Node
 func _ready() -> void:
 	# Static contract test: M7.3 must keep the scene/main thread free while both
 	# monolithic GPU simulation and tiled generation run on the dedicated worker.
-	var generator_script := FileAccess.get_file_as_string("res://src/classes/classes_io/planetGenerator.gd")
+	var generator_script := FileAccess.get_file_as_string("res://addons/planet_generator/runtime/io/planetGenerator.gd")
 	assert(generator_script.contains("signal generation_progress"))
 	assert(generator_script.contains("signal generation_cancelled"))
 	assert(generator_script.contains("GPUGenerationWorker.submit"))
@@ -23,13 +23,13 @@ func _ready() -> void:
 	assert(master_script.contains("GEN_STEP_PREPARING"))
 	assert(not master_script.contains("_set_generation_memory_text(\"GEN_STATUS_TILING_THRESHOLD\""))
 
-	var worker_script := FileAccess.get_file_as_string("res://src/classes/classes_gpu/gpu_generation_worker.gd")
-	assert(worker_script.contains("class_name GPUGenerationWorker"))
+	var worker_script := FileAccess.get_file_as_string("res://addons/planet_generator/runtime/gpu/gpu_generation_worker.gd")
+	assert(worker_script.contains("class_name PGGPUGenerationWorker"))
 	assert(worker_script.contains("Thread.new()"))
 	assert(worker_script.contains("Semaphore.new()"))
 	assert(worker_script.contains("GPUContext.shutdown_shared_device()"))
 
-	var orchestrator_script := FileAccess.get_file_as_string("res://src/classes/classes_gpu/orchestrator.gd")
+	var orchestrator_script := FileAccess.get_file_as_string("res://addons/planet_generator/runtime/gpu/orchestrator.gd")
 	assert(orchestrator_script.contains("func request_cancel"))
 	assert(orchestrator_script.contains("cancellation_probe"))
 	assert(orchestrator_script.contains("signal phase_started"))

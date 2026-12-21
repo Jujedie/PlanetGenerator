@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://vqnskfuwiios"
+path="res://.godot/imported/region_seed_placement.glsl-e62e275d7810fe918a17ce1e4bde68f1.res"
+
+[deps]
+
+source_file="res://addons/planet_generator/runtime/shaders/compute/region/region_seed_placement.glsl"
+dest_files=["res://.godot/imported/region_seed_placement.glsl-e62e275d7810fe918a17ce1e4bde68f1.res"]
+
+[params]
+

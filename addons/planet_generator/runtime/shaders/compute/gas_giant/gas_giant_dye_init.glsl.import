@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://cu1gg4vrlmpc3"
+path="res://.godot/imported/gas_giant_dye_init.glsl-a57d8cb25bd3780f115cf40daae7662f.res"
+
+[deps]
+
+source_file="res://addons/planet_generator/runtime/shaders/compute/gas_giant/gas_giant_dye_init.glsl"
+dest_files=["res://.godot/imported/gas_giant_dye_init.glsl-a57d8cb25bd3780f115cf40daae7662f.res"]
+
+[params]
+

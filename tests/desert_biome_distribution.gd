@@ -12,16 +12,16 @@ func _run() -> void:
 	var params := {
 		"seed": TEST_SEED,
 		"resolution": TEST_RESOLUTION,
-		"planet_type": Enum.TYPE_TERRAN,
+		"planet_type": PGPlanetData.TYPE_TERRAN,
 		"sea_level": 0.0,
 		"river_affluent_threshold": 8.0,
 	}
-	var gpu := GPUContext.new(TEST_RESOLUTION)
+	var gpu := PGGPUContext.new(TEST_RESOLUTION)
 	if gpu == null or gpu.rd == null:
 		push_error("Desert biome test could not create a RenderingDevice")
 		get_tree().quit(1)
 		return
-	var orchestrator := GPUOrchestrator.new(gpu, TEST_RESOLUTION, params)
+	var orchestrator := PGGPUOrchestrator.new(gpu, TEST_RESOLUTION, params)
 	if orchestrator == null or orchestrator.rd == null:
 		push_error("Desert biome shaders could not initialize")
 		gpu.cleanup()
@@ -72,7 +72,7 @@ func _run() -> void:
 	if not valid:
 		push_error("Earth-like arid biome distribution contract failed")
 	orchestrator.cleanup()
-	GPUContext.shutdown_shared_device()
+	PGGPUContext.shutdown_shared_device()
 	get_tree().quit(0 if valid else 1)
 
 
@@ -123,20 +123,20 @@ func _build_climate_matrix() -> Dictionary:
 
 
 func _analyze(biome_ids: PackedByteArray, climate: PackedByteArray) -> Dictionary:
-	var biomes: Array = Enum.get_biomes_for_gpu(Enum.TYPE_TERRAN)
+	var biomes: Array = PGPlanetData.get_biomes_for_gpu(PGPlanetData.TYPE_TERRAN)
 	var stats: Dictionary = {
 		"cold_biome_violations": 0,
 		"extreme_humid_violations": 0,
 		"extreme_cool_violations": 0,
 	}
 	for biome_value in biomes:
-		stats[(biome_value as Biome).get_nom()] = 0
+		stats[(biome_value as PGBiome).get_nom()] = 0
 	var extreme_id := _biome_index(biomes, "Désert Extrême")
 	for pixel_index in range(TEST_RESOLUTION.x * TEST_RESOLUTION.y):
 		var biome_id := int(biome_ids.decode_u32(pixel_index * 4))
 		if biome_id < 0 or biome_id >= biomes.size():
 			continue
-		var biome_name: String = (biomes[biome_id] as Biome).get_nom()
+		var biome_name: String = (biomes[biome_id] as PGBiome).get_nom()
 		stats[biome_name] = int(stats.get(biome_name, 0)) + 1
 		if biome_name in ["Calotte Glaciaire", "Désert Polaire", "Toundra", "Toundra Alpine"]:
 			stats["cold_biome_violations"] += 1
@@ -154,7 +154,7 @@ func _analyze(biome_ids: PackedByteArray, climate: PackedByteArray) -> Dictionar
 
 func _biome_index(biomes: Array, name: String) -> int:
 	for index in range(biomes.size()):
-		if (biomes[index] as Biome).get_nom() == name:
+		if (biomes[index] as PGBiome).get_nom() == name:
 			return index
 	return -1
 

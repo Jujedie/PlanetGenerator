@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://cikch5s1m2jq5"
+path="res://.godot/imported/export_id_colorize.glsl-dc241e457618585a651ad0942de46ab9.res"
+
+[deps]
+
+source_file="res://addons/planet_generator/runtime/shaders/compute/export/export_id_colorize.glsl"
+dest_files=["res://.godot/imported/export_id_colorize.glsl-dc241e457618585a651ad0942de46ab9.res"]
+
+[params]
+

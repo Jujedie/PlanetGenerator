@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://b6yjme7yuspod"
+path="res://.godot/imported/region_growth.glsl-6fc1ee3f6011b9eb8667eabda8ccde36.res"
+
+[deps]
+
+source_file="res://addons/planet_generator/runtime/shaders/compute/region/region_growth.glsl"
+dest_files=["res://.godot/imported/region_growth.glsl-6fc1ee3f6011b9eb8667eabda8ccde36.res"]
+
+[params]
+

@@ -4,26 +4,26 @@ func _ready() -> void:
 	call_deferred("_run")
 
 func _run() -> void:
-	var venus := PlanetGridContract.logical_dimensions(6051.8)
-	var selection_ok := TiledGlobalGenerator.should_use_tiled(venus)
+	var venus := PGPlanetGridContract.logical_dimensions(6051.8)
+	var selection_ok := PGTiledGlobalGenerator.should_use_tiled(venus)
 	# 7520×3760 is below both the 8192 texture edge and the 5 GiB hard
 	# working-set envelope. Production must therefore use the exact monolithic
 	# pipeline rather than the experimental tiled approximation.
 	var production_size := Vector2i(7520, 3760)
 	var production_monolithic_ok := (
-		TiledGlobalGenerator.fits_monolithic_envelope(production_size)
-		and not TiledGlobalGenerator.should_use_tiled(production_size)
+		PGTiledGlobalGenerator.fits_monolithic_envelope(production_size)
+		and not PGTiledGlobalGenerator.should_use_tiled(production_size)
 	)
-	var production_limit := TiledGlobalGenerator.last_monolithic_dimensions_for_aspect(
+	var production_limit := PGTiledGlobalGenerator.last_monolithic_dimensions_for_aspect(
 		production_size
 	)
 	production_monolithic_ok = (
 		production_monolithic_ok and production_limit == Vector2i(8192, 4096)
 	)
-	var max_plan := TiledGlobalGenerator.new(venus).build_tile_plan(128)
+	var max_plan := PGTiledGlobalGenerator.new(venus).build_tile_plan(128)
 	var max_plan_ok := max_plan.size() == 120
-	var budget := TiledGlobalGenerator.new(venus).validate_budget(128, 33)
-	var budget_ok := bool(budget["within_hard_budget"]) and int(budget["sample_edge"]) <= TiledGlobalGenerator.MAX_TILE_SAMPLE_EDGE
+	var budget := PGTiledGlobalGenerator.new(venus).validate_budget(128, 33)
+	var budget_ok := bool(budget["within_hard_budget"]) and int(budget["sample_edge"]) <= PGTiledGlobalGenerator.MAX_TILE_SAMPLE_EDGE
 
 	# Small end-to-end tiled generation is run twice with different tile sizes.
 	# Identical raw layers prove that absolute-coordinate generation + halos are
@@ -48,13 +48,13 @@ func _run() -> void:
 	var second_params := params.duplicate(true); second_params["tile_size"] = 128
 	var root_a := "user://m5_full_test_a"
 	var root_b := "user://m5_full_test_b"
-	PlanetTileStore._remove_tree(root_a)
-	PlanetTileStore._remove_tree(root_b)
-	var first := TiledGlobalSimulationPipeline.new(first_params, root_a)
+	PGPlanetTileStore._remove_tree(root_a)
+	PGPlanetTileStore._remove_tree(root_b)
+	var first := PGTiledGlobalSimulationPipeline.new(first_params, root_a)
 	var report_a := first.generate()
 	first.cleanup()
 	first = null
-	var second := TiledGlobalSimulationPipeline.new(second_params, root_b)
+	var second := PGTiledGlobalSimulationPipeline.new(second_params, root_b)
 	var report_b := second.generate()
 	second.cleanup()
 	second = null
@@ -66,19 +66,19 @@ func _run() -> void:
 			["river_flux", 4], ["flow_direction", 1], ["biome_id", 4],
 		]:
 			var layer := str(layer_spec[0]); var bpp := int(layer_spec[1])
-			var reader_a := TileWindowReader.new(PlanetTileStore.new(root_a), Vector2i(128,64), 64)
-			var reader_b := TileWindowReader.new(PlanetTileStore.new(root_b), Vector2i(128,64), 128)
+			var reader_a := PGTileWindowReader.new(PGPlanetTileStore.new(root_a), Vector2i(128,64), 64)
+			var reader_b := PGTileWindowReader.new(PGPlanetTileStore.new(root_b), Vector2i(128,64), 128)
 			var data_a := reader_a.read_window(layer,0,Vector2i.ZERO,Vector2i(128,64),bpp)
 			var data_b := reader_b.read_window(layer,0,Vector2i.ZERO,Vector2i(128,64),bpp)
 			seam_ok = seam_ok and data_a == data_b and not data_a.is_empty()
 
-	var cancel_pipeline := TiledGlobalSimulationPipeline.new(first_params, "user://m5_cancel_test")
+	var cancel_pipeline := PGTiledGlobalSimulationPipeline.new(first_params, "user://m5_cancel_test")
 	cancel_pipeline.cancel("acceptance_test")
 	var cancelled := cancel_pipeline.generate()
 	var cancellation_ok := bool(cancelled.get("cancelled", false)) or str(cancelled.get("reason", "")) == "acceptance_test"
 	cancel_pipeline.cleanup()
 	cancel_pipeline = null
-	GPUContext.shutdown_shared_device()
+	PGGPUContext.shutdown_shared_device()
 
 	var passed := (
 		selection_ok

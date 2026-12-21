@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://dvwxp0pxma8l0"
+path="res://.godot/imported/tiled_classification.glsl-3a2fbedf771b5d2bc62df9be2c6ce4c3.res"
+
+[deps]
+
+source_file="res://addons/planet_generator/runtime/shaders/compute/tiled_global/tiled_classification.glsl"
+dest_files=["res://.godot/imported/tiled_classification.glsl-3a2fbedf771b5d2bc62df9be2c6ce4c3.res"]
+
+[params]
+

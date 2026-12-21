@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://bkbxdc5px27k3"
+path="res://.godot/imported/ocean_region_cleanup.glsl-4cb8f0b775985da992bc9f219fd65adc.res"
+
+[deps]
+
+source_file="res://addons/planet_generator/runtime/shaders/compute/ocean_region/ocean_region_cleanup.glsl"
+dest_files=["res://.godot/imported/ocean_region_cleanup.glsl-4cb8f0b775985da992bc9f219fd65adc.res"]
+
+[params]
+

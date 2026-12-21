@@ -22,28 +22,28 @@ func _run() -> void:
 
 	var geo_before := geo.duplicate()
 	var water_before := water.duplicate()
-	var palette := CartographicPalette.load_palette()
-	var first := CartographicRenderer.render_full_map(
+	var palette := PGCartographicPalette.load_palette()
+	var first := PGCartographicRenderer.render_full_map(
 		geo, water, biome, dimensions, 150.0, 0.0, palette,
-		{"view": CartographicRenderer.VIEW_PLANET}
+		{"view": PGCartographicRenderer.VIEW_PLANET}
 	)
 	var deterministic := false
 	var unchanged := geo == geo_before and water == water_before
 	if not first.is_empty():
 		var first_image: Image = first["image"]
-		var second := CartographicRenderer.render_full_map(
+		var second := PGCartographicRenderer.render_full_map(
 			geo, water, biome, dimensions, 150.0, 0.0, palette,
-			{"view": CartographicRenderer.VIEW_PLANET}
+			{"view": PGCartographicRenderer.VIEW_PLANET}
 		)
 		var second_image: Image = second["image"]
 		deterministic = hash(first_image.get_data()) == hash(second_image.get_data())
 
-	var changed_palette := CartographicPalette.new()
+	var changed_palette := PGCartographicPalette.new()
 	changed_palette._set_fallback_stops()
 	changed_palette.saltwater = Color8(180, 60, 60)
-	var alternative := CartographicRenderer.render_full_map(
+	var alternative := PGCartographicRenderer.render_full_map(
 		geo, water, biome, dimensions, 150.0, 0.0, changed_palette,
-		{"view": CartographicRenderer.VIEW_PLANET}
+		{"view": PGCartographicRenderer.VIEW_PLANET}
 	)
 	var palette_independent := false
 	if not first.is_empty() and not alternative.is_empty():
@@ -53,12 +53,12 @@ func _run() -> void:
 		palette_independent = palette_independent and geo == geo_before and water == water_before
 
 	var intervals_ok := (
-		CartographicRenderer.contour_intervals(CartographicRenderer.VIEW_PLANET) == Vector2(250.0, 1000.0)
-		and CartographicRenderer.contour_intervals(CartographicRenderer.VIEW_REGIONAL) == Vector2(50.0, 250.0)
-		and CartographicRenderer.contour_intervals(CartographicRenderer.VIEW_LOCAL) == Vector2(5.0, 25.0)
+		PGCartographicRenderer.contour_intervals(PGCartographicRenderer.VIEW_PLANET) == Vector2(250.0, 1000.0)
+		and PGCartographicRenderer.contour_intervals(PGCartographicRenderer.VIEW_REGIONAL) == Vector2(50.0, 250.0)
+		and PGCartographicRenderer.contour_intervals(PGCartographicRenderer.VIEW_LOCAL) == Vector2(5.0, 25.0)
 	)
-	var overlay := CartographicRenderer.render_grid_overlay(dimensions, palette, {
-		"view": CartographicRenderer.VIEW_PLANET,
+	var overlay := PGCartographicRenderer.render_grid_overlay(dimensions, palette, {
+		"view": PGCartographicRenderer.VIEW_PLANET,
 		"alpha": 166,
 	})
 	var overlay_ok := false

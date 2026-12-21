@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://fijkb2q1oi2r"
+path="res://.godot/imported/water_to_color.glsl-0d86eaeae0d4cfcf82ef7a96aaa614c1.res"
+
+[deps]
+
+source_file="res://addons/planet_generator/runtime/shaders/compute/water/water_to_color.glsl"
+dest_files=["res://.godot/imported/water_to_color.glsl-0d86eaeae0d4cfcf82ef7a96aaa614c1.res"]
+
+[params]
+

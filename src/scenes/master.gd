@@ -1,7 +1,7 @@
 extends Node2D
 
 # --- Core Variables ---
-var planetGenerator: PlanetGenerator
+var planetGenerator: PGPlanetGeneratorBackend
 var maps: Array[String]
 var map_index: int = 0
 var langue: String = "fr"
@@ -548,7 +548,7 @@ func _refresh_viewer_inspector() -> void:
 		return
 	var base_image_size: Vector2i = base_sample["size"]
 	var cell: Vector2i = base_sample["cell"]
-	var lon_lat: Vector2 = PlanetGridContract.global_cell_to_world(cell, base_image_size)
+	var lon_lat: Vector2 = PGPlanetGridContract.global_cell_to_world(cell, base_image_size)
 	var generation_params: Dictionary = _viewer_generation_params()
 	var planet_type: int = int(generation_params.get("planet_type", 0))
 	var sections: Array[String] = []
@@ -734,12 +734,12 @@ func _viewer_planet_name() -> String:
 func _viewer_planet_type_name(planet_type: int) -> String:
 	var key: String = "PLANET_TYPE_TERRAN"
 	match planet_type:
-		Enum.TYPE_TOXIC: key = "PLANET_TYPE_TOXIC"
-		Enum.TYPE_VOLCANIC: key = "PLANET_TYPE_VOLCANIC"
-		Enum.TYPE_NO_ATMOS: key = "PLANET_TYPE_NO_ATMOS"
-		Enum.TYPE_DEAD: key = "PLANET_TYPE_DEAD"
-		Enum.TYPE_STERILE: key = "PLANET_TYPE_STERILE"
-		Enum.TYPE_GAZEUZE: key = "PLANET_TYPE_GAS"
+		PGPlanetData.TYPE_TOXIC: key = "PLANET_TYPE_TOXIC"
+		PGPlanetData.TYPE_VOLCANIC: key = "PLANET_TYPE_VOLCANIC"
+		PGPlanetData.TYPE_NO_ATMOS: key = "PLANET_TYPE_NO_ATMOS"
+		PGPlanetData.TYPE_DEAD: key = "PLANET_TYPE_DEAD"
+		PGPlanetData.TYPE_STERILE: key = "PLANET_TYPE_STERILE"
+		PGPlanetData.TYPE_GAZEUZE: key = "PLANET_TYPE_GAS"
 	return tr(key)
 
 
@@ -804,10 +804,10 @@ func _append_viewer_surface_info(sections: Array[String], planet_type: int) -> v
 	if not biome_sample.is_empty():
 		var biome_color: Color = biome_sample["color"]
 		if biome_color.a > 0.01:
-			var biome: Biome = Enum.find_biome_by_map_color(biome_color, planet_type, 0)
+			var biome: PGBiome = PGPlanetData.find_biome_by_map_color(biome_color, planet_type, 0)
 			if biome != null:
 				rows.append(_viewer_info_row(
-					tr("MAP_VIEWER_INSPECT_BIOME"), Enum.get_biome_display_name(biome),
+					tr("MAP_VIEWER_INSPECT_BIOME"), PGPlanetData.get_biome_display_name(biome),
 					_viewer_semantic_color("surface")
 				))
 				var temp: Array[int] = biome.get_interval_temp()
@@ -845,7 +845,7 @@ func _append_viewer_climate_info(sections: Array[String], _planet_type: int) -> 
 	var temperature_sample: Dictionary = _viewer_sample_filename("temperature_map.png")
 	if not temperature_sample.is_empty():
 		var estimated_temp: float = _viewer_estimate_palette_scalar(
-			temperature_sample["color"], Enum.COULEURS_TEMPERATURE, -200.0, 200.0, 0.5,
+			temperature_sample["color"], PGPlanetData.COULEURS_TEMPERATURE, -200.0, 200.0, 0.5,
 			"temp"
 		)
 		rows.append(_viewer_info_row(
@@ -855,7 +855,7 @@ func _append_viewer_climate_info(sections: Array[String], _planet_type: int) -> 
 	var precipitation_sample: Dictionary = _viewer_sample_filename("precipitation_map.png")
 	if not precipitation_sample.is_empty():
 		var estimated_precip: float = _viewer_estimate_palette_scalar(
-			precipitation_sample["color"], Enum.COULEUR_PRECIPITATION, 0.0, 1.0, 0.002,
+			precipitation_sample["color"], PGPlanetData.COULEUR_PRECIPITATION, 0.0, 1.0, 0.002,
 			"precip"
 		)
 		rows.append(_viewer_info_row(
@@ -890,10 +890,10 @@ func _append_viewer_hydrology_info(sections: Array[String], planet_type: int) ->
 	if not river_sample.is_empty():
 		var river_color: Color = river_sample["color"]
 		if river_color.a > 0.01:
-			var river_biome: Biome = Enum.find_biome_by_map_color(river_color, planet_type, 1)
+			var river_biome: PGBiome = PGPlanetData.find_biome_by_map_color(river_color, planet_type, 1)
 			rows.append(_viewer_info_row(
 				tr("MAP_VIEWER_INSPECT_RIVER"),
-				Enum.get_biome_display_name(river_biome) if river_biome != null else _viewer_color_token(river_color),
+				PGPlanetData.get_biome_display_name(river_biome) if river_biome != null else _viewer_color_token(river_color),
 				_viewer_semantic_color("water")
 			))
 	var river_type_sample: Dictionary = _viewer_sample_filename("river_type_map.png")
@@ -1004,13 +1004,13 @@ func _viewer_water_type_name(color: Color, planet_type: int) -> String:
 	var salt: Color = Color(0.145, 0.322, 0.541, 1.0)
 	var fresh: Color = Color(0.271, 0.518, 0.824, 1.0)
 	match planet_type:
-		Enum.TYPE_TOXIC:
+		PGPlanetData.TYPE_TOXIC:
 			salt = Color(0.255, 0.298, 0.176, 1.0)
 			fresh = Color(0.388, 0.424, 0.227, 1.0)
-		Enum.TYPE_VOLCANIC:
+		PGPlanetData.TYPE_VOLCANIC:
 			salt = Color(0.376, 0.165, 0.110, 1.0)
 			fresh = Color(0.722, 0.286, 0.106, 1.0)
-		Enum.TYPE_DEAD:
+		PGPlanetData.TYPE_DEAD:
 			salt = Color(0.192, 0.239, 0.220, 1.0)
 			fresh = Color(0.298, 0.310, 0.259, 1.0)
 	return tr("MAP_VIEWER_WATER_SALT") if _viewer_color_distance_sq(color, salt) <= _viewer_color_distance_sq(color, fresh) else tr("MAP_VIEWER_WATER_FRESH")
@@ -1049,14 +1049,14 @@ func _viewer_estimate_elevation(color: Color) -> float:
 	var best_distance: float = INF
 	# Coarse 100 m search followed by 1 m refinement reproduces the exported
 	# elevation palette closely while keeping first-click cost bounded.
-	for elevation in range(-Enum.ALTITUDE_MAX, Enum.ALTITUDE_MAX + 1, 100):
-		var distance: float = _viewer_color_distance_sq(color, Enum.getElevationColor(elevation, false))
+	for elevation in range(-PGPlanetData.ALTITUDE_MAX, PGPlanetData.ALTITUDE_MAX + 1, 100):
+		var distance: float = _viewer_color_distance_sq(color, PGPlanetData.getElevationColor(elevation, false))
 		if distance < best_distance:
 			best_distance = distance
 			best_value = float(elevation)
 	var coarse: int = int(best_value)
-	for elevation in range(maxi(-Enum.ALTITUDE_MAX, coarse - 120), mini(Enum.ALTITUDE_MAX, coarse + 120) + 1):
-		var distance: float = _viewer_color_distance_sq(color, Enum.getElevationColor(elevation, false))
+	for elevation in range(maxi(-PGPlanetData.ALTITUDE_MAX, coarse - 120), mini(PGPlanetData.ALTITUDE_MAX, coarse + 120) + 1):
+		var distance: float = _viewer_color_distance_sq(color, PGPlanetData.getElevationColor(elevation, false))
 		if distance < best_distance:
 			best_distance = distance
 			best_value = float(elevation)
@@ -1190,7 +1190,7 @@ func _on_load_planet_project_pressed() -> void:
 
 
 func _load_planet_project(path: String) -> void:
-	var project := PlanetProject.load_project(path)
+	var project := PGPlanetProject.load_project(path)
 	if not bool(project.get("ok", false)):
 		push_error("[Master] Cannot load planet project: %s" % project.get("reason", "unknown"))
 		return
@@ -1286,11 +1286,11 @@ func _on_btn_comfirme_pressed() -> void:
 
 	# Le constructeur du nouveau générateur acquiert immédiatement le device
 	# partagé et alloue ses textures. Libérer l'ancienne planète AVANT d'évaluer
-	# PlanetGenerator.new() empêche le chevauchement de deux jeux de ressources.
+	# PGPlanetGeneratorBackend.new() empêche le chevauchement de deux jeux de ressources.
 	_release_planet_generator()
 
 	# Initialize Generator
-	planetGenerator = PlanetGenerator.new(
+	planetGenerator = PGPlanetGeneratorBackend.new(
 		planet_name,
 		generation_params,
 		"user://temp/",
@@ -1337,7 +1337,7 @@ func _exit_tree() -> void:
 	_release_planet_generator()
 	# Drain all GPU cleanup jobs and destroy the shared local RenderingDevice on
 	# its owning background thread. Blocking here is safe because the app exits.
-	GPUGenerationWorker.shutdown()
+	PGGPUGenerationWorker.shutdown()
 
 func _on_planetGenerator_finished(generation_epoch: int) -> void:
 	call_deferred("_on_planetGenerator_finished_main", generation_epoch)
@@ -1399,7 +1399,7 @@ func _set_buttons_enabled(enabled: bool) -> void:
 ## Compile et normalise les paramètres de génération pour le GPU.
 ##
 ## Cette méthode transforme les entrées utilisateur (UI) en un dictionnaire de constantes physiques
-## strictes utilisables par le [GPUOrchestrator].
+## strictes utilisables par le [PGGPUOrchestrator].
 ## Elle calcule notamment la densité de l'atmosphère, la gravité de surface et le rayon planétaire.
 ##
 ## @return Dictionary: Un dictionnaire contenant 'seed', 'planet_radius', 'atmo_density', 'gravity', etc.
@@ -1411,7 +1411,7 @@ func _compile_generation_params() -> Dictionary:
 		generation_seed = randi()
 
 	var planet_radius_km := float(ui["planet_radius"])
-	var canonical_resolution := PlanetGridContract.logical_dimensions(planet_radius_km)
+	var canonical_resolution := PGPlanetGridContract.logical_dimensions(planet_radius_km)
 	var planet_type := int(ui.get("planet_type", 0))
 	if planet_type < 0:
 		planet_type = 0
@@ -1424,18 +1424,18 @@ func _compile_generation_params() -> Dictionary:
 		"planet_type": planet_type,
 		"resolution": canonical_resolution,
 		"global_dimensions": canonical_resolution,
-		"global_cell_area_km2": PlanetGridContract.effective_cell_area_km2(planet_radius_km, canonical_resolution),
-		"tile_size": PlanetGridContract.DEFAULT_TILE_SIZE,
-		"projection": PlanetGridContract.PROJECTION_ID,
+		"global_cell_area_km2": PGPlanetGridContract.effective_cell_area_km2(planet_radius_km, canonical_resolution),
+		"tile_size": PGPlanetGridContract.DEFAULT_TILE_SIZE,
+		"projection": PGPlanetGridContract.PROJECTION_ID,
 		"tiled_global_generation": false,
-		"vram_budget_bytes": TiledGlobalGenerator.HARD_VRAM_BUDGET_BYTES,
+		"vram_budget_bytes": PGTiledGlobalGenerator.HARD_VRAM_BUDGET_BYTES,
 		"export_cartographic_map": true,
 		"export_grid_overlay": true,
-		"cartography_palette_path": CartographicPalette.DEFAULT_PATH,
-		"cartography_view": CartographicRenderer.VIEW_PLANET,
+		"cartography_palette_path": PGCartographicPalette.DEFAULT_PATH,
+		"cartography_view": PGCartographicRenderer.VIEW_PLANET,
 		"cartography_grid_alpha": 166,
 		"run_integrity_checks": true,
-		"export_preset": _parameter_workspace.get_export_preset() if _parameter_workspace != null else ExportCatalog.PRESET_STANDARD,
+		"export_preset": _parameter_workspace.get_export_preset() if _parameter_workspace != null else PGExportCatalog.PRESET_STANDARD,
 		"avg_temperature": ui["avg_temperature"],
 
 		"gas_giant_num_bands": int(ui["gas_giant_num_bands"]),
@@ -1507,7 +1507,7 @@ func _compile_generation_params() -> Dictionary:
 		"global_richness": ui["global_richness"],
 	}
 
-	print("[PlanetGenerator] Parameters compiled:")
+	print("[PGPlanetGeneratorBackend] Parameters compiled:")
 	print("  Seed: ", generation_params["seed"])
 	return generation_params
 

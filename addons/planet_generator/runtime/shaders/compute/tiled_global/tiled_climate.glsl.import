@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://dhudka2qd1bny"
+path="res://.godot/imported/tiled_climate.glsl-3ed43ecba100ec08d23a76df95092836.res"
+
+[deps]
+
+source_file="res://addons/planet_generator/runtime/shaders/compute/tiled_global/tiled_climate.glsl"
+dest_files=["res://.godot/imported/tiled_climate.glsl-3ed43ecba100ec08d23a76df95092836.res"]
+
+[params]
+

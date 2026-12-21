@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://dh55xhnlcy38x"
+path="res://.godot/imported/ice_caps.glsl-344679d690644c54eb0c9db76f6e4a30.res"
+
+[deps]
+
+source_file="res://addons/planet_generator/runtime/shaders/compute/atmosphere_climat/ice_caps.glsl"
+dest_files=["res://.godot/imported/ice_caps.glsl-344679d690644c54eb0c9db76f6e4a30.res"]
+
+[params]
+

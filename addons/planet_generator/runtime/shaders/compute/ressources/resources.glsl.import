@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://ydlxnlc26gle"
+path="res://.godot/imported/resources.glsl-cd1a48caf35828dde62b3f49ec149ddf.res"
+
+[deps]
+
+source_file="res://addons/planet_generator/runtime/shaders/compute/ressources/resources.glsl"
+dest_files=["res://.godot/imported/resources.glsl-cd1a48caf35828dde62b3f49ec149ddf.res"]
+
+[params]
+

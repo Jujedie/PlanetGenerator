@@ -12,17 +12,17 @@ func _run() -> void:
 	var params := {
 		"seed": TEST_SEED,
 		"resolution": TEST_RESOLUTION,
-		"planet_type": Enum.TYPE_TERRAN,
+		"planet_type": PGPlanetData.TYPE_TERRAN,
 		"avg_temperature": 18.0,
 		"global_humidity": 0.5,
 		"sea_level": 0.0,
 	}
-	var gpu := GPUContext.new(TEST_RESOLUTION)
+	var gpu := PGGPUContext.new(TEST_RESOLUTION)
 	if gpu == null or gpu.rd == null:
 		push_error("Climate test could not create a RenderingDevice")
 		get_tree().quit(1)
 		return
-	var orchestrator := GPUOrchestrator.new(gpu, TEST_RESOLUTION, params)
+	var orchestrator := PGGPUOrchestrator.new(gpu, TEST_RESOLUTION, params)
 	if orchestrator == null or orchestrator.rd == null:
 		push_error("Climate shaders could not initialize")
 		gpu.cleanup()
@@ -66,7 +66,7 @@ func _run() -> void:
 	if not valid:
 		push_error("Upgraded climate generation contract failed")
 	orchestrator.cleanup()
-	GPUContext.shutdown_shared_device()
+	PGGPUContext.shutdown_shared_device()
 	get_tree().quit(0 if valid else 1)
 
 

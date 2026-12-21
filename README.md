@@ -108,7 +108,7 @@ Generation controls are created dynamically from the parameter schema rather tha
 The schema is centered around:
 
 ```text
-src/scenes/planet_parameter_schema.gd
+addons/planet_generator/runtime/data/parameter_schema.gd
 ```
 
 A parameter definition contains information such as:
@@ -619,17 +619,18 @@ Typical workflow:
 The exact tree evolves, but the current architecture is organized around areas such as:
 
 ```text
-src/
-├── classes/
-│   ├── classes_gpu/
-│   └── classes_io/
-└── scenes/
+addons/planet_generator/      # code unique, partagé avec l'add-on Godot
+├── public/                   # API publique de l'add-on
+└── runtime/
+    ├── core/ data/ io/ service/
+    ├── gpu/
+    │   ├── orchestrator.gd   # enchaînement, minutage, annulation
+    │   └── phases/           # une phase de génération par fichier
+    └── shaders/compute/
 
-shader/
-└── compute/
-    ├── biome/
-    ├── hydrology/
-    └── ...
+src/                          # application standalone (UI, outils de release)
+├── classes/classes_io/
+└── scenes/
 
 data/
 ├── img/
@@ -645,16 +646,16 @@ Important components include:
 
 ```text
 src/scenes/master.gd
-src/scenes/planet_parameter_schema.gd
+addons/planet_generator/runtime/data/parameter_schema.gd
 
 ParameterWorkspace
 ReferenceViewerWorkspace
 
-PlanetGenerator
-GPUOrchestrator
-GPUGenerationWorker
-PlanetExporter
-ExportCatalog
+PGPlanetGeneratorBackend
+PGGPUOrchestrator (+ runtime/gpu/phases/)
+PGGPUGenerationWorker
+PGPlanetExporter
+PGExportCatalog
 Planet project / manifest helpers
 BatchGenerationRunner
 ReleaseCandidateRunner

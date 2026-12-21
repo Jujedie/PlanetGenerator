@@ -10,14 +10,14 @@ func _ready() -> void:
 
 func _run() -> void:
 	var params := _parameters()
-	var gpu := GPUContext.new(TEST_RESOLUTION)
+	var gpu := PGGPUContext.new(TEST_RESOLUTION)
 	if not gpu or not gpu.rd:
 		_quit_with_error("Could not create RenderingDevice")
 		return
-	var orchestrator := GPUOrchestrator.new(gpu, TEST_RESOLUTION, params)
+	var orchestrator := PGGPUOrchestrator.new(gpu, TEST_RESOLUTION, params)
 	if not orchestrator or not orchestrator.rd:
 		gpu.cleanup()
-		_quit_with_error("Could not initialize GPUOrchestrator")
+		_quit_with_error("Could not initialize PGGPUOrchestrator")
 		return
 
 	orchestrator.run_simulation()
@@ -51,7 +51,7 @@ func _run() -> void:
 
 	var export_path := ProjectSettings.globalize_path(EXPORT_ROOT)
 	_remove_tree(export_path)
-	var exporter := PlanetExporter.new()
+	var exporter := PGPlanetExporter.new()
 	var exported := exporter.export_maps(gpu, export_path, params)
 	var export_contract_valid := (
 		exported.has("final_map")
@@ -95,7 +95,7 @@ func _run() -> void:
 		and export_contract_valid
 	)
 	orchestrator.cleanup()
-	GPUContext.shutdown_shared_device()
+	PGGPUContext.shutdown_shared_device()
 	get_tree().quit(0 if passed else 1)
 
 
@@ -103,7 +103,7 @@ func _parameters() -> Dictionary:
 	return {
 		"seed": TEST_SEED,
 		"resolution": TEST_RESOLUTION,
-		"planet_type": Enum.TYPE_NO_ATMOS,
+		"planet_type": PGPlanetData.TYPE_NO_ATMOS,
 		"planet_radius": 150.0,
 		"planet_density": 5.51,
 		"avg_temperature": 3.0,
@@ -136,7 +136,7 @@ func _parameters() -> Dictionary:
 		"global_richness": 1.0,
 		"petrole_probability": 0.025,
 		"petrole_deposit_size": 200.0,
-		"export_preset": ExportCatalog.PRESET_COMPLETE,
+		"export_preset": PGExportCatalog.PRESET_COMPLETE,
 		"export_cartographic_map": true,
 		"export_grid_overlay": true,
 		"run_integrity_checks": true,
@@ -251,5 +251,5 @@ func _remove_tree(path: String) -> void:
 
 func _quit_with_error(message: String) -> void:
 	push_error(message)
-	GPUContext.shutdown_shared_device()
+	PGGPUContext.shutdown_shared_device()
 	get_tree().quit(1)

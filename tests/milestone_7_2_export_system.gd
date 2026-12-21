@@ -42,10 +42,10 @@ func _build_fixture(root: String) -> Dictionary:
 
 func _ready() -> void:
 	var standard_root := "user://m72_export_standard"
-	var standard := ExportCatalog.finalize_outputs(
+	var standard := PGExportCatalog.finalize_outputs(
 		standard_root,
 		_build_fixture(standard_root),
-		{"export_preset": ExportCatalog.PRESET_STANDARD}
+		{"export_preset": PGExportCatalog.PRESET_STANDARD}
 	)
 	assert(standard.has("final_map"))
 	assert(standard.has("grid_overlay"))
@@ -63,10 +63,10 @@ func _ready() -> void:
 	assert(standard.has("catalog"))
 
 	var complete_root := "user://m72_export_complete"
-	var complete := ExportCatalog.finalize_outputs(
+	var complete := PGExportCatalog.finalize_outputs(
 		complete_root,
 		_build_fixture(complete_root),
-		{"export_preset": ExportCatalog.PRESET_COMPLETE}
+		{"export_preset": PGExportCatalog.PRESET_COMPLETE}
 	)
 	assert(complete.has("plaques_map"))
 	assert(not complete.has("plaques_bordures_map"))
@@ -75,10 +75,10 @@ func _ready() -> void:
 		assert(str(complete[resource_key]).contains("/maps/resources/"))
 
 	var development_root := "user://m72_export_development"
-	var development := ExportCatalog.finalize_outputs(
+	var development := PGExportCatalog.finalize_outputs(
 		development_root,
 		_build_fixture(development_root),
-		{"export_preset": ExportCatalog.PRESET_DEVELOPMENT}
+		{"export_preset": PGExportCatalog.PRESET_DEVELOPMENT}
 	)
 	assert(development.has("plaques_bordures_map"))
 	assert(str(development["plaques_bordures_map"]).contains("/debug/"))

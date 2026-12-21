@@ -1,6 +1,6 @@
 extends Node
 
-const Normalizer = preload("res://src/classes/classes_io/department_normalizer.gd")
+const Normalizer = preload("res://addons/planet_generator/runtime/io/department_normalizer.gd")
 const INVALID_ID := 0xFFFFFFFF
 
 

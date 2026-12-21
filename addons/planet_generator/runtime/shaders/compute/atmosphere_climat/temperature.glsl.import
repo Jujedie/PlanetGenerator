@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://ck8lljdjyfhd2"
+path="res://.godot/imported/temperature.glsl-4b8e6c8faf6b22479d2410bffef9e379.res"
+
+[deps]
+
+source_file="res://addons/planet_generator/runtime/shaders/compute/atmosphere_climat/temperature.glsl"
+dest_files=["res://.godot/imported/temperature.glsl-4b8e6c8faf6b22479d2410bffef9e379.res"]
+
+[params]
+

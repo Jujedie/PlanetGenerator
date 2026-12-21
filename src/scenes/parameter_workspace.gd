@@ -29,9 +29,9 @@ var UI_TEXT_BRIGHT: Color:
 	get: return UITheme.color(&"text_bright")
 var UI_MUTED: Color:
 	get: return UITheme.color(&"muted")
-const PARAMETER_SCHEMA := preload("res://src/scenes/planet_parameter_schema.gd")
-const PLANET_TEMPLATES := preload("res://src/classes/classes_io/planet_templates.gd")
-const EXPORT_CATALOG := preload("res://src/classes/classes_io/export_catalog.gd")
+const PARAMETER_SCHEMA := preload("res://addons/planet_generator/runtime/data/parameter_schema.gd")
+const PLANET_TEMPLATES := preload("res://addons/planet_generator/runtime/io/planet_templates.gd")
+const EXPORT_CATALOG := preload("res://addons/planet_generator/runtime/io/export_catalog.gd")
 
 var root: Control
 var title_label: Label
@@ -1026,8 +1026,8 @@ func _apply_planet_type_ui_state() -> void:
 	if type_control == null or type_control.selected < 0:
 		return
 	var planet_type: int = type_control.get_selected_id()
-	var no_surface_water: bool = planet_type in [Enum.TYPE_NO_ATMOS, Enum.TYPE_STERILE]
-	var gas: bool = planet_type == Enum.TYPE_GAZEUZE
+	var no_surface_water: bool = planet_type in [PGPlanetData.TYPE_NO_ATMOS, PGPlanetData.TYPE_STERILE]
+	var gas: bool = planet_type == PGPlanetData.TYPE_GAZEUZE
 	_set_category_visible("EAU", not no_surface_water and not gas)
 	_set_category_visible("NUAGE", not no_surface_water and not gas)
 	_set_category_visible("REGION", not gas)

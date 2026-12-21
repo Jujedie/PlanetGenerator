@@ -39,7 +39,7 @@ static func compare_reports(baseline: Dictionary, optimized: Dictionary,
 		"checks": checks,
 		"baseline_performance": base_perf,
 		"optimized_performance": opt_perf,
-		"checksum_cache": FileChecksumCache.metrics(),
+		"checksum_cache": PGFileChecksumCache.metrics(),
 	}
 
 static func load_report(path: String) -> Dictionary:

@@ -50,7 +50,7 @@ func _run() -> void:
 			[],
 			"couches qui diffèrent entre deux exécutions identiques"
 		)
-		for definition in PlanetParameterSchema.DEFINITIONS:
+		for definition in PGParameterSchema.DEFINITIONS:
 			if str(definition.get("kind", "")) != "slider":
 				continue
 			var key := str(definition["key"])

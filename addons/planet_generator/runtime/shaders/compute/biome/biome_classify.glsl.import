@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://ci1drkm5i8r6u"
+path="res://.godot/imported/biome_classify.glsl-938914ae6fc7926c377da668f439c7d5.res"
+
+[deps]
+
+source_file="res://addons/planet_generator/runtime/shaders/compute/biome/biome_classify.glsl"
+dest_files=["res://.godot/imported/biome_classify.glsl-938914ae6fc7926c377da668f439c7d5.res"]
+
+[params]
+

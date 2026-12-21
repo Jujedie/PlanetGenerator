@@ -147,14 +147,14 @@ func _run() -> void:
 func _quit(exit_code: int) -> void:
 	# The application keeps this device alive between generations, but this
 	# standalone test owns the process and must release it before exiting.
-	GPUContext.shutdown_shared_device()
+	PGGPUContext.shutdown_shared_device()
 	get_tree().quit(exit_code)
 
 func _generate_snapshot() -> Dictionary:
 	var params := {
 		"seed": TEST_SEED,
 		"resolution": TEST_RESOLUTION,
-		"planet_type": Enum.TYPE_TERRAN,
+		"planet_type": PGPlanetData.TYPE_TERRAN,
 		"planet_radius": 150.0,
 		"planet_density": 5.51,
 		"avg_temperature": 15.0,
@@ -177,14 +177,14 @@ func _generate_snapshot() -> Dictionary:
 		"subsidence_coeff": 2800.0,
 	}
 
-	var gpu := GPUContext.new(TEST_RESOLUTION)
+	var gpu := PGGPUContext.new(TEST_RESOLUTION)
 	if not gpu or not gpu.rd:
 		push_error("Milestone 1 smoke test could not create a RenderingDevice")
 		return {}
 
-	var orchestrator := GPUOrchestrator.new(gpu, TEST_RESOLUTION, params)
+	var orchestrator := PGGPUOrchestrator.new(gpu, TEST_RESOLUTION, params)
 	if not orchestrator or not orchestrator.rd:
-		push_error("Milestone 1 smoke test could not initialize GPUOrchestrator")
+		push_error("Milestone 1 smoke test could not initialize PGGPUOrchestrator")
 		if gpu:
 			gpu.cleanup()
 		return {}
@@ -339,23 +339,23 @@ func _validate_seam_merge_contract() -> bool:
 	data.resize(8)
 	data.encode_u32(0, 11)
 	data.encode_u32(4, 22)
-	return HierarchyBuilder.compute_merge_map(data, 2, 1).is_empty()
+	return PGHierarchyBuilder.compute_merge_map(data, 2, 1).is_empty()
 
 func _validate_physical_scale_contract() -> bool:
-	var observed_land := HierarchyBuilder.compute_land_hierarchy_targets(2909, {
+	var observed_land := PGHierarchyBuilder.compute_land_hierarchy_targets(2909, {
 		"planet_radius": 150.0,
 		"ocean_ratio": 55.0,
 	})
-	var reference_land := HierarchyBuilder.compute_land_hierarchy_targets(12367, {
+	var reference_land := PGHierarchyBuilder.compute_land_hierarchy_targets(12367, {
 		"planet_radius": 150.0,
 		"ocean_ratio": 55.0,
 	})
-	var small := HierarchyBuilder.compute_physical_targets({
+	var small := PGHierarchyBuilder.compute_physical_targets({
 		"planet_radius": 150.0,
 		"ocean_ratio": 55.0,
 		"nb_cases_regions": 50,
 	}, false)
-	var large := HierarchyBuilder.compute_physical_targets({
+	var large := PGHierarchyBuilder.compute_physical_targets({
 		"planet_radius": 1500.0,
 		"ocean_ratio": 55.0,
 		"nb_cases_regions": 50,
@@ -397,13 +397,13 @@ func _validate_topology_export_contract() -> bool:
 			var elevation := radial_height + relief
 			geo.set_pixel(x, y, Color(elevation, 0.5, 0.0, 80.0 if elevation < 0.0 else 0.0))
 
-	# The topography exporter now receives a GPUContext and packed RGBA32F
+	# The topography exporter now receives a PGGPUContext and packed RGBA32F
 	# payload. This regression only validates the topology/contour contract, so
 	# keep it GPU-independent and exercise the contour builder directly instead
 	# of coupling the smoke test to the export pipeline signature.
-	var exporter := PlanetExporter.new()
+	var exporter := PGPlanetExporter.new()
 	exporter.params = {
-		"planet_type": Enum.TYPE_TERRAN,
+		"planet_type": PGPlanetData.TYPE_TERRAN,
 		"planet_radius": 150.0,
 		"sea_level": 0.0,
 		"topology_smoothing_km": 8.0,
@@ -433,10 +433,10 @@ func _validate_topology_export_contract() -> bool:
 					if alpha < 0.999:
 						partial_alpha_pixels += 1
 
-	var ocean := Enum.getElevationColor(-3000, false)
-	var lowland := Enum.getElevationColor(100, false)
-	var upland := Enum.getElevationColor(2500, false)
-	var peak := Enum.getElevationColor(7000, false)
+	var ocean := PGPlanetData.getElevationColor(-3000, false)
+	var lowland := PGPlanetData.getElevationColor(100, false)
+	var upland := PGPlanetData.getElevationColor(2500, false)
+	var peak := PGPlanetData.getElevationColor(7000, false)
 	var palette_contract := (
 		ocean.b > ocean.r
 		and lowland.g > lowland.r and lowland.g > lowland.b
@@ -460,7 +460,7 @@ func _generate_gas_snapshot() -> Dictionary:
 	var params := {
 		"seed": GAS_TEST_SEED,
 		"resolution": TEST_RESOLUTION,
-		"planet_type": Enum.TYPE_GAZEUZE,
+		"planet_type": PGPlanetData.TYPE_GAZEUZE,
 		"planet_radius": 69911.0,
 		"avg_temperature": -110.0,
 		"gas_giant_num_bands": 12,
@@ -472,14 +472,14 @@ func _generate_gas_snapshot() -> Dictionary:
 		"gas_giant_target_sharpen": 1.18,
 	}
 
-	var gpu := GPUContext.new(TEST_RESOLUTION)
+	var gpu := PGGPUContext.new(TEST_RESOLUTION)
 	if not gpu or not gpu.rd:
 		push_error("Gas-giant smoke test could not create a RenderingDevice")
 		return {}
 
-	var orchestrator := GPUOrchestrator.new(gpu, TEST_RESOLUTION, params)
+	var orchestrator := PGGPUOrchestrator.new(gpu, TEST_RESOLUTION, params)
 	if not orchestrator or not orchestrator.rd:
-		push_error("Gas-giant smoke test could not initialize GPUOrchestrator")
+		push_error("Gas-giant smoke test could not initialize PGGPUOrchestrator")
 		gpu.cleanup()
 		return {}
 
@@ -497,7 +497,7 @@ func _generate_gas_snapshot() -> Dictionary:
 			near_white_pixels += 1
 
 	var export_dir := "user://milestone_1_smoke_gas"
-	var exporter := PlanetExporter.new()
+	var exporter := PGPlanetExporter.new()
 	var exported_files := exporter.export_maps(gpu, export_dir, params)
 	var exported_keys := exported_files.keys()
 	var phase_names := orchestrator.last_phase_timings_ms.keys()

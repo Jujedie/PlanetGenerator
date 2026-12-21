@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://dd8gla20wkirw"
+path="res://.godot/imported/region_edge_cost.glsl-622b94045bae98829b1ca8c01e1dcca0.res"
+
+[deps]
+
+source_file="res://addons/planet_generator/runtime/shaders/compute/region/region_edge_cost.glsl"
+dest_files=["res://.godot/imported/region_edge_cost.glsl-622b94045bae98829b1ca8c01e1dcca0.res"]
+
+[params]
+

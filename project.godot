@@ -30,7 +30,7 @@ config/windows_native_icon="res://icon.ico"
 [autoload]
 
 UITheme="*res://src/classes/classes_io/ui_theme_manager.gd"
-Enum="*res://src/enum.gd"
+PlanetGeneratorServiceRuntime="*res://addons/planet_generator/runtime/service/planet_generator_service_runtime.gd"
 
 [display]
 
@@ -38,6 +38,10 @@ window/size/viewport_width=1600
 window/size/viewport_height=900
 window/stretch/mode="canvas_items"
 window/stretch/aspect="expand"
+
+[editor_plugins]
+
+enabled=PackedStringArray("res://addons/planet_generator/plugin.cfg")
 
 [internationalization]
 

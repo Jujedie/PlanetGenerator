@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://cimhtxjl845ko"
+path="res://.godot/imported/ocean_region_finalize.glsl-8dffe552dbd5d7730d3d2163fb5ff5b4.res"
+
+[deps]
+
+source_file="res://addons/planet_generator/runtime/shaders/compute/ocean_region/ocean_region_finalize.glsl"
+dest_files=["res://.godot/imported/ocean_region_finalize.glsl-8dffe552dbd5d7730d3d2163fb5ff5b4.res"]
+
+[params]
+

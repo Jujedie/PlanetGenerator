@@ -47,25 +47,25 @@ func _run() -> void:
 		"nb_cases_ocean_regions": 24,
 		"admin_departments_per_region": 10.0,
 	}
-	var land_hierarchy := HierarchyBuilder.build_land(
+	var land_hierarchy := PGHierarchyBuilder.build_land(
 		land, WIDTH, HEIGHT, {}, settings
 	)
-	var sea_hierarchy := HierarchyBuilder.build_sea(
+	var sea_hierarchy := PGHierarchyBuilder.build_sea(
 		sea, WIDTH, HEIGHT, {}, settings, land, {}, land_hierarchy, water
 	)
-	var scan := HierarchyBuilder._scan(land, WIDTH, HEIGHT, {})
+	var scan := PGHierarchyBuilder._scan(land, WIDTH, HEIGHT, {})
 	var department_weights: Dictionary = scan[3]
 	var region_weights := _aggregate_weights(land_hierarchy[0], department_weights)
 	var region_to_country := _group_mapping(land_hierarchy[0], land_hierarchy[1])
 	var country_weights := _aggregate_weights(region_to_country, region_weights)
 	var country_to_continent := _group_mapping(land_hierarchy[1], land_hierarchy[2])
-	var region_stats := HierarchyBuilder.measure_group_weights(
+	var region_stats := PGHierarchyBuilder.measure_group_weights(
 		land_hierarchy[0], department_weights
 	)
-	var country_stats := HierarchyBuilder.measure_group_weights(
+	var country_stats := PGHierarchyBuilder.measure_group_weights(
 		region_to_country, region_weights
 	)
-	var continent_stats := HierarchyBuilder.measure_group_weights(
+	var continent_stats := PGHierarchyBuilder.measure_group_weights(
 		country_to_continent, country_weights
 	)
 	# Une texture plus détaillée peut contenir des centaines de milliers d'IDs
@@ -76,10 +76,10 @@ func _run() -> void:
 		"ocean_ratio": 55.0,
 		"nb_cases_regions": 15,
 	}
-	var medium_capacity_targets := HierarchyBuilder.compute_land_hierarchy_targets(
+	var medium_capacity_targets := PGHierarchyBuilder.compute_land_hierarchy_targets(
 		10_000, large_planet_settings
 	)
-	var huge_capacity_targets := HierarchyBuilder.compute_land_hierarchy_targets(
+	var huge_capacity_targets := PGHierarchyBuilder.compute_land_hierarchy_targets(
 		226_727, large_planet_settings
 	)
 	var resolution_invariant_targets := (
@@ -90,15 +90,15 @@ func _run() -> void:
 	)
 	var land_counts := [
 		_count_ids(land),
-		HierarchyBuilder._unique_values(land_hierarchy[0]).size(),
-		HierarchyBuilder._unique_values(land_hierarchy[1]).size(),
-		HierarchyBuilder._unique_values(land_hierarchy[2]).size(),
+		PGHierarchyBuilder._unique_values(land_hierarchy[0]).size(),
+		PGHierarchyBuilder._unique_values(land_hierarchy[1]).size(),
+		PGHierarchyBuilder._unique_values(land_hierarchy[2]).size(),
 	]
 	var sea_counts := [
 		_count_ids(sea),
-		HierarchyBuilder._unique_values(sea_hierarchy[0]).size(),
-		HierarchyBuilder._unique_values(sea_hierarchy[1]).size(),
-		HierarchyBuilder._unique_values(sea_hierarchy[2]).size(),
+		PGHierarchyBuilder._unique_values(sea_hierarchy[0]).size(),
+		PGHierarchyBuilder._unique_values(sea_hierarchy[1]).size(),
+		PGHierarchyBuilder._unique_values(sea_hierarchy[2]).size(),
 	]
 	var freshwater_propagated := false
 	for freshwater_unit in freshwater_lake_units.keys():
@@ -127,7 +127,7 @@ func _run() -> void:
 		6: Vector2(52, 30), 7: Vector2(90, 50),
 	}
 	var enclave_weights := {1: 4, 2: 4, 3: 1, 4: 4, 5: 4, 6: 4, 7: 1}
-	var enclave_cleaned := HierarchyBuilder._absorb_small_country_enclaves(
+	var enclave_cleaned := PGHierarchyBuilder._absorb_small_country_enclaves(
 		enclave_mapping, enclave_adjacency, enclave_coords, enclave_weights,
 		8.0, 2.5, 120, 60, 150.0, 5.0, 0.25, 0.75
 	)
@@ -161,7 +161,7 @@ func _run() -> void:
 	var isthmus_weights := {
 		1: 8, 2: 8, 3: 8, 4: 3, 5: 2, 6: 2, 10: 8, 11: 8, 12: 8,
 	}
-	var isthmus_cleaned := HierarchyBuilder._absorb_small_country_enclaves(
+	var isthmus_cleaned := PGHierarchyBuilder._absorb_small_country_enclaves(
 		isthmus_mapping, isthmus_adjacency, isthmus_coords, isthmus_weights,
 		16.0, 2.5, 120, 60, 150.0, 10.0, 0.30, 0.60
 	)
@@ -175,7 +175,7 @@ func _run() -> void:
 	# et rester continu. Les ratios réduits rendent le cas compact tout en
 	# produisant plusieurs pays et continents dans ce test CPU.
 	var scale_info := _grid_graph(24, 10)
-	var scale_hierarchy := HierarchyBuilder.build_land_from_graph(
+	var scale_hierarchy := PGHierarchyBuilder.build_land_from_graph(
 		scale_info, 24, 10, {
 			"planet_radius": 150.0,
 			"ocean_ratio": 55.0,
@@ -193,21 +193,21 @@ func _run() -> void:
 	var scale_country_to_continent := _group_mapping(
 		scale_hierarchy[1], scale_hierarchy[2]
 	)
-	var scale_region_ids := HierarchyBuilder._unique_values(scale_hierarchy[0])
-	var scale_region_children := HierarchyBuilder._invert(scale_hierarchy[0])
-	var scale_region_adjacency := HierarchyBuilder._adj_children(
+	var scale_region_ids := PGHierarchyBuilder._unique_values(scale_hierarchy[0])
+	var scale_region_children := PGHierarchyBuilder._invert(scale_hierarchy[0])
+	var scale_region_adjacency := PGHierarchyBuilder._adj_children(
 		scale_region_ids, scale_region_children, scale_info[2]
 	)
-	var scale_country_ids := HierarchyBuilder._unique_values(scale_region_to_country)
-	var scale_country_children := HierarchyBuilder._invert(scale_region_to_country)
-	var scale_country_adjacency := HierarchyBuilder._adj_children(
+	var scale_country_ids := PGHierarchyBuilder._unique_values(scale_region_to_country)
+	var scale_country_children := PGHierarchyBuilder._invert(scale_region_to_country)
+	var scale_country_adjacency := PGHierarchyBuilder._adj_children(
 		scale_country_ids, scale_country_children, scale_region_adjacency
 	)
 	var scale_counts := [
 		(scale_info[0] as Array).size(),
 		scale_region_ids.size(),
-		HierarchyBuilder._unique_values(scale_region_to_country).size(),
-		HierarchyBuilder._unique_values(scale_country_to_continent).size(),
+		PGHierarchyBuilder._unique_values(scale_region_to_country).size(),
+		PGHierarchyBuilder._unique_values(scale_country_to_continent).size(),
 	]
 	var strict_land_scales: bool = (
 		scale_counts[0] > scale_counts[1]
@@ -217,22 +217,22 @@ func _run() -> void:
 		and _minimum_group_children(scale_country_to_continent) >= 2
 	)
 	var land_groups_contiguous := (
-		HierarchyBuilder.groups_are_contiguous(scale_hierarchy[0], scale_info[2])
-		and HierarchyBuilder.groups_are_contiguous(
+		PGHierarchyBuilder.groups_are_contiguous(scale_hierarchy[0], scale_info[2])
+		and PGHierarchyBuilder.groups_are_contiguous(
 			scale_region_to_country, scale_region_adjacency
 		)
-		and HierarchyBuilder.groups_are_contiguous(
+		and PGHierarchyBuilder.groups_are_contiguous(
 			scale_country_to_continent, scale_country_adjacency
 		)
 	)
 	var land_groups_without_enclaves := (
-		HierarchyBuilder.groups_have_no_land_enclaves(
+		PGHierarchyBuilder.groups_have_no_land_enclaves(
 			scale_hierarchy[0], scale_info[2]
 		)
-		and HierarchyBuilder.groups_have_no_land_enclaves(
+		and PGHierarchyBuilder.groups_have_no_land_enclaves(
 			scale_region_to_country, scale_region_adjacency
 		)
-		and HierarchyBuilder.groups_have_no_land_enclaves(
+		and PGHierarchyBuilder.groups_have_no_land_enclaves(
 			scale_country_to_continent, scale_country_adjacency
 		)
 	)
@@ -241,14 +241,14 @@ func _run() -> void:
 		1: {2: true}, 2: {1: true}, 3: {4: true}, 4: {3: true},
 	}
 	var island_allowed := (
-		not HierarchyBuilder.groups_are_contiguous(
+		not PGHierarchyBuilder.groups_are_contiguous(
 			island_mapping, island_adjacency
 		)
-		and HierarchyBuilder.groups_have_no_land_enclaves(
+		and PGHierarchyBuilder.groups_have_no_land_enclaves(
 			island_mapping, island_adjacency
 		)
 	)
-	var land_enclave_rejected := not HierarchyBuilder.groups_have_no_land_enclaves(
+	var land_enclave_rejected := not PGHierarchyBuilder.groups_have_no_land_enclaves(
 		{1: 10, 2: 20, 3: 10},
 		{1: {2: true}, 2: {1: true, 3: true}, 3: {2: true}}
 	)
@@ -263,7 +263,7 @@ func _run() -> void:
 		1: Vector2(10, 10), 2: Vector2(100, 10), 3: Vector2(11, 10),
 	}
 	var adjacency_merge_weights := {1: 1, 2: 10, 3: 10}
-	var adjacency_merged := HierarchyBuilder._merge_undersized_groups(
+	var adjacency_merged := PGHierarchyBuilder._merge_undersized_groups(
 		adjacency_merge_mapping, adjacency_merge_graph,
 		adjacency_merge_coords, adjacency_merge_weights,
 		120, 60, 2.0, 1, 20.0
@@ -352,7 +352,7 @@ func _group_mapping(lower_mapping: Dictionary, upper_mapping: Dictionary) -> Dic
 
 func _minimum_group_children(mapping: Dictionary) -> int:
 	var minimum := 0x7FFFFFFF
-	for children_value in HierarchyBuilder._invert(mapping).values():
+	for children_value in PGHierarchyBuilder._invert(mapping).values():
 		minimum = mini(minimum, (children_value as Array).size())
 	return 0 if minimum == 0x7FFFFFFF else minimum
 

@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://qvooohmsrb71"
+path="res://.godot/imported/disabled_hydrology_clear.glsl-e68613742c8bc8fdff002d723306ae85.res"
+
+[deps]
+
+source_file="res://addons/planet_generator/runtime/shaders/compute/water/disabled_hydrology_clear.glsl"
+dest_files=["res://.godot/imported/disabled_hydrology_clear.glsl-e68613742c8bc8fdff002d723306ae85.res"]
+
+[params]
+

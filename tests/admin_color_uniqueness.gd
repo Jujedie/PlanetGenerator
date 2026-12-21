@@ -15,8 +15,8 @@ func _run() -> void:
 		var ids: Array = []
 		for index in range(SAMPLE_PER_LEVEL):
 			ids.append(level * 1000000 + index)
-		var colors := HierarchyBuilder.assign_colors(ids, cursor)
-		var colors_repeat := HierarchyBuilder.assign_colors(ids, cursor)
+		var colors := PGHierarchyBuilder.assign_colors(ids, cursor)
+		var colors_repeat := PGHierarchyBuilder.assign_colors(ids, cursor)
 		for gid in ids:
 			var color: Color = colors[gid]
 			var repeat: Color = colors_repeat[gid]
@@ -63,13 +63,13 @@ func _test_isolated_ocean_components_keep_unique_ids() -> bool:
 	var regions := PackedByteArray()
 	regions.resize(w * h * 4)
 	for index in range(w * h):
-		regions.encode_u32(index * 4, DepartmentNormalizer.INVALID_ID)
+		regions.encode_u32(index * 4, PGDepartmentNormalizer.INVALID_ID)
 	for point in [Vector2i(1, 1), Vector2i(5, 1), Vector2i(9, 1)]:
 		var index = point.y * w + point.x
 		water[index] = 1
 		regions.encode_u32(index * 4, 7)
 
-	var result := DepartmentNormalizer.normalize(
+	var result := PGDepartmentNormalizer.normalize(
 		regions, water, w, h, 10.0, 0.50, 1.85, false, true
 	)
 	if result.is_empty():
@@ -78,7 +78,7 @@ func _test_isolated_ocean_components_keep_unique_ids() -> bool:
 	var ids: Array = []
 	for point in [Vector2i(1, 1), Vector2i(5, 1), Vector2i(9, 1)]:
 		var region_id := int(data.decode_u32((point.y * w + point.x) * 4))
-		if region_id == DepartmentNormalizer.INVALID_ID:
+		if region_id == PGDepartmentNormalizer.INVALID_ID:
 			return false
 		ids.append(region_id)
 	var unique_ids: Dictionary = {}
@@ -86,7 +86,7 @@ func _test_isolated_ocean_components_keep_unique_ids() -> bool:
 		unique_ids[region_id] = true
 	if unique_ids.size() != 3:
 		return false
-	var colors := HierarchyBuilder.assign_colors(ids, 100000)
+	var colors := PGHierarchyBuilder.assign_colors(ids, 100000)
 	var unique_colors: Dictionary = {}
 	for region_id in ids:
 		unique_colors[_rgba8_key(colors[region_id])] = true

@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://6pth6lvxmptk"
+path="res://.godot/imported/ocean_region_seed_placement.glsl-de87d2e4f513731897604dee0174c652.res"
+
+[deps]
+
+source_file="res://addons/planet_generator/runtime/shaders/compute/ocean_region/ocean_region_seed_placement.glsl"
+dest_files=["res://.godot/imported/ocean_region_seed_placement.glsl-de87d2e4f513731897604dee0174c652.res"]
+
+[params]
+

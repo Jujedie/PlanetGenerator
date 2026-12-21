@@ -29,16 +29,16 @@ func _run() -> void:
 
 	for generation_index in range(CONSECUTIVE_GENERATIONS):
 		var params := _parameters()
-		var gpu := GPUContext.new(TEST_RESOLUTION)
+		var gpu := PGGPUContext.new(TEST_RESOLUTION)
 		if not gpu or not gpu.rd:
 			push_error("Milestone 3 could not create a RenderingDevice")
 			_quit(1)
 			return
-		var orchestrator := GPUOrchestrator.new(
+		var orchestrator := PGGPUOrchestrator.new(
 			gpu, TEST_RESOLUTION, params
 		)
 		if not orchestrator or not orchestrator.rd:
-			push_error("Milestone 3 could not create GPUOrchestrator")
+			push_error("Milestone 3 could not create PGGPUOrchestrator")
 			gpu.cleanup()
 			_quit(1)
 			return
@@ -83,7 +83,7 @@ func _run() -> void:
 		if gpu.textures.has("resources"):
 			compact_resource_format = compact_resource_format and (
 				gpu.rd.texture_get_format(gpu.textures["resources"]).format
-				== GPUContext.FORMAT_RGBA8UI
+				== PGGPUContext.FORMAT_RGBA8UI
 			)
 		else:
 			compact_resource_format = false
@@ -92,7 +92,7 @@ func _run() -> void:
 			var export_dir := ProjectSettings.globalize_path(
 				"user://milestone_3_stream_export"
 			)
-			var exporter := PlanetExporter.new()
+			var exporter := PGPlanetExporter.new()
 			var exported := exporter.export_maps(gpu, export_dir, params)
 			first_export_metrics = exporter.last_metrics.duplicate(true)
 			streamed_export = (
@@ -115,8 +115,8 @@ func _run() -> void:
 				"user://milestone_3_minimal_export"
 			)
 			var minimal_params := params.duplicate(true)
-			minimal_params["export_preset"] = ExportCatalog.PRESET_MINIMAL
-			var minimal_exporter := PlanetExporter.new()
+			minimal_params["export_preset"] = PGExportCatalog.PRESET_MINIMAL
+			var minimal_exporter := PGPlanetExporter.new()
 			var minimal_exported := minimal_exporter.export_maps(
 				gpu, minimal_export_dir, minimal_params
 			)
@@ -128,10 +128,10 @@ func _run() -> void:
 			for exported_key_value in minimal_exported:
 				var exported_key := str(exported_key_value)
 				minimal_keys_exact = minimal_keys_exact and (
-					exported_key in ExportCatalog.MINIMAL_KEYS
-					or exported_key in ExportCatalog.ALWAYS_METADATA
+					exported_key in PGExportCatalog.MINIMAL_KEYS
+					or exported_key in PGExportCatalog.ALWAYS_METADATA
 				)
-			for retained_key in ExportCatalog.MINIMAL_KEYS:
+			for retained_key in PGExportCatalog.MINIMAL_KEYS:
 				minimal_keys_exact = minimal_keys_exact and minimal_exported.has(
 					retained_key
 				)
@@ -147,7 +147,7 @@ func _run() -> void:
 				and int(minimal_export_metrics.get("readback_count", 0))
 					< int(first_export_metrics.get("readback_count", 0))
 				and int(minimal_export_metrics.get("png_jobs", 0))
-					== ExportCatalog.MINIMAL_KEYS.size()
+					== PGExportCatalog.MINIMAL_KEYS.size()
 				and int(minimal_export_metrics.get("gpu_export_shaders_loaded", 0)) == 1
 			)
 			minimal_retained_quality = _retained_exports_match(
@@ -204,7 +204,7 @@ func _parameters() -> Dictionary:
 	return {
 		"seed": TEST_SEED,
 		"resolution": TEST_RESOLUTION,
-		"planet_type": Enum.TYPE_TERRAN,
+		"planet_type": PGPlanetData.TYPE_TERRAN,
 		"planet_radius": 150.0,
 		"planet_density": 5.51,
 		"avg_temperature": 15.0,
@@ -238,13 +238,13 @@ func _parameters() -> Dictionary:
 
 func _retained_exports_match(standard_export: Dictionary,
 		minimal_export: Dictionary) -> bool:
-	for retained_key in ExportCatalog.MINIMAL_KEYS:
+	for retained_key in PGExportCatalog.MINIMAL_KEYS:
 		if not standard_export.has(retained_key) or not minimal_export.has(retained_key):
 			return false
 		var standard_path := str(standard_export[retained_key])
 		var minimal_path := str(minimal_export[retained_key])
-		var standard_hash := FileChecksumCache.sha256(standard_path)
-		var minimal_hash := FileChecksumCache.sha256(minimal_path)
+		var standard_hash := PGFileChecksumCache.sha256(standard_path)
+		var minimal_hash := PGFileChecksumCache.sha256(minimal_path)
 		if standard_hash.is_empty() or standard_hash != minimal_hash:
 			push_error("Minimal export changed retained map '%s'" % retained_key)
 			return false
@@ -268,5 +268,5 @@ func _remove_tree(path: String) -> void:
 	DirAccess.remove_absolute(path)
 
 func _quit(exit_code: int) -> void:
-	GPUContext.shutdown_shared_device()
+	PGGPUContext.shutdown_shared_device()
 	get_tree().quit(exit_code)

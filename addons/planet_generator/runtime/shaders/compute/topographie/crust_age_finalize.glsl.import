@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://c1bfsj3xf0ook"
+path="res://.godot/imported/crust_age_finalize.glsl-4639b1837934500d5dbe7555cf785ec6.res"
+
+[deps]
+
+source_file="res://addons/planet_generator/runtime/shaders/compute/topographie/crust_age_finalize.glsl"
+dest_files=["res://.godot/imported/crust_age_finalize.glsl-4639b1837934500d5dbe7555cf785ec6.res"]
+
+[params]
+
