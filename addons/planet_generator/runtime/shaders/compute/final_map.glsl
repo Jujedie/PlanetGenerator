@@ -391,6 +391,18 @@ float pgFbmKm(vec3 p_km, float wavelength_km, int octaves, uint seed) {
     return total / (norm * 0.17);
 }
 
+// Lueur d'un lac ou d'une mer de lave : croûte sombre fissurée, fissures
+// incandescentes (réseau de crêtes |bruit| à quelques km) et bordures plus
+// vives où la croûte se brise contre la rive. Renvoie la fraction lumineuse.
+float lavaGlow(vec3 p_km, float depth_m) {
+    uint seed = params.render_seed * 0x2C1B3C6Du + 0x297A2D39u;
+    float n1 = pgGradientNoise(p_km / 16.0, seed);
+    float n2 = pgGradientNoise(p_km / 5.0, seed + 7u);
+    float cracks = 1.0 - smoothstep(0.0, 0.035, abs(n1 + n2 * 0.30));
+    float shore = 1.0 - smoothstep(10.0, 220.0, depth_m);
+    return clamp(cracks * 0.70 + shore * 0.45, 0.0, 1.0);
+}
+
 // Point de la cellule sur la sphère réelle, en km.
 vec3 surfacePointKm(ivec2 pos, int w, int h) {
     return pg_cell_sphere_point(pos, uint(w), uint(h), planetRadiusKm(w, h));
@@ -571,14 +583,15 @@ vec3 smoothedBiomeMaterial(
 // n'apporte plus qu'une faible nuance, ce qui transforme ses frontières nettes
 // en écotones. L'altitude expose progressivement la roche puis la neige.
 // `soil_context` : x = mouchetage de la canopée (-1..1), y = province
-// géologique des sols (-1..1), z = planéité (1 = plaine, 0 = versant raide).
+// géologique des sols (-1..1), z = planéité (1 = plaine, 0 = versant raide),
+// w = bruit fractal d'écotones (écart-type ~1, 140 km à ~1 km).
 vec3 terranClimateSurface(
     vec3 biome_material,
     float temperature,
     float humidity,
     float relative_height,
     float biome_vegetation_capacity,
-    vec3 soil_context
+    vec4 soil_context
 ) {
     const float BIOME_TINT_STRENGTH = 0.07;
     float moisture = clamp(humidity, 0.0, 1.0);
@@ -736,7 +749,7 @@ vec3 planetaryLandSurface(
     float relative_height,
     float biome_vegetation_capacity,
     uint atmosphere_type,
-    vec3 soil_context
+    vec4 soil_context
 ) {
     if (atmosphere_type == 0u) {
         return terranClimateSurface(
@@ -749,58 +762,97 @@ vec3 planetaryLandSurface(
         );
     }
 
+    // Palettes non terrestres recalées sur des images réelles (correctif
+    // « effet arcade ») : les biomes n'apportent plus qu'une faible teinte
+    // (biome_identity ~0.1) car leurs aplats catégoriels à bord net faisaient
+    // l'aspect « jeu ». La couleur vient du matériau physique, modulé par la
+    // province géologique (soil_context.y), la pente (soil_context.z) et le
+    // mouchetage fin (soil_context.x), comme pour le type terrestre.
     float moisture = clamp(humidity, 0.0, 1.0);
     float height_factor = smoothstep(200.0, 4200.0, relative_height);
+    float mottle = soil_context.x;
+    float geology = soil_context.y;
+    float steepness = 1.0 - soil_context.z;
     vec3 physical_surface;
     float biome_identity;
 
     if (atmosphere_type == 1u) {
-        // Toxique : soufre sec, dépôts ferriques chauds et bassins acides.
-        float heat = smoothstep(35.0, 360.0, temperature);
-        vec3 sulfur = mix(vec3(0.45, 0.43, 0.26), vec3(0.54, 0.39, 0.20), heat);
-        vec3 acid_soil = mix(vec3(0.30, 0.32, 0.21), vec3(0.25, 0.28, 0.18), heat);
-        physical_surface = mix(sulfur, acid_soil, smoothstep(0.35, 0.82, moisture));
-        physical_surface = mix(physical_surface, vec3(0.51, 0.48, 0.34), height_factor * 0.34);
-        biome_identity = 0.34;
+        // Toxique (Vénus, Venera 13-14 et Magellan) : plaines de basalte
+        // brun-gris, coulées plus sombres, téssères des hauts plateaux plus
+        // claires et rugueuses, sommets couverts d'un givre métallique clair.
+        vec3 plains = vec3(0.37, 0.28, 0.19);
+        vec3 young_flows = vec3(0.23, 0.18, 0.14);
+        vec3 tessera = vec3(0.50, 0.40, 0.29);
+        vec3 metal_frost = vec3(0.64, 0.60, 0.54);
+        physical_surface = mix(plains, young_flows, smoothstep(0.10, 0.55, -geology + soil_context.w * 0.18 + mottle * 0.04));
+        physical_surface = mix(physical_surface, tessera, max(height_factor * 0.8, steepness * 0.45));
+        physical_surface = mix(physical_surface, metal_frost, smoothstep(3200.0, 5200.0, relative_height) * 0.8);
+        // Dépôts acides des bassins humides : assombrissement léger.
+        physical_surface *= 1.0 - smoothstep(0.35, 0.85, moisture) * 0.18;
+        biome_identity = 0.10;
     } else if (atmosphere_type == 2u) {
-        // Volcanique : basalte, cendres, oxydes et soufre, sans végétation
-        // Terran injectée dans la palette.
-        float heat = smoothstep(80.0, 500.0, temperature);
-        vec3 basalt = mix(vec3(0.16, 0.17, 0.18), vec3(0.24, 0.18, 0.16), heat);
-        vec3 ash = mix(vec3(0.32, 0.31, 0.30), vec3(0.38, 0.28, 0.23), heat);
-        physical_surface = mix(basalt, ash, smoothstep(0.10, 0.62, moisture) * 0.54);
-        physical_surface = mix(physical_surface, vec3(0.40, 0.37, 0.32), height_factor * 0.28);
-        biome_identity = 0.38;
+        // Volcanique (Io, Hawaï, Islande) : basalte frais presque noir,
+        // coulées anciennes gris-brun, oxydes rouille sur les reliefs âgés et
+        // dépôts de soufre jaune pâle autour des bouches.
+        vec3 fresh_basalt = vec3(0.09, 0.09, 0.10);
+        vec3 old_flow = vec3(0.22, 0.20, 0.19);
+        vec3 oxide = vec3(0.38, 0.23, 0.15);
+        vec3 sulfur = vec3(0.78, 0.70, 0.34);
+        physical_surface = mix(fresh_basalt, old_flow, smoothstep(-0.55, 0.45, geology + mottle * 0.25));
+        physical_surface = mix(physical_surface, oxide, height_factor * 0.55 + steepness * 0.15);
+        float vents = smoothstep(1.85, 2.0, mottle) * smoothstep(0.3, 0.8, geology);
+        physical_surface = mix(physical_surface, sulfur, vents * 0.75);
+        biome_identity = 0.10;
     } else if (atmosphere_type == 3u) {
-        // Sans atmosphère : régolithe neutre dont la valeur suit surtout le
-        // relief. La température ne crée aucune fausse verdure.
-        vec3 mare = vec3(0.12, 0.14, 0.17);
-        vec3 regolith = vec3(0.40, 0.40, 0.39);
-        vec3 highland = vec3(0.64, 0.62, 0.57);
-        physical_surface = mix(mare, regolith, smoothstep(-1200.0, 600.0, relative_height));
-        physical_surface = mix(physical_surface, highland, smoothstep(700.0, 4200.0, relative_height));
-        biome_identity = 0.30;
+        // Sans atmosphère (Lune, LRO) : mers de basalte sombres dans les
+        // bassins, hauts plateaux d'anorthosite clairs, gris neutre très
+        // légèrement chaud. Les versants raides exposent un régolithe frais
+        // plus clair (parois de cratères).
+        vec3 mare = vec3(0.21, 0.21, 0.21);
+        vec3 regolith = vec3(0.42, 0.41, 0.40);
+        vec3 highland = vec3(0.60, 0.59, 0.56);
+        float basin = smoothstep(-0.2, 0.55, -geology) * (1.0 - smoothstep(300.0, 1500.0, relative_height));
+        physical_surface = mix(regolith, highland, smoothstep(300.0, 3500.0, relative_height));
+        physical_surface = mix(physical_surface, mare, basin * 0.85);
+        physical_surface += vec3(steepness * 0.07);
+        biome_identity = 0.08;
     } else if (atmosphere_type == 4u) {
-        // Monde mort : terres désaturées, sel sec et zones humides sombres.
+        // Monde mort / irradié : cendres gris-brun, sols rouille, forêts
+        // mortes gris-olive sombre là où l'humidité reste, croûtes de sel
+        // claires dans les cuvettes sèches et plates.
         float heat = smoothstep(5.0, 55.0, temperature);
-        vec3 waste = mix(vec3(0.36, 0.34, 0.31), vec3(0.43, 0.34, 0.28), heat);
-        vec3 mire = vec3(0.27, 0.28, 0.25);
-        physical_surface = mix(waste, mire, smoothstep(0.38, 0.82, moisture) * 0.62);
-        physical_surface = mix(physical_surface, vec3(0.46, 0.43, 0.39), height_factor * 0.38);
-        biome_identity = 0.34;
+        vec3 ash = vec3(0.39, 0.37, 0.34);
+        vec3 rust = vec3(0.46, 0.34, 0.25);
+        vec3 dead_forest = vec3(0.23, 0.23, 0.19);
+        vec3 salt = vec3(0.70, 0.68, 0.64);
+        physical_surface = mix(ash, rust, clamp(heat * 0.6 + geology * 0.35, 0.0, 1.0));
+        physical_surface = mix(physical_surface, dead_forest, smoothstep(0.32, 0.70, moisture) * 0.8);
+        float salt_pan = (1.0 - smoothstep(0.06, 0.20, moisture)) * soil_context.z
+            * (1.0 - smoothstep(0.0, 400.0, relative_height));
+        physical_surface = mix(physical_surface, salt, salt_pan * 0.7);
+        physical_surface = mix(physical_surface, vec3(0.47, 0.44, 0.40), height_factor * 0.30);
+        biome_identity = 0.10;
     } else if (atmosphere_type == 5u) {
-        // Stérile / martien : poussière ferrique dans les plaines, roche plus
-        // froide et grise sur les reliefs.
-        float warmth = smoothstep(-45.0, 45.0, temperature);
-        vec3 cold_rock = vec3(0.43, 0.38, 0.34);
-        vec3 ferric_dust = vec3(0.61, 0.39, 0.25);
-        physical_surface = mix(cold_rock, ferric_dust, warmth);
-        physical_surface = mix(physical_surface, vec3(0.39, 0.36, 0.35), height_factor * 0.58);
-        biome_identity = 0.46;
+        // Stérile / martien (Mars Global Surveyor, Viking) : poussière ocre
+        // « caramel » dans les régions claires, provinces de basalte sombre
+        // (Syrtis Major) à grande échelle, versants moins poudrés et donc
+        // plus sombres. Le froid ne grise pas la poussière.
+        vec3 bright_dust = vec3(0.71, 0.48, 0.31);
+        vec3 dark_basalt = vec3(0.36, 0.26, 0.19);
+        vec3 slope_rock = vec3(0.50, 0.35, 0.25);
+        vec3 highland = vec3(0.64, 0.43, 0.29);
+        // Bord dentelé par le mouchetage fin : sur Mars, les régions sombres
+        // s'effilochent en traînées de vent, pas en taches à bord flou.
+        float dark_region = smoothstep(0.15, 0.60, -geology + soil_context.w * 0.20 + mottle * 0.04);
+        physical_surface = mix(bright_dust, dark_basalt, dark_region);
+        physical_surface = mix(physical_surface, highland, height_factor * 0.35);
+        physical_surface = mix(physical_surface, slope_rock, steepness * 0.55);
+        biome_identity = 0.10;
     } else {
         physical_surface = biome_material;
         biome_identity = 1.0;
     }
+    physical_surface = clamp(physical_surface * (1.0 + mottle * 0.035), vec3(0.0), vec3(1.0));
 
     // Le matériau de biome est lissé spatialement : il donne l'identité
     // locale sans produire de frontières de couleur artificiellement nettes.
@@ -815,18 +867,24 @@ vec3 planetaryWaterSurface(float depth, vec3 source_water, uint atmosphere_type)
     vec3 shallow;
     vec3 deep;
     float source_identity;
+    // Correctif « effet arcade » : liquides sombres vus d'orbite plutôt que
+    // des aplats vert olive ou orange uniformes.
     if (atmosphere_type == 1u) {
-        shallow = vec3(0.34, 0.37, 0.21);
-        deep = vec3(0.15, 0.19, 0.13);
-        source_identity = 0.28;
+        // Mers acides : brun-ambre sombre (aérosols soufrés en suspension).
+        shallow = vec3(0.21, 0.16, 0.10);
+        deep = vec3(0.08, 0.065, 0.05);
+        source_identity = 0.08;
     } else if (atmosphere_type == 2u) {
-        shallow = vec3(0.60, 0.22, 0.08);
-        deep = vec3(0.20, 0.075, 0.045);
-        source_identity = 0.28;
+        // Lave : croûte refroidie sombre ; la lueur des fissures est ajoutée
+        // dans main() (lavaGlow) car elle dépend de la position.
+        shallow = vec3(0.17, 0.08, 0.05);
+        deep = vec3(0.10, 0.055, 0.045);
+        source_identity = 0.06;
     } else if (atmosphere_type == 4u) {
-        shallow = vec3(0.28, 0.29, 0.25);
-        deep = vec3(0.13, 0.17, 0.16);
-        source_identity = 0.35;
+        // Eaux mortes : gris-vert turbide, presque noir au large.
+        shallow = vec3(0.20, 0.21, 0.18);
+        deep = vec3(0.06, 0.08, 0.08);
+        source_identity = 0.10;
     } else {
         return source_water;
     }
@@ -985,7 +1043,7 @@ void main() {
     // l'hétérogénéité des sols. Voir surfaceVariability().
     float display_humidity = climate.g;
     float display_temperature = climate.r;
-    vec3 soil_context = vec3(0.0, 0.0, 1.0);
+    vec4 soil_context = vec4(0.0, 0.0, 1.0, 0.0);
     if (!is_water) {
         vec2 cell_m = cellSizeM(pos, w, h);
         vec2 gradient = surfaceGradient(pos, w, h);
@@ -1023,10 +1081,11 @@ void main() {
                 riparian
             );
         }
-        soil_context = vec3(
+        soil_context = vec4(
             variability.z,
             variability.w,
-            1.0 - smoothstep(0.012, 0.08, slope)
+            1.0 - smoothstep(0.012, 0.08, slope),
+            variability.x / 0.065            // bruit d'écotones, écart-type ~1
         );
     }
     
@@ -1051,6 +1110,10 @@ void main() {
             water.rgb,
             params.atmosphere_type
         );
+        if (params.atmosphere_type == 2u) {
+            const vec3 LAVA_GLOW = vec3(0.98, 0.44, 0.09);
+            color = mix(color, LAVA_GLOW, lavaGlow(surfacePointKm(pos, w, h), water_depth) * 0.85);
+        }
     } else if (biome_count > 0u && biome_index < biome_count) {
         if (is_wetland) {
             // Le biome local est celui du plan d'eau : reprendre la couleur
@@ -1073,11 +1136,10 @@ void main() {
         // Les cartes rocheuses ont besoin de conserver une partie du matériau
         // local. Le lissage 7x7 seul effaçait les petites coulées, cratères et
         // bassins et donnait un aspect flou aux mondes non-Terran.
+        // Correctif « effet arcade » : poids réduits, le grain fin vient
+        // désormais du relief (localTerrainDetail) et du mouchetage.
         float local_material_weight = 0.0;
-        if (params.atmosphere_type == 1u) local_material_weight = 0.34;
-        else if (params.atmosphere_type == 2u) local_material_weight = 0.46;
-        else if (params.atmosphere_type == 3u) local_material_weight = 0.40;
-        else if (params.atmosphere_type == 4u) local_material_weight = 0.40;
+        if (params.atmosphere_type >= 1u && params.atmosphere_type <= 4u) local_material_weight = 0.12;
         land_material = mix(land_material, vegetation_color, local_material_weight);
         color = planetaryLandSurface(
             land_material,
@@ -1135,10 +1197,11 @@ void main() {
             vec3(1.0)
         );
     // Renforcer aussi les détails géologiques des types rocheux non-Terran.
-    } else if (!is_water && params.atmosphere_type >= 1u && params.atmosphere_type <= 4u) {
+    } else if (!is_water && params.atmosphere_type >= 1u && params.atmosphere_type <= 5u) {
         float detail_strength = 0.052;
         if (params.atmosphere_type == 2u) detail_strength = 0.066;
         else if (params.atmosphere_type == 3u) detail_strength = 0.085;
+        else if (params.atmosphere_type == 5u) detail_strength = 0.060;
         color = clamp(
             color + vec3(localTerrainDetail(pos, w, h) * detail_strength),
             vec3(0.0),
@@ -1211,6 +1274,10 @@ void main() {
             * params.relief_strength * params.water_relief_factor
             * bathymetricReliefScale(max(-relative_height, 0.0));
         river_color = clamp(river_color + vec3(river_relief_light), vec3(0.0), vec3(1.0));
+        if (params.atmosphere_type == 2u) {
+            // Chenal de lave en mouvement : la croûte ne tient pas, il luit.
+            river_color = mix(river_color, vec3(0.98, 0.44, 0.09), 0.75);
+        }
         float threshold = max(params.river_threshold, 1e-3);
         float river_cover = mix(
             0.30,
