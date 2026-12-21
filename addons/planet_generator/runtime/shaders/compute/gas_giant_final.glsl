@@ -501,33 +501,33 @@ void main() {
             float band_pos = u_e * n + 1.5 * (vn - 0.5) + 0.5 * (fine - 0.5) * u;
             // Alternance douce d'anneaux (lignes de niveau d'un tourbillon).
             float ring = 0.5 + 0.5 * cos(band_pos * PG_TAU);
+            // Couleurs prises dans la bande hôte (couleur de la planète sous
+            // le vortex) : seuls le ton et une pointe de crème changent.
+            vec3 L = base_color;
+            vec3 light = mix(L * 1.22, cream, 0.38);
             vec3 c;
             if (kind == VORTEX_GREAT_SPOT) {
-                vec3 eye = mix(accent * 0.50, vec3(0.36, 0.14, 0.10), jup);
-                vec3 ring_a = mix(mix(accent, cream, 0.45), vec3(0.82, 0.62, 0.50), jup);
-                vec3 ring_b = mix(accent * 0.90, vec3(0.62, 0.36, 0.26), jup);
+                vec3 eye = L * vec3(0.52, 0.42, 0.40);
+                vec3 ring_a = light;
+                vec3 ring_b = L * 0.74;
                 c = mix(ring_b, ring_a, ring);
-                c = mix(c, cream, smoothstep(0.08, 0.0, abs(u - 0.5)) * 0.6);
                 c = mix(eye, c, smoothstep(0.12, 0.24, u_e + 0.08 * (fine - 0.5)));
-                c = mix(c, dark_local, smoothstep(0.78, 0.92, u));
+                c = mix(c, L * 0.55, smoothstep(0.80, 0.94, u));
             } else if (kind == VORTEX_WHITE_OVAL) {
-                // Ovale : cœur sombre marbré, liseré clair net au bord.
-                vec3 mauve = mix(with_lum(vec3(0.42, 0.34, 0.42), lb * 0.70), vec3(0.38, 0.30, 0.33), jup);
-                vec3 pink = mix(mix(mauve, cream, 0.55), vec3(0.66, 0.53, 0.50), jup);
-                c = mauve * (0.80 + 0.40 * (f - 0.5) + 0.30 * (fine - 0.5) + 0.15 * smoothstep(0.35, 0.65, u_e));
+                // Ovale : cœur assombri de la bande, liseré clair au bord.
+                c = L * (0.68 + 0.25 * (fine - 0.5) + 0.10 * smoothstep(0.35, 0.65, u_e));
                 float rim_on = smoothstep(0.30, 0.55, fine + 0.3 * (f - 0.5));
-                c = mix(c, pink, smoothstep(0.62, 0.74, u_e + 0.10 * (fine - 0.5)) * (1.0 - smoothstep(0.90, 0.97, u)) * rim_on);
-                c = mix(c, base_color, 0.18);
-                c = mix(c, mix(mauve, pink, 0.4), smoothstep(0.93, 1.0, u));
+                c = mix(c, light, smoothstep(0.62, 0.74, u_e + 0.10 * (fine - 0.5)) * (1.0 - smoothstep(0.90, 0.97, u)) * rim_on);
+                c = mix(c, L, smoothstep(0.93, 1.0, u) * 0.6);
             } else if (kind == VORTEX_BARGE) {
-                c = mix(mix(M, Z, 0.6), M, smoothstep(0.2, 0.55, u) * ring);
-                c = mix(c, dark_local, smoothstep(0.60, 0.80, u));
+                c = mix(L * 0.72, L * 0.90, smoothstep(0.2, 0.55, u) * ring);
+                c = mix(c, L * 0.55, smoothstep(0.60, 0.80, u));
             } else {
-                vec3 lo = anticyclone ? mix(Zp, cream, 0.3) : Bp * 0.85;
-                vec3 hi = anticyclone ? Zp : mix(Bp, Zp, 0.5);
+                vec3 lo = anticyclone ? mix(L * 1.1, cream, 0.2) : L * 0.75;
+                vec3 hi = anticyclone ? L : L * 0.9;
                 c = mix(lo, hi, ring);
             }
-            c *= 1.0 + 0.30 * (f - 0.5) * calm;
+            c *= 1.0 + 0.12 * (f - 0.5) * calm;
             float weight = 1.0 - smoothstep(1.0 - aa, 1.0 + aa, t_edge);
             if (kind == VORTEX_POLAR) weight *= 0.6;
             base_color = mix(base_color, c, contrast * weight);
