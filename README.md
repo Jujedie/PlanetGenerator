@@ -15,7 +15,7 @@ Planet Generator ships in two forms that run **exactly the same code**, kept in 
 | Where | What you get |
 | --- | --- |
 | **GitHub Releases** | Windows, Linux x86_64 and Linux ARM64 builds of the standalone application, and `planet-generator-addon-<version>.zip` (the add-on with the optional native library) |
-| **itch.io** | The standalone application (Windows, Linux x86_64, Linux ARM64) |
+| **[itch.io](https://jujedie.itch.io/planet-generator)** | The standalone application (Windows, Linux x86_64, Linux ARM64) |
 | **Godot Asset Library** | The add-on, searchable as “Planet Generator” in the editor's AssetLib tab |
 
 To use the add-on in your own project, see [Godot add-on](#godot-add-on). To run the standalone from source, see [Running the standalone project](#running-the-standalone-project).
