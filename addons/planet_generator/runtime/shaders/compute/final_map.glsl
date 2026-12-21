@@ -169,10 +169,12 @@ float displayElevation(ivec2 pos, int w, int h) {
 // même lecture, avec des pentes simplement plus douces car moyennées sur des
 // cellules plus grandes.
 
-// Exagération verticale de l'ombrage. Les reliefs à 1 km de résolution ont des
-// pentes moyennes de quelques pour cent : sans exagération, seules les grandes
-// chaînes seraient lisibles à l'échelle de la planète.
-const float RELIEF_VERTICAL_EXAGGERATION = 2.0;
+// Exagération verticale de l'ombrage (facteur z cartographique). À 1 km de
+// résolution, les chaînes du lot L9 ont des pentes médianes de 8 à 11 % et les
+// plaines de 1 à 2 % : un facteur 4, habituel pour un MNT kilométrique vu à
+// l'échelle globale, rend les chaînes lisibles sans transformer les plaines
+// en tôle ondulée.
+const float RELIEF_VERTICAL_EXAGGERATION = 4.0;
 // Distance de l'horizon examiné par l'occlusion ambiante (km).
 const float AMBIENT_OCCLUSION_RADIUS_KM = 4.0;
 
@@ -286,8 +288,9 @@ float localTerrainDetail(ivec2 pos, int w, int h) {
     return clamp((center - neighborhood) / (900.0 * neighbor_km), -1.0, 1.0);
 }
 
-// Rugosité : pente moyenne (m/m) vers les quatre voisins. 0.03 = plaine
-// ondulée, 0.40 = versant montagneux raide à 1 km de résolution.
+// Rugosité : pente moyenne (m/m) vers les quatre voisins. Calibrée sur le
+// relief tectonique du lot L9 à 1 km : plaines ~0.01, collines ~0.03-0.08,
+// chaînes de montagnes 0.1-0.3.
 float terrainRuggedness(ivec2 pos, int w, int h) {
     vec2 cell_m = cellSizeM(pos, w, h);
     float center = elevationAt(pos, w, h);
@@ -297,7 +300,7 @@ float terrainRuggedness(ivec2 pos, int w, int h) {
     slope += abs(elevationAt(pos + ivec2(0, -1), w, h) - center) / cell_m.y;
     slope += abs(elevationAt(pos + ivec2(0, 1), w, h) - center) / cell_m.y;
     slope *= 0.25;
-    return smoothstep(0.03, 0.43, slope);
+    return smoothstep(0.01, 0.20, slope);
 }
 
 // Tramage stable sous-pixel pour l'export RGBA8. Sans lui, les gradients très
@@ -435,10 +438,13 @@ vec3 terranClimateSurface(
     // qu'une mémoire écologique faible, sans créer de grands aplats catégoriels.
     float aridity = clamp(climate_dryness * 0.84 + biome_dryness * 0.16, 0.0, 1.0);
 
-    const vec3 COOL_SOIL = vec3(0.27, 0.26, 0.18);
-    const vec3 WARM_SOIL = vec3(0.42, 0.33, 0.22);
-    const vec3 ARID_SOIL = vec3(0.62, 0.53, 0.36);
-    const vec3 DESERT_SAND = vec3(0.76, 0.66, 0.47);
+    // Couleurs de référence (sRGB affiché) relevées sur les mosaïques Blue
+    // Marble : sols tempérés brun-gris, steppes ocre, Sahara/Arabie sable
+    // clair, toundra brun-gris (lot L13).
+    const vec3 COOL_SOIL = vec3(0.30, 0.28, 0.21);
+    const vec3 WARM_SOIL = vec3(0.47, 0.36, 0.23);
+    const vec3 ARID_SOIL = vec3(0.64, 0.53, 0.36);
+    const vec3 DESERT_SAND = vec3(0.82, 0.67, 0.46);
     // Sol froid (toundra, désert polaire) : graviers gris-brun gélifractés.
     // Un sol beige ou sableux exige de la chaleur : le froid sec ne produit
     // pas de sable clair (îles arctiques, vallées sèches antarctiques).
@@ -451,22 +457,40 @@ vec3 terranClimateSurface(
         * smoothstep(8.0, 31.0, sea_level_temperature);
     soil = mix(soil, DESERT_SAND, hot_desert * 0.82);
 
-    const vec3 BOREAL = vec3(0.13, 0.20, 0.095);
-    const vec3 GRASSLAND = vec3(0.27, 0.34, 0.16);
-    const vec3 TEMPERATE_FOREST = vec3(0.09, 0.235, 0.075);
-    const vec3 TROPICAL_FOREST = vec3(0.040, 0.16, 0.045);
-    vec3 open_vegetation = mix(BOREAL, GRASSLAND, smoothstep(-4.0, 16.0, sea_level_temperature));
-    vec3 forest = mix(TEMPERATE_FOREST, TROPICAL_FOREST, heat);
-    vec3 vegetation_color = mix(open_vegetation, forest, smoothstep(0.34, 0.74, moisture));
+    // Végétation : taïga vert sombre légèrement bleuté, prairies tempérées
+    // vert-olive, savanes jaune-olive, forêts tempérées vert franc, forêts
+    // tropicales vert profond (lot L13).
+    const vec3 BOREAL = vec3(0.10, 0.17, 0.10);
+    const vec3 TUNDRA = vec3(0.36, 0.35, 0.26);
+    const vec3 GRASSLAND = vec3(0.30, 0.38, 0.17);
+    const vec3 SAVANNA = vec3(0.47, 0.44, 0.23);
+    const vec3 TEMPERATE_FOREST = vec3(0.10, 0.25, 0.08);
+    const vec3 TROPICAL_FOREST = vec3(0.05, 0.19, 0.05);
+    vec3 open_vegetation = mix(TUNDRA, GRASSLAND, smoothstep(-4.0, 10.0, sea_level_temperature));
+    // Herbe sèche des savanes et steppes chaudes : jaunit avec la chaleur
+    // quand l'humidité baisse.
+    open_vegetation = mix(
+        open_vegetation,
+        SAVANNA,
+        smoothstep(14.0, 26.0, sea_level_temperature) * (1.0 - smoothstep(0.30, 0.55, moisture))
+    );
+    vec3 forest = mix(BOREAL, TEMPERATE_FOREST, smoothstep(-2.0, 10.0, sea_level_temperature));
+    forest = mix(forest, TROPICAL_FOREST, smoothstep(18.0, 27.0, sea_level_temperature));
+    vec3 vegetation_color = mix(open_vegetation, forest, smoothstep(0.34, 0.62, moisture));
     float growing_temperature = smoothstep(-9.0, 5.0, temperature);
-    float vegetation_cover = smoothstep(0.10, 0.52, moisture) * growing_temperature;
-    vegetation_cover *= 1.0 - aridity * 0.70;
+    // Seuils calés sur l'indice d'humidité G = P / (P + 1000 mm) du lot L10 :
+    // G = 0.2 (250 mm/an) = steppe clairsemée, G = 0.45 (800 mm/an) = couvert
+    // continu, G = 0.6 (1500 mm/an) = forêt dominante. Les anciennes rampes
+    // multipliées laissaient le sol nu dominer jusqu'à ~1000 mm/an et
+    // donnaient un aplat olive-boueux sur tous les continents (lot L13).
+    float vegetation_cover = smoothstep(0.10, 0.46, moisture) * growing_temperature;
+    vegetation_cover *= 1.0 - aridity * 0.65;
 
     // Après une pluie intense, un désert peut brièvement reverdir, mais seule
     // une faible fraction du sol porte cette végétation. Le maximum conserve
     // cette exception sans laisser l'humidité brute écraser l'identité aride.
     float ephemeral_greenup = smoothstep(0.68, 0.88, moisture) * 0.18;
-    float climate_capacity = smoothstep(0.08, 0.72, moisture);
+    float climate_capacity = smoothstep(0.06, 0.55, moisture);
     float ecological_capacity = mix(
         climate_capacity,
         clamp(biome_vegetation_capacity, 0.0, 1.0),
@@ -475,7 +499,7 @@ vec3 terranClimateSurface(
     ecological_capacity = max(ecological_capacity, ephemeral_greenup);
     vegetation_cover *= ecological_capacity;
 
-    vec3 surface = mix(soil, vegetation_color, vegetation_cover * 0.82);
+    vec3 surface = mix(soil, vegetation_color, vegetation_cover * 0.90);
     surface = mix(surface, biome_material, BIOME_TINT_STRENGTH);
 
     const vec3 COOL_ROCK = vec3(0.34, 0.34, 0.31);
@@ -511,11 +535,18 @@ vec3 terranWaterHypsometry(float depth, vec3 source_water) {
     // Vue orbitale stylisée : bleu côtier lisible, puis bleu marine profond.
     // Le rendu reste volontairement un peu plus clair que les pixels d'une
     // photographie spatiale, avant l'assombrissement appliqué à l'export.
-    const vec3 SHALLOW = vec3(0.090, 0.270, 0.355);
-    const vec3 MID = vec3(0.040, 0.145, 0.265);
-    const vec3 DEEP = vec3(0.015, 0.058, 0.165);
-    vec3 color = mix(SHALLOW, MID, smoothstep(80.0, 1200.0, depth));
-    color = mix(color, DEEP, smoothstep(1200.0, 5200.0, depth));
+    // Calibrée sur les mosaïques Blue Marble (lot L13) : le turquoise n'existe
+    // que sous quelques dizaines de mètres d'eau (lagons, bancs) ; le plateau
+    // continental (50-200 m) est déjà d'un bleu sourd, l'océan ouvert presque
+    // noir-bleu. L'ancienne rampe 80-1200 m peignait tout le plateau en
+    // turquoise clair et noyait les côtes.
+    const vec3 SHALLOW = vec3(0.100, 0.310, 0.380);
+    const vec3 SHELF = vec3(0.045, 0.155, 0.270);
+    const vec3 MID = vec3(0.025, 0.085, 0.200);
+    const vec3 DEEP = vec3(0.012, 0.040, 0.125);
+    vec3 color = mix(SHALLOW, SHELF, smoothstep(10.0, 150.0, depth));
+    color = mix(color, MID, smoothstep(150.0, 1500.0, depth));
+    color = mix(color, DEEP, smoothstep(1500.0, 5000.0, depth));
     return mix(color, source_water, 0.03);
 }
 
@@ -857,7 +888,10 @@ void main() {
         float ruggedness = terrainRuggedness(pos, w, h);
         float altitude_exposure = smoothstep(180.0, 2850.0, max(relative_height, 0.0));
         float terrain_visibility = clamp(
-            ruggedness * 0.72 + altitude_exposure * 0.38,
+            // Lot L13 : la rugosité est désormais physique (m/m) et bien
+            // plus sensible ; le poids de la palette rocheuse baisse pour
+            // que les collines gardent leurs couleurs de végétation.
+            ruggedness * 0.30 + altitude_exposure * 0.40,
             0.0,
             0.86
         );
@@ -951,13 +985,22 @@ void main() {
     // This is deliberately separate from ice_caps, which remains water-only.
     // Rivers are included: under a permanent snow cover or an ice sheet a
     // river is frozen and buried, so it must not cut blue lines through ice.
-    if (!is_water) {
+    // Les lacs d'eau douce aussi (lot L13) : un lac sur une calotte ou dans
+    // un climat où la neige ne fond jamais est gelé et enneigé, pas un trou
+    // bleu marine dans la glace (la banquise d'ice_caps ne couvre que la mer).
+    if (!is_water || is_fresh_lake) {
         float land_ice = landCryosphereCoverage(
             climate.r,
             display_humidity,
             max(relative_height, 0.0),
             params.atmosphere_type
         );
+        if (is_fresh_lake && (params.atmosphere_type == 0u || params.atmosphere_type == 4u)) {
+            // Un lac dont la température moyenne annuelle est sous 0 °C reste
+            // gelé et enneigé l'essentiel de l'année (lacs d'altitude, lacs
+            // arctiques), même hors de la calotte.
+            land_ice = max(land_ice, 1.0 - smoothstep(-4.0, 2.0, climate.r));
+        }
         // Une calotte complète couvre entièrement le sol ; la neige partielle
         // garde un peu de terrain visible.
         float land_ice_opacity = smoothstep(0.06, 0.88, land_ice)
