@@ -5,6 +5,10 @@ extends Node
 ## remains fast enough for development validation.
 
 const TEST_RESOLUTION := Vector2i(128, 64)
+## Marche maximale entre cellules terrestres voisines (lot L9) et seuil des
+## marches extrêmes, pour des mailles de 7,4 km.
+const MAX_LAND_NEIGHBOR_STEP_M := 3500.0
+const EXTREME_ALTITUDE_STEP_M := 4500.0
 const TEST_SEED := 2577655122
 const GAS_TEST_SEED := 6700417
 
@@ -43,7 +47,12 @@ func _run() -> void:
 		int(first["tectonic_boundary_samples"]) > 0
 		and float(first["tectonic_boundary_wall_fraction"]) < 0.20
 		and float(first["tectonic_boundary_canyon_fraction"]) < 0.02
-		and float(first["max_land_neighbor_step_m"]) < 2000.0
+		# Mailles de 7,4 km (128×64, rayon 150 km). Depuis le lot L9, les
+		# chaînes de collision et les cordillères sont réelles : sur Terre, deux
+		# points distants de 7 km diffèrent jusqu'à 4 à 5 km d'altitude
+		# (Dhaulagiri / Kali Gandaki). On borne donc à 3500 m, et les marches
+		# « extrêmes » sont celles de plus de 4500 m.
+		and float(first["max_land_neighbor_step_m"]) < MAX_LAND_NEIGHBOR_STEP_M
 		and int(first["extreme_altitude_steps"]) == 0
 	)
 	var land_preserved := int(first["modified_land_pixels_by_subsidence"]) == 0
@@ -226,7 +235,7 @@ func _generate_snapshot() -> Dictionary:
 					continue
 				var step := absf(height - neighbor_height)
 				max_land_neighbor_step = maxf(max_land_neighbor_step, step)
-				if step > 3000.0:
+				if step > EXTREME_ALTITUDE_STEP_M:
 					extreme_altitude_steps += 1
 
 	var tectonic_boundary_samples := 0

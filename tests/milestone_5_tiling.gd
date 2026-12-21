@@ -38,17 +38,28 @@ func _run() -> void:
 				PGAbsoluteFieldSampler.unit_noise(right_cell, 12345, 2)
 			)
 
-	# Coarse global drainage must route strictly downhill and remain acyclic.
-	var outlets := {
-		Vector2i(0, 0): [{"spill_height": 10.0}],
-		Vector2i(1, 0): [{"spill_height": 8.0}],
-		Vector2i(2, 0): [{"spill_height": 4.0}],
+	# Coarse + detail layout: the macro grid of the smallest factor that fits
+	# the 4 GiB preferred budget, and a fine grid that stays at 1 km².
+	var factors := {
+		1500.0: PGTiledGlobalGenerator.coarse_factor_for_radius(1500.0),
+		3390.0: PGTiledGlobalGenerator.coarse_factor_for_radius(3390.0),
+		6371.0: PGTiledGlobalGenerator.coarse_factor_for_radius(6371.0),
 	}
-	var routes := PGGlobalDrainageRouter.route(outlets, Vector2i(3, 1))
-	var drainage_ok = routes.get(Vector2i(0, 0), Vector2i(-1, -1)) == Vector2i(2, 0) or routes.get(Vector2i(0, 0), Vector2i(-1, -1)) == Vector2i(1, 0)
-	drainage_ok = drainage_ok and not routes.has(Vector2i(2, 0))
+	var layout_ok := int(factors[1500.0]) == 2 and int(factors[3390.0]) == 3 and int(factors[6371.0]) == 6
+	for radius in factors.keys():
+		var layout := PGPlanetGridContract.coarse_detail_layout(float(radius), int(factors[radius]))
+		var fine: Vector2i = layout["fine_dimensions"]
+		var macro: Vector2i = layout["macro_dimensions"]
+		layout_ok = layout_ok and fine == macro * int(factors[radius])
+		layout_ok = layout_ok and absf(float(layout["fine_cell_area_km2"]) - 1.0) < 0.002
+		layout_ok = layout_ok and PGTiledGlobalGenerator.fits_monolithic_envelope(
+			macro, PGTiledGlobalGenerator.MACRO_WORKING_BYTES_PER_CELL,
+			PGTiledGlobalGenerator.PREFERRED_VRAM_BUDGET_BYTES - PGTiledGlobalGenerator.DETAIL_TILE_RESERVE_BYTES
+		)
+	var earth := PGPlanetGridContract.logical_dimensions(6371.0)
+	layout_ok = layout_ok and earth == Vector2i(31939, 15970)
 
-	var passed = plan_ok and budget_ok and seam_ok and drainage_ok
+	var passed = plan_ok and budget_ok and seam_ok and layout_ok
 	print("[Milestone5] tiles=", plan.size(), " budget=", budget,
-		" absolute_halo_seam=", seam_ok, " drainage=", routes)
+		" absolute_halo_seam=", seam_ok, " coarse_factors=", factors, " layout=", layout_ok)
 	get_tree().quit(0 if passed else 1)

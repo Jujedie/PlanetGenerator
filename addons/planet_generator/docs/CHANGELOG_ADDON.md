@@ -1,5 +1,11 @@
 # Planet Generator Addon — Changelog
 
+## Non publié — lot L8 (grands rayons à cellule fixe de 1 km²)
+- Planet radius now goes up to 12 742 km (twice the Earth). A cell always covers 1 km², so the grid follows the radius (Earth: 31 939 × 15 970 cells).
+- Beyond the monolithic envelope (~1630 km), generation is tiled: the unchanged monolithic pipeline runs on a grid k times coarser (Mars k=3, Earth k=6), then 2048² tiles of 1 km² cells are derived on the GPU (`tiled_detail_*.glsl`) and stored on disk. Ocean ratio exact via a global height histogram, sink-free D8 drainage that follows the coarse drainage tree, results independent of the tile size.
+- `force_tiled_generation` routes a planet that fits the monolithic envelope through the tiled path (comparisons, tests). The experimental tiled simulator (5 simplified shaders, `PGGlobalHydrologyContext`, `PGGlobalDrainageRouter`) is removed.
+- Manifests publish surface gravity, escape velocity and mass (`PGPlanetPhysics`).
+
 ## Non publié — lot L5 (infrastructure GPU)
 - Shaders and compute pipelines are now cached on the shared RenderingDevice and reused by every following generation (batch, add-on jobs); `PlanetGeneratorServiceRuntime.release_gpu_cache()` and `PGGPUContext.release_persistent_resources()` free them explicitly, and the worker shutdown frees them before the device.
 - The performance report publishes real GPU time per phase (`gpu_phase_ms`, `gpu_timing`) measured with `RenderingDevice.capture_timestamp`; `phase_enqueue_and_cpu_ms` keeps the CPU-side enqueue times.

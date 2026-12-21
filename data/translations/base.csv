@@ -532,3 +532,11 @@ BIOME_CRATERES_SECS,Dry Craters,Cratères secs,Trockene Krater
 BIOME_BANQUISE,Sea Ice,Banquise,Meereis
 BIOME_BANQUISE_ACIDE,Acid Sea Ice,Banquise acide,Saures Meereis
 BIOME_BANQUISE_GRISE,Grey Sea Ice,Banquise grise,Graues Meereis
+GEN_PHASE_MACRO_SIMULATION,Global simulation (coarse grid),Simulation globale (grille grossière),Globale Simulation (grobes Raster)
+GEN_STEP_MACRO_SIMULATION,Simulating the whole planet on a coarse grid,Simulation de toute la planète sur une grille grossière,Simulation des ganzen Planeten auf grobem Raster
+GEN_PHASE_OCEAN_RATIO,Ocean ratio,Ratio océan,Ozeananteil
+GEN_STEP_OCEAN_RATIO,Adjusting sea level over every 1 km² cell,Ajustement du niveau de la mer sur toutes les cellules de 1 km²,Meeresspiegel über alle 1-km²-Zellen anpassen
+GEN_PHASE_DETAIL,1 km² detail tiles,Tuiles de détail 1 km²,1-km²-Detailkacheln
+GEN_STEP_DETAIL,Writing 1 km² detail tiles,Écriture des tuiles de détail 1 km²,1-km²-Detailkacheln werden geschrieben
+GEN_PHASE_PREVIEW_EXPORT,Preview maps,Cartes d'aperçu,Vorschaukarten
+GEN_STEP_PREVIEW_EXPORT,Exporting preview maps,Export des cartes d'aperçu,Vorschaukarten werden exportiert

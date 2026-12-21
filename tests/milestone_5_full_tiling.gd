@@ -25,25 +25,18 @@ func _run() -> void:
 	var budget := PGTiledGlobalGenerator.new(venus).validate_budget(128, 33)
 	var budget_ok := bool(budget["within_hard_budget"]) and int(budget["sample_edge"]) <= PGTiledGlobalGenerator.MAX_TILE_SAMPLE_EDGE
 
-	# Small end-to-end tiled generation is run twice with different tile sizes.
-	# Identical raw layers prove that absolute-coordinate generation + halos are
-	# independent of where tile boundaries happen to fall.
-	var params := {
-		"seed": 424242,
-		"planet_type": 0,
-		"planet_radius": 100.0,
-		"resolution": Vector2i(128, 64),
-		"global_dimensions": Vector2i(128, 64),
-		"global_cell_area_km2": 1.0,
-		"sea_level": 0.0,
-		"avg_temperature": 15.0,
-		"terrain_scale": 1.0,
-		"erosion_iterations": 3,
-		"erosion_rate": 0.05,
-		"nb_cases_regions": 24.0,
-		"nb_cases_ocean_regions": 32.0,
-		"vram_budget_bytes": 512 * 1024 * 1024,
-	}
+	# Small end-to-end coarse + detail generation run twice with different tile
+	# sizes. Identical layers prove that the detail pass depends only on
+	# absolute coordinates and on the macro simulation, not on tile borders.
+	var params := PGParameterSchema.defaults()
+	params["seed"] = 424242
+	params["planet_type"] = 0
+	params["planet_radius"] = 100.0
+	params["avg_temperature"] = 15.0
+	params["tiled_coarse_factor"] = 2
+	params["tiled_export_preview"] = false
+	params["large_monolithic_lifecycle"] = false
+	params["vram_budget_bytes"] = 512 * 1024 * 1024
 	var first_params := params.duplicate(true); first_params["tile_size"] = 64
 	var second_params := params.duplicate(true); second_params["tile_size"] = 128
 	var root_a := "user://m5_full_test_a"
@@ -61,15 +54,13 @@ func _run() -> void:
 	var generated_ok := bool(report_a.get("ok", false)) and bool(report_b.get("ok", false))
 	var seam_ok := generated_ok
 	if generated_ok:
-		for layer_spec in [
-			["height", 4], ["climate", 8], ["water_mask", 1],
-			["river_flux", 4], ["flow_direction", 1], ["biome_id", 4],
-		]:
-			var layer := str(layer_spec[0]); var bpp := int(layer_spec[1])
-			var reader_a := PGTileWindowReader.new(PGPlanetTileStore.new(root_a), Vector2i(128,64), 64)
-			var reader_b := PGTileWindowReader.new(PGPlanetTileStore.new(root_b), Vector2i(128,64), 128)
-			var data_a := reader_a.read_window(layer,0,Vector2i.ZERO,Vector2i(128,64),bpp)
-			var data_b := reader_b.read_window(layer,0,Vector2i.ZERO,Vector2i(128,64),bpp)
+		var dims := Vector2i(report_a["dimensions"][0], report_a["dimensions"][1])
+		for layer in PGTiledPhaseGpuRunner.LAYERS.keys():
+			var bpp := int(PGTiledPhaseGpuRunner.LAYERS[layer])
+			var reader_a := PGTileWindowReader.new(PGPlanetTileStore.new(root_a), dims, 64)
+			var reader_b := PGTileWindowReader.new(PGPlanetTileStore.new(root_b), dims, 128)
+			var data_a := reader_a.read_window(str(layer),0,Vector2i.ZERO,dims,bpp)
+			var data_b := reader_b.read_window(str(layer),0,Vector2i.ZERO,dims,bpp)
 			seam_ok = seam_ok and data_a == data_b and not data_a.is_empty()
 
 	var cancel_pipeline := PGTiledGlobalSimulationPipeline.new(first_params, "user://m5_cancel_test")
