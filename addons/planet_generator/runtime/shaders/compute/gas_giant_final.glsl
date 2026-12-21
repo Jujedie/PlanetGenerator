@@ -199,7 +199,7 @@ vec2 eddyDisplacement(float lon, float lat, float cell, float amp, uint s) {
             float cl = max(cos(lat_c), PG_MIN_COS_LAT);
             float dx = (mod(lon - lon_c + PG_PI, PG_TAU) - PG_PI) * cl;
             float dy = lat - lat_c;
-            float R = cell * (0.55 + 0.35 * h3);
+            float R = cell * (0.50 + 0.25 * h3);
             float r = length(vec2(dx, dy));
             if (r >= R) continue;
             float e = 1.5 * PROFILE_STEP_DEG * PG_PI / 180.0;
@@ -249,32 +249,55 @@ void main() {
     float bw = radians(65.0) / bc;           // demi-période d'une bande
     float fs = clamp(bc / 8.0, 0.6, 2.2);    // fréquence des volutes
 
-    // === Enroulement autour des vortex ===
-    // Les coordonnées du bruit tournent autour de chaque vortex (sens donné
-    // par le signe de sa circulation) : le marbrage s'enroule autour des
-    // ovales comme un fluide entraîné, au lieu de les traverser.
+    // === Bandes recentrées et écartées autour des vortex ===
+    // Un vortex vit au cœur d'une bande (anticyclone dans une zone, cyclone
+    // dans une ceinture) : près de lui, la latitude des bandes est décalée
+    // pour que le centre de sa bande passe par son centre, puis dilatée pour
+    // que les lignes voisines le contournent au lieu de le traverser.
     float lon_n = lon;
     float lat_n = lat;
+    float g_max = 0.0;
+    float lat_shift = 0.0;
+    vec2 twirl = vec2(0.0);
     for (uint i = 0u; i < params.vortex_count; i++) {
         Vortex vx = vortices[i];
         int kind = int(vx.b.y + 0.5);
-        float sx = kind == VORTEX_WHITE_OVAL ? 2.7 : (kind == VORTEX_BARGE ? 1.9 : 1.05);
-        float sy = kind == VORTEX_WHITE_OVAL ? 1.35 : (kind == VORTEX_BARGE ? 1.25 : 1.0);
-        float ax = vx.a.z * sx;
-        float by = vx.a.w * sy;
-        float dlon = mod(lon_n - vx.a.x + PG_PI, PG_TAU) - PG_PI;
+        float sx = kind == VORTEX_WHITE_OVAL ? 1.9 : (kind == VORTEX_BARGE ? 1.9 : 1.05);
+        float sy = kind == VORTEX_WHITE_OVAL ? 1.05 : (kind == VORTEX_BARGE ? 1.1 : 1.0);
+        float ax = vx.a.z * sx * 1.9;
+        float by = vx.a.w * sy * 1.9;
+        float dlon = mod(lon - vx.a.x + PG_PI, PG_TAU) - PG_PI;
         float dx = dlon * cos_lat / ax;
-        float dy = (lat_n - vx.a.y) / by;
+        float dy = (lat - vx.a.y) / by;
         float r2 = dx * dx + dy * dy;
-        if (r2 > 16.0) continue;
-        float ang = -sign(vx.b.x) * 1.6 * exp(-0.45 * r2);
+        if (r2 > 9.0) continue;
+        // Centre de la bande du vortex (recherche dans le profil non gauchi).
+        float want = vx.b.w > 0.0 ? 1.0 : -1.0;
+        float best = vx.a.y;
+        float best_z = -2.0;
+        for (int k = -10; k <= 10; k++) {
+            float la = vx.a.y + float(k) * 0.1 * bw;
+            float zk = want * profileAt(la).y - 0.05 * abs(float(k));
+            if (zk > best_z) { best_z = zk; best = la; }
+        }
+        float g = exp(-r2);
+        g_max = max(g_max, g);
+        float d_lat = lat - vx.a.y;
+        lat_shift += g * ((best - vx.a.y) - 0.55 * d_lat);
+        // Entraînement de l'écoulement autour du bord : rotation limitée à
+        // un anneau extérieur (l'intérieur est recouvert par le vortex), d'où
+        // des filaments qui s'enroulent sans bras de spirale.
+        float rr = sqrt(r2) * 1.9 / (kind == VORTEX_GREAT_SPOT ? 1.45 : 1.4);
+        float ang = -sign(vx.b.x) * 0.85 * smoothstep(0.55, 0.95, rr) * exp(-pow(max(rr - 0.95, 0.0) / 0.6, 2.0));
+        float tdx = dx * 1.9;
+        float tdy = dy * 1.9;
         float ca = cos(ang);
         float sa = sin(ang);
-        float ndx = ca * dx - sa * dy;
-        float ndy = sa * dx + ca * dy;
-        lon_n += (ndx - dx) * ax / cos_lat;
-        lat_n += (ndy - dy) * by;
+        twirl.x += (ca * tdx - sa * tdy - tdx) * vx.a.z * sx / cos_lat;
+        twirl.y += (sa * tdx + ca * tdy - tdy) * vx.a.w * sy;
     }
+    lon_n = lon + twirl.x;
+    lat_n = clamp(lat + twirl.y + lat_shift, -PG_HALF_PI, PG_HALF_PI);
 
     // Rouleaux de cisaillement à deux échelles.
     {
@@ -288,19 +311,24 @@ void main() {
     // f(p + 4·r), r = fbm(p + 4·q), q = fbm(p) : structure en volutes et
     // filaments typique d'un fluide cisaillé, étirée d'est en ouest.
     vec3 p = zonalNoisePoint(lon_n, lat_n, 1.25) * 2.8 * fs;
+    // Gauchissement dans le plan tangent (est + nord) : un gauchissement
+    // purement horizontal replie le motif en traits verticaux.
+    vec3 east = vec3(-sin(lon_n), cos(lon_n), 0.0);
     vec3 q = vec3(
         fbm(p + vec3(0.0, 0.0, 0.0), 5, 0.5, 2.0, sd + 3100u),
         fbm(p + vec3(5.2, 1.3, 2.8), 5, 0.5, 2.0, sd + 3200u),
         0.0);
+    vec3 Wq = east * (q.x - 0.5) * 2.0 + vec3(0.0, 0.0, 0.7 * (q.y - 0.5) * 2.0);
     vec3 r = vec3(
-        fbm(p + 4.0 * q + vec3(1.7, 9.2, 0.0), 5, 0.5, 2.0, sd + 3300u),
-        fbm(p + 4.0 * q + vec3(8.3, 2.8, 0.0), 5, 0.5, 2.0, sd + 3400u),
+        fbm(p + 2.0 * Wq + vec3(1.7, 9.2, 0.0), 5, 0.5, 2.0, sd + 3300u),
+        fbm(p + 2.0 * Wq + vec3(8.3, 2.8, 0.0), 5, 0.5, 2.0, sd + 3400u),
         0.0);
-    float f = fbm(p + 4.0 * r, 5, 0.5, 2.0, sd + 3500u);
+    vec3 Wr = east * (r.x - 0.5) * 2.0 + vec3(0.0, 0.0, 0.7 * (r.y - 0.5) * 2.0);
+    float f = fbm(p + 2.0 * Wr, 5, 0.5, 2.0, sd + 3500u);
     // Détail fin, lui aussi gauchi (filaments et petits remous).
-    float fine = fbm(zonalNoisePoint(lon_n, lat_n, 0.9) * 11.0 * fs + 3.0 * r, 5, 0.55, 2.0, sd + 3600u);
+    float fine = fbm(zonalNoisePoint(lon_n, lat_n, 0.9) * 11.0 * fs + 1.5 * Wr, 5, 0.55, 2.0, sd + 3600u);
     // Cellules convectives (crêtes) : bouillonnement des limites de bandes.
-    float cells = 1.0 - abs(2.0 * fbm(zonalNoisePoint(lon_n, lat_n, 1.1) * 40.0 * fs + 4.0 * r + 2.0 * q, 4, 0.55, 2.0, sd + 3650u) - 1.0);
+    float cells = 1.0 - abs(2.0 * fbm(zonalNoisePoint(lon_n, lat_n, 1.1) * 40.0 * fs + 2.0 * Wr + 1.0 * Wq, 4, 0.55, 2.0, sd + 3650u) - 1.0);
 
     // === Bandes déformées par l'écoulement ===
     vec4 pr0 = profileAt(lat_n);
@@ -311,13 +339,14 @@ void main() {
         + 0.90 * (f - 0.5) * 2.0 * (0.40 + edge0)
         + 0.15 * (fine - 0.5) * 2.0 * edge0 + 0.05 * (cells - 0.5) * 2.0 * edge0
     );
+    dlat *= 1.0 - 0.92 * g_max;
     float lat_w = clamp(lat_n + dlat, -PG_HALF_PI, PG_HALF_PI);
     float abs_lat_w_deg = abs(degrees(lat_w));
     vec3 axis = zone - belt;
     float axis_len2 = max(dot(axis, axis), 0.004);
     float s_dye = dot(imageLoad(dye_texture, pos).rgb - belt, axis) / axis_len2;
 
-    float wisp_n = fbm(p * 1.6 + 3.0 * r + 1.5 * q, 4, 0.5, 2.0, sd + 3700u);
+    float wisp_n = fbm(p * 1.6 + 1.5 * Wr + 0.8 * Wq, 4, 0.5, 2.0, sd + 3700u);
     float wisp = pow(1.0 - abs(2.0 * wisp_n - 1.0), 10.0);
     float sN = (0.85 * f + 0.15 * fine) * 6.0;
     float fr = fract(sN);
@@ -442,27 +471,34 @@ void main() {
         Vortex vx = vortices[i];
         int kind = int(vx.b.y + 0.5);
         bool anticyclone = vx.b.w > 0.0;
-        float reach = kind == VORTEX_GREAT_SPOT ? 1.45 : (kind == VORTEX_WHITE_OVAL ? 1.9 : 1.6);
-        float sx = kind == VORTEX_WHITE_OVAL ? 2.7 : (kind == VORTEX_BARGE ? 1.9 : 1.05);
-        float sy = kind == VORTEX_WHITE_OVAL ? 1.35 : (kind == VORTEX_BARGE ? 1.25 : 1.0);
+        float reach = kind == VORTEX_GREAT_SPOT ? 1.45 : 1.4;
+        float sx = kind == VORTEX_WHITE_OVAL ? 1.9 : (kind == VORTEX_BARGE ? 1.9 : 1.05);
+        float sy = kind == VORTEX_WHITE_OVAL ? 1.05 : (kind == VORTEX_BARGE ? 1.1 : 1.0);
         float dlon = mod(lon - vx.a.x + PG_PI, PG_TAU) - PG_PI;
         float dx = dlon * cos_lat / (vx.a.z * sx);
         float dy = (lat - vx.a.y) / (vx.a.w * sy);
         float r2 = dx * dx + dy * dy;
         if (r2 > reach * reach * 2.6) continue;
-        float rr = sqrt(r2);
         float ang = atan(dy, dx);
+        float hv = hashFloat(hash3(sd + 7700u, i, 3u)) * PG_TAU;
+        // Forme irrégulière (lobes lents) et œil décentré.
+        float rr = sqrt(r2) * (1.0 + 0.07 * sin(2.0 * ang + hv) + 0.04 * sin(3.0 * ang - 1.7 * hv));
         float outer = smoothstep(0.4, 1.0, rr / reach);
-        // Anneaux ondulés : le champ marbré les déforme, plus fort au bord.
-        float rw = rr + (0.18 * (f - 0.5) + 0.10 * (fine - 0.5)) * (0.6 + 1.6 * outer) * reach
-                 + 0.05 * sin(ang - 3.0 * rr + float(i));
+        // Contour net, à peine ondulé (bruit lent seulement : pas de spirale).
+        float rw = rr + (0.10 * (q.x - 0.5) + 0.05 * (f - 0.5)) * outer * reach;
         float t = rw / reach;
+        // Bord déchiqueté par le marbre (ni ellipse parfaite ni halo flou).
+        float vn = fbm(vec3(dx * 2.2, dy * 2.2, float(i) * 7.1), 4, 0.5, 2.0, sd + 7800u);
+        float t_edge = t + 0.16 * (vn - 0.5) + 0.06 * (fine - 0.5);
         float contrast = mix(1.0, 0.45, cold);
 
+        float aa = 1.3 * (PG_PI / float(h)) / (vx.a.w * sy * reach);
         if (t < 1.15) {
-            float n = kind == VORTEX_GREAT_SPOT ? 7.0 : (kind == VORTEX_WHITE_OVAL ? 5.0 : 3.0);
+            float n = kind == VORTEX_GREAT_SPOT ? 4.0 : (kind == VORTEX_WHITE_OVAL ? 5.0 : 3.0);
             float u = clamp(t, 0.0, 1.0);
-            float band_pos = u * n;
+            vec2 eye_off = 0.12 * vec2(cos(hv), sin(hv));
+            float u_e = clamp(length(vec2(dx, dy) / reach - eye_off * (1.0 - u)), 0.0, 1.0);
+            float band_pos = u_e * n + 1.5 * (vn - 0.5) + 0.5 * (fine - 0.5) * u;
             // Alternance douce d'anneaux (lignes de niveau d'un tourbillon).
             float ring = 0.5 + 0.5 * cos(band_pos * PG_TAU);
             vec3 c;
@@ -472,13 +508,17 @@ void main() {
                 vec3 ring_b = mix(accent * 0.90, vec3(0.62, 0.36, 0.26), jup);
                 c = mix(ring_b, ring_a, ring);
                 c = mix(c, cream, smoothstep(0.08, 0.0, abs(u - 0.5)) * 0.6);
-                c = mix(eye, c, smoothstep(0.12, 0.24, u));
+                c = mix(eye, c, smoothstep(0.12, 0.24, u_e + 0.08 * (fine - 0.5)));
                 c = mix(c, dark_local, smoothstep(0.78, 0.92, u));
             } else if (kind == VORTEX_WHITE_OVAL) {
-                vec3 mauve = mix(with_lum(vec3(0.42, 0.34, 0.42), lb * 0.70), vec3(0.40, 0.31, 0.33), jup);
-                vec3 pink = mix(mix(mauve, cream, 0.55), vec3(0.64, 0.50, 0.46), jup);
-                c = mix(mauve * 0.82, mix(mauve, pink, 0.45 * ring), smoothstep(0.15, 0.40, u));
-                c = mix(c, pink, smoothstep(0.70, 0.90, u));
+                // Ovale : cœur sombre marbré, liseré clair net au bord.
+                vec3 mauve = mix(with_lum(vec3(0.42, 0.34, 0.42), lb * 0.70), vec3(0.38, 0.30, 0.33), jup);
+                vec3 pink = mix(mix(mauve, cream, 0.55), vec3(0.66, 0.53, 0.50), jup);
+                c = mauve * (0.80 + 0.40 * (f - 0.5) + 0.30 * (fine - 0.5) + 0.15 * smoothstep(0.35, 0.65, u_e));
+                float rim_on = smoothstep(0.30, 0.55, fine + 0.3 * (f - 0.5));
+                c = mix(c, pink, smoothstep(0.62, 0.74, u_e + 0.10 * (fine - 0.5)) * (1.0 - smoothstep(0.90, 0.97, u)) * rim_on);
+                c = mix(c, base_color, 0.18);
+                c = mix(c, mix(mauve, pink, 0.4), smoothstep(0.93, 1.0, u));
             } else if (kind == VORTEX_BARGE) {
                 c = mix(mix(M, Z, 0.6), M, smoothstep(0.2, 0.55, u) * ring);
                 c = mix(c, dark_local, smoothstep(0.60, 0.80, u));
@@ -487,15 +527,10 @@ void main() {
                 vec3 hi = anticyclone ? Zp : mix(Bp, Zp, 0.5);
                 c = mix(lo, hi, ring);
             }
-            c *= 1.0 + 0.16 * (f - 0.5) * calm;
-            float weight = 1.0 - smoothstep(0.88, 1.12, t);
+            c *= 1.0 + 0.30 * (f - 0.5) * calm;
+            float weight = 1.0 - smoothstep(1.0 - aa, 1.0 + aa, t_edge);
             if (kind == VORTEX_POLAR) weight *= 0.6;
             base_color = mix(base_color, c, contrast * weight);
-        }
-        // Matière sombre entraînée autour du grand anticyclone.
-        if (kind == VORTEX_GREAT_SPOT && t > 0.85) {
-            float wake = (1.0 - smoothstep(1.0, 1.6, t)) * smoothstep(0.45, 0.60, r.x + 0.4 * (fine - 0.5)) * (1.0 - cold);
-            base_color = mix(base_color, dark_local, wake * 0.80);
         }
         if (kind == VORTEX_GREAT_SPOT && cold > 0.5 && luminance(accent) < 0.6 * luminance(zone)) {
             // Tache sombre : nuages compagnons brillants de méthane sur son
