@@ -38,6 +38,7 @@ var title_label: Label
 var preview_title_label: Label
 var preview_shortcuts_label: Label
 var parameter_title_label: Label
+var advanced_toggle: CheckButton
 var preview_panel: PanelContainer
 var preview_texture: TextureRect
 var preview_empty_label: Label
@@ -75,6 +76,9 @@ var _value_labels: Dictionary = {}
 var _category_buttons: Dictionary = {}
 var _category_bodies: Dictionary = {}
 var _category_panels: Dictionary = {}
+var _parameter_rows: Dictionary = {}
+var _category_allowed_by_type: Dictionary = {}
+var _advanced_mode: bool = false
 var _option_definitions: Dictionary = {}
 var _spinbox_arrows_icon: Texture2D
 var _refresh_icon: Texture2D
@@ -409,6 +413,16 @@ func _build_interface() -> void:
 	parameter_title_label.add_theme_font_size_override("font_size", 22)
 	parameter_title_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(parameter_title_label)
+	advanced_toggle = CheckButton.new()
+	advanced_toggle.name = "AdvancedToggle"
+	advanced_toggle.focus_mode = Control.FOCUS_NONE
+	advanced_toggle.button_pressed = _advanced_mode
+	advanced_toggle.add_theme_color_override("font_color", UI_TEXT)
+	advanced_toggle.add_theme_color_override("font_hover_color", UI_TEXT_BRIGHT)
+	advanced_toggle.add_theme_color_override("font_pressed_color", UI_AMBER)
+	advanced_toggle.add_theme_font_size_override("font_size", 17)
+	advanced_toggle.toggled.connect(set_advanced_mode)
+	root.add_child(advanced_toggle)
 
 	var actions := PanelContainer.new()
 	actions.name = "Actions"
@@ -597,6 +611,8 @@ func _create_parameter(definition: Dictionary) -> void:
 	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_theme_constant_override("separation", 3)
 	body.add_child(row)
+	_parameter_rows[key] = row
+	row.visible = _advanced_mode or not PARAMETER_SCHEMA.is_advanced(key)
 
 	var label := Label.new()
 	label.name = "Label"
@@ -761,6 +777,13 @@ func _layout_interface() -> void:
 	parameters_host.size = Vector2(right_width, body_height)
 	parameter_title_label.position = Vector2(parameters_host.position.x + 14.0, body_top + 8.0)
 	parameter_title_label.size = Vector2(right_width - 28.0, 28.0)
+	if advanced_toggle != null:
+		var toggle_size := advanced_toggle.get_combined_minimum_size()
+		advanced_toggle.size = toggle_size
+		advanced_toggle.position = Vector2(
+			parameters_host.position.x + right_width - toggle_size.x - 10.0,
+			body_top + 4.0
+		)
 	var actions := root.get_node("Actions") as Control
 	actions.position = Vector2(margin, action_top)
 	actions.size = Vector2(viewport_size.x - margin * 2.0, action_height)
@@ -914,6 +937,8 @@ func refresh_translations() -> void:
 	preview_title_label.text = tr("VIEWER_PREVIEW")
 	preview_shortcuts_label.text = tr("PARAMETER_PREVIEW_SHORTCUTS")
 	parameter_title_label.text = tr("PARAMETRES")
+	advanced_toggle.text = tr("ADVANCED_MODE")
+	advanced_toggle.tooltip_text = tr("ADVANCED_MODE_TOOLTIP")
 	preview_empty_label.text = "%s\n%s" % [tr("VIEWER_EMPTY_TITLE"), tr("VIEWER_EMPTY_HINT")]
 	load_preset_button.text = tr("LOAD_PRESET")
 	save_preset_button.text = tr("SAVE_PRESET")
@@ -1015,10 +1040,41 @@ func _refresh_export_preset_items() -> void:
 	set_export_preset(selected_preset)
 
 
+## Affiche ou masque les réglages de détail (« advanced » dans le schéma).
+## Les valeurs masquées gardent leur valeur : presets, modèles et génération
+## les utilisent comme avant.
+func set_advanced_mode(enabled: bool) -> void:
+	_advanced_mode = enabled
+	if advanced_toggle != null and advanced_toggle.button_pressed != enabled:
+		advanced_toggle.set_pressed_no_signal(enabled)
+	for key in _parameter_rows.keys():
+		(_parameter_rows[key] as Control).visible = enabled or not PARAMETER_SCHEMA.is_advanced(str(key))
+	_refresh_category_visibility()
+	call_deferred("_layout_interface")
+
+
+func is_advanced_mode() -> bool:
+	return _advanced_mode
+
+
 func _set_category_visible(category: String, visible: bool) -> void:
-	var panel: PanelContainer = _category_panels.get(category) as PanelContainer
-	if panel != null:
-		panel.visible = visible
+	_category_allowed_by_type[category] = visible
+	_refresh_category_visibility()
+
+
+## Une catégorie est visible si le type de planète l'autorise et si elle
+## contient au moins une ligne affichée.
+func _refresh_category_visibility() -> void:
+	for category in _category_panels.keys():
+		var panel := _category_panels[category] as PanelContainer
+		var body := _category_bodies.get(category) as Control
+		var has_row := false
+		if body != null:
+			for row in body.get_children():
+				if (row as Control).visible:
+					has_row = true
+					break
+		panel.visible = bool(_category_allowed_by_type.get(category, true)) and has_row
 
 
 func _apply_planet_type_ui_state() -> void:
