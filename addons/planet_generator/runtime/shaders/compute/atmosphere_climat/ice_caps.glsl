@@ -1,6 +1,8 @@
 #[compute]
 #version 450
 
+#include "res://addons/planet_generator/runtime/shaders/common/planet_geometry.glslinc"
+
 // ============================================================================
 // SEA-ICE SHADER - Étape 3.4 : banquise et plate-forme de glace
 // ============================================================================
@@ -126,20 +128,8 @@ float fbm(vec3 p, int octaves, float gain, float lacunarity, uint seed_offset) {
 
 
 // ============================================================================
-// GÉOMÉTRIE SPHÉRIQUE (contrat de grille, Lambert équivalente)
+// GÉOMÉTRIE SPHÉRIQUE : shaders/common/planet_geometry.glslinc (contrat de grille)
 // ============================================================================
-
-float sinLatitudeOfRow(float y) {
-    return clamp(1.0 - 2.0 * (y + 0.5) / float(params.height), -1.0, 1.0);
-}
-
-// Vecteur unitaire du centre de la cellule.
-vec3 unitSphere(ivec2 pixel) {
-    float lon = ((float(pixel.x) + 0.5) / float(params.width)) * TAU - PI;
-    float s = sinLatitudeOfRow(float(pixel.y));
-    float c = sqrt(max(1.0 - s * s, 0.0));
-    return vec3(c * cos(lon), s, c * sin(lon));
-}
 
 float radiusKm() {
     return max(params.planet_radius_km, 1.0);
@@ -156,18 +146,13 @@ ivec2 wrappedPixel(ivec2 pixel) {
 // dans la direction `bearing` (0 = est, PI/2 = nord). Le calcul se fait sur
 // la sphère, il reste donc exact près des pôles et à travers eux.
 ivec2 cellAtDistance(ivec2 pixel, float distance_km, float bearing) {
-    float lon = ((float(pixel.x) + 0.5) / float(params.width)) * TAU - PI;
-    float s = sinLatitudeOfRow(float(pixel.y));
-    float c = sqrt(max(1.0 - s * s, 0.0));
-    vec3 n = vec3(c * cos(lon), s, c * sin(lon));
-    vec3 east = vec3(-sin(lon), 0.0, cos(lon));
-    vec3 north = vec3(-s * cos(lon), c, -s * sin(lon));
+    vec3 n = pg_cell_unit_vector(pixel, params.width, params.height);
+    vec3 east = pg_east_at(n);
+    vec3 north = pg_north_at(n);
     float angle = distance_km / radiusKm();
     vec3 v = n * cos(angle) + (east * cos(bearing) + north * sin(bearing)) * sin(angle);
-    float v_lon = atan(v.z, v.x);
-    float x = (v_lon + PI) / TAU * float(params.width) - 0.5;
-    float y = (1.0 - clamp(v.y, -1.0, 1.0)) * 0.5 * float(params.height) - 0.5;
-    return wrappedPixel(ivec2(int(round(x)), int(round(y))));
+    vec2 pos = pg_unit_vector_to_pos(v, params.width, params.height);
+    return wrappedPixel(ivec2(floor(pos)));
 }
 
 bool isLand(ivec2 pixel) {
@@ -291,7 +276,7 @@ void main() {
 
     // --- Variations régionales de la lisière, à échelle physique ---
     // Fréquences en 1/km appliquées à la position sur la sphère (km).
-    vec3 p_km = unitSphere(pixel) * radiusKm();
+    vec3 p_km = pg_cell_sphere_point(pixel, params.width, params.height, radiusKm());
     uint s = params.seed;
     float warp = fbm(p_km / 900.0, 3, 0.5, 2.0, s + 17011u);
     vec3 q = p_km + vec3(warp) * 180.0;

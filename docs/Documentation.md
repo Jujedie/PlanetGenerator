@@ -49,7 +49,7 @@ La génération d'une planète suit un pipeline séquentiel en 5 étapes, chaque
         ↓  (Pétrole + Ressources minières)
 ```
 
-Toutes les cartes sont des textures en **projection équirectangulaire** (seamless sur l'axe X/longitude).
+Toutes les cartes sont des textures en **projection cylindrique équivalente de Lambert** (colonnes linéaires en longitude, lignes linéaires en sin(latitude), pôle Nord en ligne 0), sans couture sur l'axe X/longitude. Chaque cellule couvre exactement 1 km² ; elle s'amincit en est-ouest et s'allonge en nord-sud vers les pôles. Les shaders partagent cette géométrie via `shaders/common/planet_geometry.glslinc`.
 
 ---
 

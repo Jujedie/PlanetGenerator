@@ -1,6 +1,8 @@
 #[compute]
 #version 450
 
+#include "res://addons/planet_generator/runtime/shaders/common/planet_geometry.glslinc"
+
 // ============================================================================
 // CRUST AGE PROPAGATION - Jump Flooding Algorithm (JFA)
 // ============================================================================
@@ -78,18 +80,13 @@ int clampY(int y, int height) {
     return clamp(y, 0, height - 1);
 }
 
-// Calcule la distance² entre deux pixels (avec wrap horizontal)
+// Carré de la corde entre deux cellules sur la sphère unité (contrat de
+// grille). Monotone avec la distance géodésique : le JFA retient donc la
+// dorsale réellement la plus proche, y compris près des pôles et à la couture.
 float distanceSquared(ivec2 p1, ivec2 p2) {
-    float dx = float(p1.x - p2.x);
-    float w = float(params.width);
-    
-    // Wrap-around horizontal (plus court chemin)
-    if (dx > w * 0.5) dx -= w;
-    if (dx < -w * 0.5) dx += w;
-    
-    float dy = float(p1.y - p2.y);
-    
-    return dx * dx + dy * dy;
+    vec3 d = pg_cell_unit_vector(p1, params.width, params.height)
+        - pg_cell_unit_vector(p2, params.width, params.height);
+    return dot(d, d);
 }
 
 // ============================================================================
@@ -123,7 +120,7 @@ void main() {
             result = vec4(
                 float(pixel.x),  // R: seed_x = self
                 float(pixel.y),  // G: seed_y = self
-                0.0,             // B: distance² = 0
+                0.0,             // B: corde² = 0
                 1.0              // A: valide
             );
         } else {

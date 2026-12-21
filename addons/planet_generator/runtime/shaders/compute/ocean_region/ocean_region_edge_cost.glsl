@@ -1,6 +1,8 @@
 #[compute]
 #version 450
 
+#include "res://addons/planet_generator/runtime/shaders/common/planet_geometry.glslinc"
+
 // Precompute the four static ocean traversal costs once. This keeps the exact
 // depth/noise scoring while removing those calculations from every growth pass.
 layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
@@ -66,11 +68,10 @@ float valueNoise3D(vec3 p, uint seedOffset) {
 }
 
 float organicBoundaryNoise(ivec2 pixel, int w, int h) {
-    const float TAU = 6.28318530718;
-    float angle = (float(pixel.x) + 0.5) / float(w) * TAU;
-    float latitude = ((float(pixel.y) + 0.5) / float(h) - 0.5) * 3.14159265359;
+    // Point sur la sphère unité (contrat de grille) : pas d'étirement polaire.
+    vec3 unit_point = pg_cell_unit_vector(pixel, uint(w), uint(h));
     float featureCount = max(float(w) / max(params.mean_spacing_px, 2.0) * 0.50, 1.0);
-    vec3 p = vec3(cos(angle), latitude, sin(angle)) * featureCount;
+    vec3 p = pg_noise_rotate(unit_point) * featureCount;
     float broad = valueNoise3D(p, params.seed + 17011u);
     float detail = valueNoise3D(p * 2.1, params.seed + 29009u);
     return broad * 0.72 + detail * 0.28;

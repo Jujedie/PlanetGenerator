@@ -1,6 +1,8 @@
 #[compute]
 #version 450
 
+#include "res://addons/planet_generator/runtime/shaders/common/planet_geometry.glslinc"
+
 // ============================================================================
 // RESOURCES SHADER - Génération de Gisements de Ressources Minérales
 // ============================================================================
@@ -245,16 +247,6 @@ float ridgeFromNoise(float value) {
     return 1.0 - abs(value * 2.0 - 1.0);
 }
 
-// Coordonnées cylindriques pour seamless horizontal
-vec3 getCylindricalCoords(ivec2 pixel) {
-    float angle = (float(pixel.x) / float(params.width)) * TAU;
-    float cx = cos(angle) * params.cylinder_radius;
-    float cz = sin(angle) * params.cylinder_radius;
-    // CORRIGÉ : facteur PI au lieu de 2.0 pour isotropie du bruit
-    float cy = (float(pixel.y) / float(params.height) - 0.5) * params.cylinder_radius * PI;
-    return vec3(cx, cy, cz);
-}
-
 // ============================================================================
 // FACTEURS GÉOLOGIQUES PAR TYPE DE RESSOURCE
 // ============================================================================
@@ -312,8 +304,8 @@ void main() {
     
     float elevation = geo_data.r;
     
-    // Coordonnées cylindriques
-    vec3 coords = getCylindricalCoords(pixel);
+    // Point sur la sphère pour le bruit 3D (contrat de grille)
+    vec3 coords = pg_cell_sphere_point(pixel, params.width, params.height, params.cylinder_radius);
     float noise_scale = 4.0 / params.cylinder_radius;
     
     // Domain warping commun (calculé une seule fois)

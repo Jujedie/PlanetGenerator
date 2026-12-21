@@ -1,5 +1,7 @@
 #[compute]
 #version 450
+
+#include "res://addons/planet_generator/runtime/shaders/common/planet_geometry.glslinc"
 layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
 layout(set = 0, binding = 0, r32f) uniform readonly image2D height_in;
 layout(set = 0, binding = 1, rg32f) uniform writeonly image2D climate_out;
@@ -24,8 +26,8 @@ float smooth_noise(ivec2 g,int scale,uint channel){
 void main(){
     ivec2 p=ivec2(gl_GlobalInvocationID.xy); if(p.x>=int(params.sample_width)||p.y>=int(params.sample_height))return;
     int gx=wrap_x(params.origin_x+p.x,int(params.global_width)); int gy=clamp(params.origin_y+p.y,0,int(params.global_height)-1); ivec2 g=ivec2(gx,gy);
-    float sin_lat=clamp(1.0-2.0*(float(gy)+0.5)/float(params.global_height),-1.0,1.0);
-    float latitude_factor=abs(sin_lat); int broad=max(int(params.global_width)/30,8);
+    // Latitude réelle normalisée (contrat de grille) : |latitude| / 90°.
+    float latitude_factor=abs(pg_cell_latitude_norm(g,params.global_width,params.global_height)); int broad=max(int(params.global_width)/30,8);
     float moisture=smooth_noise(g,broad,31u), thermal=smooth_noise(g,broad*2,32u); float h=imageLoad(height_in,p).r;
     float temp=params.average_temperature-latitude_factor*52.0-max(h,0.0)*0.0062+(thermal-0.5)*9.0;
     float humidity=clamp(0.18+moisture*0.72-latitude_factor*0.14,0.0,1.0)*clamp(1.0-max(h,0.0)/18000.0,0.35,1.0);

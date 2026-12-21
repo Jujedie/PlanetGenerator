@@ -1,6 +1,8 @@
 #[compute]
 #version 450
 
+#include "res://addons/planet_generator/runtime/shaders/common/planet_geometry.glslinc"
+
 // ============================================================================
 // GAS GIANT FINAL MAP — composition finale après advection fluide
 // ============================================================================
@@ -85,8 +87,8 @@ void main() {
     int h = int(params.height);
     if (pos.x >= w || pos.y >= h) return;
 
-    float v = float(pos.y) / float(h);
-    float lat = (v - 0.5) * 2.0;
+    // Latitude réelle normalisée [-1, 1] (contrat de grille équivalente)
+    float lat = pg_cell_latitude_norm(pos, params.width, params.height);
     float abs_lat = abs(lat);
 
     vec4 dye = imageLoad(dye_texture, pos);

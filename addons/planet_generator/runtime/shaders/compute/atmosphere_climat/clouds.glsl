@@ -1,6 +1,8 @@
 #[compute]
 #version 450
 
+#include "res://addons/planet_generator/runtime/shaders/common/planet_geometry.glslinc"
+
 // ============================================================================
 // CLOUDS SHADER - Génération de Nuages Procéduraux
 // ============================================================================
@@ -105,16 +107,6 @@ float fbm(vec3 p, int octaves, float gain, float lacunarity, uint seed_offset) {
     return value / maxValue;
 }
 
-/// Coordonnées cylindriques pour bruit seamless (wrap horizontal)
-vec3 getCylindricalCoords(ivec2 pixel) {
-    float angle = (float(pixel.x) / float(params.width)) * TAU;
-    float cx = cos(angle) * params.cylinder_radius;
-    float cz = sin(angle) * params.cylinder_radius;
-    // CORRIGÉ : facteur PI au lieu de 2.0 pour isotropie du bruit
-    float cy = (float(pixel.y) / float(params.height) - 0.5) * params.cylinder_radius * PI;
-    return vec3(cx, cy, cz);
-}
-
 // ============================================================================
 // MAIN
 // ============================================================================
@@ -135,7 +127,7 @@ void main() {
     // Coordonnées pour bruit seamless. La fréquence est exprimée dans l'espace
     // de la planète : une exportation plus grande révèle davantage de détail
     // au lieu d'agrandir les mêmes taches cotonneuses.
-    vec3 coords = getCylindricalCoords(pixel);
+    vec3 coords = pg_cell_sphere_point(pixel, params.width, params.height, params.cylinder_radius);
     float resolution_scale = clamp(
         sqrt(max(float(params.width) / 2048.0, float(params.height) / 1024.0)),
         0.82,
@@ -143,12 +135,12 @@ void main() {
     );
     float noise_scale = (9.5 * resolution_scale) / max(params.cylinder_radius, 1.0);
     
-    // Latitude pour variation des nuages
-    float latitude = (float(pixel.y) / float(params.height) - 0.5) * 2.0;
+    // Latitude réelle normalisée [-1, 1] pour la variation des nuages
+    float latitude = pg_cell_latitude_norm(pixel, params.width, params.height);
     float lat = abs(latitude);
 
     // Deux déformations emboîtées donnent aux fronts leurs crochets et leurs
-    // spirales. Toutes les coordonnées restent cylindriques, donc la couture
+    // spirales. Toutes les coordonnées restent sur la sphère, donc la couture
     // longitudinale demeure continue.
     vec3 p = coords * noise_scale;
     vec3 broad_warp = vec3(

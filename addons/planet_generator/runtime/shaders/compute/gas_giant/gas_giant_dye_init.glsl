@@ -1,6 +1,8 @@
 #[compute]
 #version 450
 
+#include "res://addons/planet_generator/runtime/shaders/common/planet_geometry.glslinc"
+
 // ============================================================================
 // GAS GIANT DYE INIT — colorant initial (bandes de couleur) avant advection
 // ============================================================================
@@ -92,12 +94,6 @@ float fbm(vec3 p, int octaves, float persistence, float lacunarity, uint s) {
     return value / max_value;
 }
 
-vec3 getCylindricalCoords(ivec2 pixel, uint w, uint h, float cyl_r) {
-    float angle = float(pixel.x) / float(w) * 2.0 * PI;
-    float y = float(pixel.y) / float(h);
-    return vec3(cos(angle) * cyl_r, y * cyl_r * 2.0, sin(angle) * cyl_r);
-}
-
 // ============================================================================
 // PALETTES (doivent rester identiques à gas_giant_final.glsl)
 // ============================================================================
@@ -132,10 +128,10 @@ void main() {
     int h = int(params.height);
     if (pos.x >= w || pos.y >= h) return;
 
-    float v = float(pos.y) / float(h);
-    float lat = (v - 0.5) * 2.0;
+    // Latitude réelle normalisée [-1, 1] (contrat de grille équivalente)
+    float lat = pg_cell_latitude_norm(pos, params.width, params.height);
 
-    vec3 cyl = getCylindricalCoords(pos, params.width, params.height, params.cylinder_radius);
+    vec3 cyl = pg_cell_sphere_point(pos, params.width, params.height, params.cylinder_radius);
     float base_freq = 1.4 / params.cylinder_radius;
 
     // Une seule famille atmosphérique par planète. La variation de luminosité

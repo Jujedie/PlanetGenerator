@@ -45,11 +45,13 @@ func run(params: Dictionary, w: int, h: int) -> void:
 	var planet_radius_km = maxf(float(params.get("planet_radius", 1737.0)), 1.0)
 	var planet_density = maxf(float(params.get("planet_density", 5.51)), 0.01)
 
-	# Physical pixel scale for the equirectangular projection. Crater radii are
-	# expressed in kilometres, so changing texture resolution only changes how
-	# many pixels represent a crater; it never changes the crater's real size.
+	# Physical cell scale of the Lambert equal-area grid (PGPlanetGridContract).
+	# Crater radii are expressed in kilometres, so changing texture resolution
+	# only changes how many cells represent a crater, never its real size. The
+	# shader derives the planet radius from meters_per_pixel_x (equatorial cell
+	# width); meters_per_pixel_y is the equatorial north-south cell height.
 	var meters_per_pixel_x = (2.0 * PI * planet_radius_km * 1000.0) / float(maxi(w, 1))
-	var meters_per_pixel_y = (PI * planet_radius_km * 1000.0) / float(maxi(h, 1))
+	var meters_per_pixel_y = (2.0 * planet_radius_km * 1000.0) / float(maxi(h, 1))
 
 	# The UI values are physical radii in km. Limit a crater to 25% of the body
 	# radius so invalid project settings cannot create a globe-sized depression.
@@ -170,7 +172,7 @@ func _build_crater_descriptor_bytes(
 	# Three vec4 values per crater (48 bytes):
 	#   A = center_x_px, center_y_px, physical_radius_km, degradation_age
 	#   B = minor/major axis ratio, rotation, rim phase, morphology random
-	#   C = cos(latitude) metric scale, reserved, reserved, reserved
+	#   C = cos(latitude) metric scale, unit vector of the centre (x, y, z)
 	var values = PackedFloat32Array()
 	values.resize(num_craters * 12)
 
@@ -193,12 +195,12 @@ func _build_crater_descriptor_bytes(
 		var h6 = _crater_hash32(h5)
 		var h7 = _crater_hash32(h6)
 
-		# Uniform distribution on a sphere. Uniform Y in an equirectangular map
-		# would over-populate the polar regions by 1/cos(latitude).
+		# Uniform distribution on a sphere. On the equal-area grid contract a
+		# uniform sin(latitude) is a uniform row position (north pole = row 0).
 		var center_x = _crater_rand01(h0) * float(w)
 		var sin_latitude = clampf(_crater_rand01(h1) * 2.0 - 1.0, -0.999999, 0.999999)
 		var latitude = asin(sin_latitude)
-		var center_y = (0.5 - latitude / PI) * float(h)
+		var center_y = (1.0 - sin_latitude) * 0.5 * float(h)
 
 		var size_u = _crater_rand01(h2)
 		var radius_km = pow(lerpf(min_power, max_power, size_u), 1.0 / inverse_exponent)
@@ -226,9 +228,12 @@ func _build_crater_descriptor_bytes(
 		values[base + 6] = rim_phase
 		values[base + 7] = morphology_random
 		values[base + 8] = longitude_scale
-		values[base + 9] = 0.0
-		values[base + 10] = 0.0
-		values[base + 11] = 0.0
+		# Same convention as PGPlanetGridContract.global_cell_to_unit_vector().
+		var longitude = center_x / float(w) * TAU - PI
+		var cos_latitude = cos(latitude)
+		values[base + 9] = cos_latitude * cos(longitude)
+		values[base + 10] = sin_latitude
+		values[base + 11] = cos_latitude * sin(longitude)
 
 	return values.to_byte_array()
 

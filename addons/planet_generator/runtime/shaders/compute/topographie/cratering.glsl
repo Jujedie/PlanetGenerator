@@ -1,11 +1,13 @@
 #[compute]
 #version 450
 
+#include "res://addons/planet_generator/runtime/shaders/common/planet_geometry.glslinc"
+
 // ============================================================================
 // PHYSICAL CRATERING SHADER
 // ============================================================================
 // Crater centres and radii are generated once in physical units by the CPU.
-// The shader evaluates them in an equirectangular metric, so crater size no
+// The shader evaluates them on the unit sphere of the grid contract, so size no
 // longer depends on texture resolution or on the overall map dimensions.
 //
 // Morphology includes:
@@ -44,7 +46,7 @@ struct CraterData {
     vec4 a;
     // B: minor/major axis ratio, rotation, rim phase, morphology random
     vec4 b;
-    // C: cos(latitude) metric scale, reserved, reserved, reserved
+    // C: cos(latitude) metric scale, unit vector of the centre (x, y, z)
     vec4 c;
 };
 
@@ -55,27 +57,19 @@ layout(set = 1, binding = 1, std430) readonly buffer CraterBuffer {
 const float PI = 3.14159265359;
 const float EPSILON = 1e-5;
 
-float wrappedDeltaX(float x, float center_x, float width) {
-    float dx = x - center_x;
-    if (dx > width * 0.5) {
-        dx -= width;
-    } else if (dx < -width * 0.5) {
-        dx += width;
+// Offset (east, north) in metres in the crater's tangent plane, from the
+// shared grid contract (Lambert cylindrical equal-area). Working on the unit
+// sphere keeps craters physically circular at every latitude, including
+// across the poles and the 0/360 seam.
+vec2 physicalOffsetMeters(vec3 p, CraterData crater) {
+    vec3 c = crater.c.yzw;
+    float radius_m = params.meters_per_pixel_x * float(params.width) / PG_TAU;
+    // Far hemisphere: the tangent projection would fold back onto the crater.
+    if (dot(p, c) <= 0.0) {
+        return vec2(1e18);
     }
-    return dx;
-}
-
-// Local tangent-plane metric for the equirectangular projection. The longitude
-// scale shrinks by cos(latitude), which keeps the crater physically circular on
-// the sphere even though it appears horizontally stretched near map poles.
-vec2 physicalOffsetMeters(vec2 pixel, CraterData crater) {
-    float dx_px = wrappedDeltaX(pixel.x, crater.a.x, float(params.width));
-    float dy_px = pixel.y - crater.a.y;
-    float longitude_scale = crater.c.x;
-    return vec2(
-        dx_px * params.meters_per_pixel_x * longitude_scale,
-        dy_px * params.meters_per_pixel_y
-    );
+    vec3 d = p - c;
+    return vec2(dot(d, pg_east_at(c)), dot(d, pg_north_at(c))) * radius_m;
 }
 
 vec2 rotateIntoCraterFrame(vec2 offset_m, float rotation) {
@@ -87,12 +81,12 @@ vec2 rotateIntoCraterFrame(vec2 offset_m, float rotation) {
     );
 }
 
-vec2 craterProfile(vec2 pixel, CraterData crater) {
+vec2 craterProfile(vec3 pixel_point, CraterData crater) {
     float radius_m = max(crater.a.z * 1000.0, 1.0);
     float age = clamp(crater.a.w, 0.0, 1.0);
     float freshness = 1.0 - age;
 
-    vec2 physical_offset = physicalOffsetMeters(pixel, crater);
+    vec2 physical_offset = physicalOffsetMeters(pixel_point, crater);
     float conservative_distance = length(physical_offset);
     if (conservative_distance > radius_m * params.ejecta_extent) {
         return vec2(0.0);
@@ -195,13 +189,13 @@ void main() {
     }
 
     vec4 geo = imageLoad(geo_texture, pixel);
-    vec2 pixel_position = vec2(pixel) + vec2(0.5);
+    vec3 pixel_point = pg_cell_unit_vector(pixel, params.width, params.height);
 
     float total_delta_height = 0.0;
     float exposed_bedrock = 0.0;
 
     for (uint i = 0u; i < params.num_craters; ++i) {
-        vec2 delta = craterProfile(pixel_position, crater_buffer.craters[i]);
+        vec2 delta = craterProfile(pixel_point, crater_buffer.craters[i]);
         total_delta_height += delta.x;
         exposed_bedrock = max(exposed_bedrock, delta.y);
     }

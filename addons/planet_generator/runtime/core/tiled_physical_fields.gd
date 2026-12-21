@@ -38,7 +38,8 @@ static func climate_at(cell: Vector2i, dimensions: Vector2i, seed: int,
 		height_m: float, average_temperature: float) -> Vector2:
 	var c := PGPlanetGridContract.wrapped_global_cell(cell, dimensions)
 	var world := PGPlanetGridContract.global_cell_to_world(c, dimensions)
-	var latitude_factor = abs(sin(world.y))
+	# Latitude réelle normalisée (|latitude| / 90°), comme tiled_climate.glsl.
+	var latitude_factor = absf(world.y) / (PI * 0.5)
 	var broad_scale := maxi(dimensions.x / 30, 8)
 	var moisture := PGAbsoluteFieldSampler.smooth_noise(c, dimensions, seed, broad_scale, 31)
 	var thermal := PGAbsoluteFieldSampler.smooth_noise(c, dimensions, seed, broad_scale * 2, 32)

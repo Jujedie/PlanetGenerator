@@ -1,6 +1,8 @@
 #[compute]
 #version 450
 
+#include "res://addons/planet_generator/runtime/shaders/common/planet_geometry.glslinc"
+
 // Precompute the four static land traversal costs once per administrative
 // phase. Growth then only performs dynamic label/cost relaxation.
 layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
@@ -75,11 +77,10 @@ int clampY(int y, int h) {
 }
 
 vec3 organicNoisePoint(ivec2 pixel, int w, int h) {
-    const float TAU = 6.28318530718;
-    float angle = (float(pixel.x) + 0.5) / float(w) * TAU;
-    float latitude = ((float(pixel.y) + 0.5) / float(h) - 0.5) * 3.14159265359;
+    // Point sur la sphère unité (contrat de grille) : pas d'étirement polaire.
+    vec3 unit_point = pg_cell_unit_vector(pixel, uint(w), uint(h));
     float featureCount = max(float(w) / max(params.mean_spacing_px, 2.0) * 0.42, 1.0);
-    return vec3(cos(angle), latitude, sin(angle)) * featureCount;
+    return pg_noise_rotate(unit_point) * featureCount;
 }
 
 const ivec2 CARDINAL[4] = ivec2[4](

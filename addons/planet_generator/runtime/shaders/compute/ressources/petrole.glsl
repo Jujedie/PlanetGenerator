@@ -1,6 +1,8 @@
 #[compute]
 #version 450
 
+#include "res://addons/planet_generator/runtime/shaders/common/planet_geometry.glslinc"
+
 // ============================================================================
 // OIL SHADER - Génération de Gisements Pétroliers
 // ============================================================================
@@ -144,16 +146,6 @@ vec2 voronoiCellular(vec3 p, uint seed_offset) {
     return vec2(minDist1, minDist2);
 }
 
-// Coordonnées cylindriques pour bruit seamless horizontal
-vec3 getCylindricalCoords(ivec2 pixel) {
-    float angle = (float(pixel.x) / float(params.width)) * TAU;
-    float cx = cos(angle) * params.cylinder_radius;
-    float cz = sin(angle) * params.cylinder_radius;
-    // CORRIGÉ : facteur PI au lieu de 2.0 pour isotropie du bruit
-    float cy = (float(pixel.y) / float(params.height) - 0.5) * params.cylinder_radius * PI;
-    return vec3(cx, cy, cz);
-}
-
 // ============================================================================
 // MAIN
 // ============================================================================
@@ -190,8 +182,8 @@ void main() {
         return;
     }
     
-    // Coordonnées cylindriques pour bruit seamless
-    vec3 coords = getCylindricalCoords(pixel);
+    // Point sur la sphère pour le bruit 3D (contrat de grille)
+    vec3 coords = pg_cell_sphere_point(pixel, params.width, params.height, params.cylinder_radius);
     float noise_scale = 3.0 / params.cylinder_radius;
     
     // === FACTEUR 1 : Bassin sédimentaire ===

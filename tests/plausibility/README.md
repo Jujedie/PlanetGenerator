@@ -34,6 +34,7 @@ Le lot qui corrige un défaut retire donc lui-même son entrée.
 | `polar_ocean` | au plus 1 % des cellules sous le niveau de la mer classées terre | A3 |
 | `temperature_latitude` | décroissance équateur → pôles en latitude réelle, moyenne globale = `avg_temperature` ± 2 °C, profil zonal terrestre | A2, R3 |
 | `hypsometry` | terres au-dessus de 3000 m sur Mountain World, profondeur médiane de l'océan terrestre | R2 |
+| `cell_geometry` | `planet_geometry.glslinc` identique à `PGPlanetGridContract`, aire de chaque cellule = 1 km² à 0,1 %, relief isotrope à 10° et 60° de latitude, couture 0°/360° invisible | A2 |
 | `parameter_sensitivity` | déterminisme sur deux exécutions ; chaque curseur du schéma modifie au moins une couche exportée | A4, Q5 |
 
 Toutes les mesures se font à 752×376 : rayon 150 km et cellules fixes de 100 ha (1 km²). La grille est équivalente (contrat de Lambert) : une part de cellules est une part de surface, et la latitude réelle d'une ligne vient de `PlanetGridContract.global_cell_to_world()`.

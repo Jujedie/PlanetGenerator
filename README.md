@@ -1,7 +1,7 @@
 # Planet Generator
 
 **Planet Generator** is a procedural planet-generation application built with **Godot 4**.  
-It generates global, equirectangular planetary datasets and cartographic maps using a GPU-oriented pipeline, with asynchronous execution so the interface remains responsive during generation.
+It generates global planetary datasets on a Lambert cylindrical equal-area grid and cartographic maps using a GPU-oriented pipeline, with asynchronous execution so the interface remains responsive during generation.
 
 The project currently focuses on the **standalone generator**. Its architecture has been progressively refactored so the simulation, parameter model, project I/O, export system and UI are cleanly separated in preparation for a future reusable **Planet Generator Core / Godot addon**.
 
@@ -32,7 +32,7 @@ For terrestrial worlds, the current pipeline can generate and combine:
 
 Gas giants use a separate atmospheric generation pipeline rather than the terrestrial surface pipeline.
 
-All global maps use an **equirectangular projection** with horizontal longitude wrapping. Recent biome generation also uses periodic selection/border noise so biome territories remain continuous across the `0° / 360°` seam.
+All global maps use a **Lambert cylindrical equal-area projection** (columns linear in longitude, rows linear in sin(latitude), north pole at row 0) with horizontal longitude wrapping. Every cell covers exactly 1 km² (100 ha): the planet radius sets the resolution (width ≈ 5.01 × radius in km), and cells become narrower east-west and taller north-south towards the poles. All compute shaders share this geometry through `addons/planet_generator/runtime/shaders/common/planet_geometry.glslinc`, the GLSL mirror of `PGPlanetGridContract`, and sample their noise in 3D on the sphere, so features are neither stretched near the poles nor cut at the `0° / 360°` seam.
 
 ---
 
@@ -279,7 +279,7 @@ Important data contracts include:
 - disconnected components must not silently share the same administrative component identity;
 - administrative colors/IDs are kept byte-distinct;
 - water administration must cover the generated water surface;
-- the equirectangular seam is treated as a real horizontal neighbor relation.
+- the `0° / 360°` seam is treated as a real horizontal neighbor relation.
 
 ### Rivers
 
@@ -755,7 +755,7 @@ When modifying the generator:
 1. preserve the modular UI architecture;
 2. do not reintroduce old static `master.tscn` controls;
 3. add new user-facing parameters through the parameter schema/model;
-4. preserve horizontal equirectangular wrapping;
+4. preserve horizontal longitude wrapping and the equal-area grid contract (use `planet_geometry.glslinc` for any latitude, distance or slope in a shader);
 5. keep gas-giant and terrestrial contracts distinct;
 6. do not approximate hydrology merely for performance without an intentional design decision;
 7. run the relevant milestone test;

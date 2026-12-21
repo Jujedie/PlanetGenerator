@@ -1,0 +1,239 @@
+// ============================================================================
+// PLANET GEOMETRY - Géométrie sphérique commune à tous les compute shaders
+// ============================================================================
+// Miroir GLSL de PGPlanetGridContract (runtime/core/planet_grid_contract.gd).
+//
+// Projection cylindrique équivalente de Lambert, parallèle standard à
+// l'équateur :
+//   - X est linéaire en longitude, colonne 0 = -180°, cellule centrée ;
+//   - Y est linéaire en sin(latitude), ligne 0 = pôle Nord ;
+//   - vecteur unitaire = (cos(lat) cos(lon), sin(lat), cos(lat) sin(lon)).
+//
+// Chaque cellule couvre la même aire, 4 pi R² / (largeur × hauteur), soit
+// 1 km² (100 ha) avec la résolution dérivée du rayon par le contrat. Près des
+// pôles elle s'allonge : sa largeur est-ouest diminue en cos(lat) et sa hauteur
+// nord-sud augmente en 1 / cos(lat), le produit restant constant.
+//
+// Usage : #include "res://addons/planet_generator/runtime/shaders/common/planet_geometry.glslinc"
+// Toutes les fonctions sont préfixées pg_ pour ne pas entrer en conflit avec
+// les fonctions locales des shaders.
+// ============================================================================
+
+#ifndef PG_PLANET_GEOMETRY_GLSLINC
+#define PG_PLANET_GEOMETRY_GLSLINC
+
+const float PG_PI = 3.14159265358979;
+const float PG_TAU = 6.28318530717959;
+const float PG_HALF_PI = 1.57079632679490;
+
+// cos(latitude) minimal utilisé pour les métriques. Le centre de la première
+// ligne vaut déjà sqrt(2 / hauteur) environ ; ce plancher ne protège que des
+// entrées hors grille.
+const float PG_MIN_COS_LAT = 1e-4;
+
+// --- Coordonnées continues ---------------------------------------------------
+// `pos` est une position continue en cellules : le centre de la cellule (x, y)
+// vaut (x + 0.5, y + 0.5).
+
+float pg_longitude_at(float pos_x, uint w) {
+    return (pos_x / float(w)) * PG_TAU - PG_PI;
+}
+
+float pg_sin_latitude_at(float pos_y, uint h) {
+    return clamp(1.0 - 2.0 * (pos_y / float(h)), -1.0, 1.0);
+}
+
+float pg_latitude_at(float pos_y, uint h) {
+    return asin(pg_sin_latitude_at(pos_y, h));
+}
+
+float pg_cos_latitude_at(float pos_y, uint h) {
+    float s = pg_sin_latitude_at(pos_y, h);
+    return sqrt(max(1.0 - s * s, 0.0));
+}
+
+vec3 pg_unit_vector_at(vec2 pos, uint w, uint h) {
+    float lon = pg_longitude_at(pos.x, w);
+    float s = pg_sin_latitude_at(pos.y, h);
+    float c = sqrt(max(1.0 - s * s, 0.0));
+    return vec3(c * cos(lon), s, c * sin(lon));
+}
+
+// UV [0,1]² (u = longitude, v = 0 au pôle Nord) vers la sphère unité. Un UV
+// uniforme donne un point uniforme sur la sphère (propriété équivalente).
+vec3 pg_uv_to_unit_vector(vec2 uv) {
+    float lon = uv.x * PG_TAU - PG_PI;
+    float s = clamp(1.0 - 2.0 * uv.y, -1.0, 1.0);
+    float c = sqrt(max(1.0 - s * s, 0.0));
+    return vec3(c * cos(lon), s, c * sin(lon));
+}
+
+// Inverse : vecteur (non nécessairement unitaire) vers position continue.
+vec2 pg_unit_vector_to_pos(vec3 v, uint w, uint h) {
+    vec3 n = normalize(v);
+    float lon = atan(n.z, n.x);
+    float u = fract((lon + PG_PI) / PG_TAU);
+    float t = (1.0 - clamp(n.y, -1.0, 1.0)) * 0.5;
+    return vec2(u * float(w), t * float(h));
+}
+
+// --- Centres de cellules -----------------------------------------------------
+
+ivec2 pg_wrap_cell(ivec2 cell, uint w, uint h) {
+    int iw = int(w);
+    return ivec2(((cell.x % iw) + iw) % iw, clamp(cell.y, 0, int(h) - 1));
+}
+
+vec2 pg_cell_center(ivec2 cell, uint w, uint h) {
+    ivec2 c = pg_wrap_cell(cell, w, h);
+    return vec2(c) + vec2(0.5);
+}
+
+float pg_cell_longitude(ivec2 cell, uint w, uint h) {
+    return pg_longitude_at(pg_cell_center(cell, w, h).x, w);
+}
+
+float pg_cell_sin_latitude(ivec2 cell, uint w, uint h) {
+    return pg_sin_latitude_at(pg_cell_center(cell, w, h).y, h);
+}
+
+// Latitude réelle en radians [-pi/2, pi/2], positive au Nord.
+float pg_cell_latitude(ivec2 cell, uint w, uint h) {
+    return asin(pg_cell_sin_latitude(cell, w, h));
+}
+
+// Latitude réelle normalisée [-1, 1] (latitude / 90°), positive au Nord.
+float pg_cell_latitude_norm(ivec2 cell, uint w, uint h) {
+    return pg_cell_latitude(cell, w, h) / PG_HALF_PI;
+}
+
+float pg_cell_cos_latitude(ivec2 cell, uint w, uint h) {
+    float s = pg_cell_sin_latitude(cell, w, h);
+    return sqrt(max(1.0 - s * s, 0.0));
+}
+
+vec3 pg_cell_unit_vector(ivec2 cell, uint w, uint h) {
+    return pg_unit_vector_at(pg_cell_center(cell, w, h), w, h);
+}
+
+// Rotation fixe (axe (0.37, 0.81, 0.45), 0.93 rad) appliquée avant tout
+// échantillonnage de bruit. Les bruits de valeur ou de gradient sur réseau
+// cubique ne sont pas isotropes : sans elle, l'axe des pôles coïncide avec un
+// axe du réseau et le relief serait plus lisse en nord-sud près de l'équateur
+// qu'aux hautes latitudes. Elle ne modifie aucune grandeur géométrique.
+const mat3 PG_NOISE_ROTATION = mat3(
+    0.65313938, 0.48261735, -0.58351473,
+    -0.24046937, 0.86288785, 0.44452114,
+    0.71804138, -0.15001684, 0.67964073
+);
+
+vec3 pg_noise_rotate(vec3 v) {
+    return PG_NOISE_ROTATION * v;
+}
+
+// Point sur une sphère de rayon `radius`, pour l'échantillonnage du bruit 3D
+// (rotation de bruit incluse). Avec radius = largeur / (2 pi), une cellule
+// équatoriale mesure 1 unité en est-ouest, comme l'ancien repère cylindrique :
+// les fréquences de bruit existantes gardent leur échelle à l'équateur, sans
+// étirement aux pôles.
+vec3 pg_cell_sphere_point(ivec2 cell, uint w, uint h, float radius) {
+    return pg_noise_rotate(pg_cell_unit_vector(cell, w, h)) * radius;
+}
+
+// Base tangente locale (est, nord) au point unitaire `n`.
+vec3 pg_east_at(vec3 n) {
+    vec3 e = vec3(-n.z, 0.0, n.x);
+    float len = length(e);
+    return len > 1e-6 ? e / len : vec3(0.0, 0.0, 1.0);
+}
+
+vec3 pg_north_at(vec3 n) {
+    vec3 e = pg_east_at(n);  // (-sin lon, 0, cos lon)
+    float c = sqrt(max(1.0 - n.y * n.y, 0.0));
+    return vec3(-n.y * e.z, c, n.y * e.x);
+}
+
+// --- Métrique physique -------------------------------------------------------
+
+// Aire d'une cellule en km² (identique pour toutes les cellules).
+float pg_cell_area_km2(uint w, uint h, float radius_km) {
+    return 4.0 * PG_PI * radius_km * radius_km / (float(w) * float(h));
+}
+
+// Dimensions physiques d'une cellule en km : x = est-ouest, y = nord-sud.
+// x * y == pg_cell_area_km2 (1 km² avec la résolution du contrat).
+vec2 pg_cell_size_km_at(float pos_y, uint w, uint h, float radius_km) {
+    float c = max(pg_cos_latitude_at(pos_y, h), PG_MIN_COS_LAT);
+    return vec2(
+        PG_TAU * radius_km * c / float(w),
+        2.0 * radius_km / (float(h) * c)
+    );
+}
+
+vec2 pg_cell_size_km(ivec2 cell, uint w, uint h, float radius_km) {
+    return pg_cell_size_km_at(pg_cell_center(cell, w, h).y, w, h, radius_km);
+}
+
+vec2 pg_cell_size_m(ivec2 cell, uint w, uint h, float radius_km) {
+    return pg_cell_size_km(cell, w, h, radius_km) * 1000.0;
+}
+
+// Forme de la cellule sans unité : dimensions (est-ouest, nord-sud) en unités
+// de sqrt(aire de cellule), donc en km avec des cellules de 1 km². Le produit
+// vaut toujours 1 ; à l'équateur (1.2533, 0.7979) pour une grille 2:1.
+vec2 pg_cell_shape_at(float pos_y, uint w, uint h) {
+    float c = max(pg_cos_latitude_at(pos_y, h), PG_MIN_COS_LAT);
+    float k = sqrt(PG_PI * float(h) / float(w));
+    return vec2(k * c, 1.0 / (k * c));
+}
+
+vec2 pg_cell_shape(ivec2 cell, uint w, uint h) {
+    return pg_cell_shape_at(pg_cell_center(cell, w, h).y, w, h);
+}
+
+// Dimensions de la cellule en largeurs de cellule équatoriales (2 pi R / w).
+vec2 pg_cell_size_eq(ivec2 cell, uint w, uint h) {
+    float c = max(pg_cell_cos_latitude(cell, w, h), PG_MIN_COS_LAT);
+    return vec2(c, float(w) / (PG_PI * float(h) * c));
+}
+
+// Décalage en cellules couvrant la même distance physique dans toutes les
+// directions. `offset_eq` est exprimé en largeurs de cellule équatoriales
+// (2 pi R / largeur) : (+x = est, +y = sud, comme les lignes). À l'équateur,
+// un pas nord-sud vaut pi * hauteur / largeur (~1.57) pas est-ouest ; près des
+// pôles les cellules s'allongent et il faut davantage de colonnes.
+vec2 pg_isotropic_offset_f(ivec2 cell, vec2 offset_eq, uint w, uint h) {
+    float c = max(pg_cell_cos_latitude(cell, w, h), PG_MIN_COS_LAT);
+    return vec2(offset_eq.x / c, offset_eq.y * PG_PI * float(h) * c / float(w));
+}
+
+ivec2 pg_isotropic_offset(ivec2 cell, vec2 offset_eq, uint w, uint h) {
+    vec2 o = pg_isotropic_offset_f(cell, offset_eq, w, h);
+    // Plafond : jamais plus d'un demi-tour de longitude.
+    o.x = clamp(o.x, -float(w) * 0.5, float(w) * 0.5);
+    return ivec2(round(o));
+}
+
+// Rayon physique (km) déduit de la grille en supposant des cellules de
+// `cell_area_km2` : utile aux shaders qui ne reçoivent pas le rayon.
+float pg_radius_km_from_grid(uint w, uint h, float cell_area_km2) {
+    return sqrt(cell_area_km2 * float(w) * float(h) / (4.0 * PG_PI));
+}
+
+// Distance géodésique (km) entre deux cellules.
+float pg_cell_distance_km(ivec2 a, ivec2 b, uint w, uint h, float radius_km) {
+    vec3 ua = pg_cell_unit_vector(a, w, h);
+    vec3 ub = pg_cell_unit_vector(b, w, h);
+    // Formule de la corde : précise aussi pour les petites distances.
+    float chord = length(ua - ub);
+    return 2.0 * asin(clamp(chord * 0.5, 0.0, 1.0)) * radius_km;
+}
+
+// Distance (km) entre deux cellules voisines séparées de `offset` (|dx|,|dy| <= 1),
+// évaluée avec les dimensions réelles de la cellule de départ.
+float pg_neighbor_distance_km(ivec2 cell, ivec2 offset, uint w, uint h, float radius_km) {
+    vec2 size = pg_cell_size_km(cell, w, h, radius_km);
+    return length(vec2(offset) * size);
+}
+
+#endif

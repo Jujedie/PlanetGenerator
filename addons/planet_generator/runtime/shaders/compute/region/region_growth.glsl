@@ -1,6 +1,8 @@
 #[compute]
 #version 450
 
+#include "res://addons/planet_generator/runtime/shaders/common/planet_geometry.glslinc"
+
 // Land administrative label relaxation. Static terrain/river/noise traversal
 // costs are precomputed once in region_edge_cost.glsl.
 layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
@@ -46,10 +48,12 @@ float seedShapePenalty(ivec2 pixel, uint regionId, int w, int h) {
     int seedY = int(regionId / uint(w));
     float dx = abs(float(pixel.x - seedX));
     dx = min(dx, float(w) - dx);
+    // Dimensions réelles des cellules à la latitude moyenne, en unités de
+    // sqrt(aire de cellule) : distancePx reste une distance en « cellules »
+    // de 1 km², identique dans toutes les directions.
     float meanY = 0.5 * (float(pixel.y) + float(seedY));
-    float latitude = ((meanY + 0.5) / float(h) - 0.5) * 3.14159265359;
-    dx *= max(cos(latitude), 0.05);
-    float distancePx = length(vec2(dx, float(pixel.y - seedY)));
+    vec2 cellShape = pg_cell_shape_at(meanY + 0.5, uint(w), uint(h));
+    float distancePx = length(vec2(dx, float(pixel.y - seedY)) * cellShape);
     float softRadius = max(params.mean_spacing_px * 1.10, 2.0);
     float excess = max(distancePx - softRadius, 0.0) / softRadius;
     return excess * excess * max(params.cost_flat, 0.25) * 6.0;
