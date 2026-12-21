@@ -2,23 +2,27 @@
 #version 450
 
 // ============================================================================
-// SEA-ICE SHADER - Étape 3.4 : Banquise et glace flottante
+// SEA-ICE SHADER - Étape 3.4 : banquise et plate-forme de glace
 // ============================================================================
-// Génère une concentration de banquise basée sur :
-// - Température locale lissée (climate.R)
-// - Masses de glace déformées à plusieurs échelles
-// - Floes dans la zone marginale et chenaux sombres dans le pack
+// Toute cellule d'eau reste de l'eau ; ce shader décide seulement de son état
+// de surface : eau libre, banquise (concentration continue) ou glace côtière
+// soudée au rivage (glace de rive et plate-forme glaciaire).
 //
-// Cette texture reste strictement maritime : un pixel terrestre est toujours
-// transparent. La neige et le givre terrestres sont calculés séparément par
-// final_map.glsl à partir du climat et du relief.
+// Tout est exprimé en kilomètres et non en pixels : la concentration dépend
+// de la température et de la distance réelle à la côte, et les motifs de bruit
+// ont des tailles physiques (centaines de km pour la lisière, quelques km pour
+// la texture). Une même planète garde donc la même banquise à toute
+// résolution, et aucune « plaque » ne devient visible à l'échelle planétaire.
+//
+// Géométrie : projection cylindrique équivalente de Lambert du contrat de
+// grille (sin(latitude) linéaire en y), cellule d'aire 4πR²/(w·h).
 //
 // Entrées :
-// - climate_texture (R=temperature)
-// - water_colored (A>0 pour les surfaces liquides)
+// - climate_texture (R = température annuelle moyenne, °C)
+// - water_colored (A > 0 pour les surfaces liquides ou gelées)
 //
-// Sorties :
-// - ice_caps_texture : RGBA8 (couleur de banquise, alpha=concentration)
+// Sortie :
+// - ice_caps_texture : RGBA8 (couleur de la glace, A = concentration 0..1)
 // ============================================================================
 
 layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
@@ -35,12 +39,15 @@ layout(set = 1, binding = 0, std140) uniform IceParams {
     uint seed;
     uint width;
     uint height;
-    float ice_probability;  // Probabilité de glace si conditions remplies (0.9 par défaut)
+    float ice_probability;  // Réglage de l'étendue (0.9 = référence)
     uint atmosphere_type;
-    float sea_level;        // Niveau de la mer (m) - seul critère fiable pour eau
-    float padding2;
+    float sea_level;        // Niveau de la mer (m)
+    float planet_radius_km; // Rayon planétaire (km)
     float padding3;
 } params;
+
+const float PI = 3.14159265359;
+const float TAU = 6.28318530718;
 
 // ============================================================================
 // FONCTIONS UTILITAIRES - Hash déterministe
@@ -117,19 +124,25 @@ float fbm(vec3 p, int octaves, float gain, float lacunarity, uint seed_offset) {
     return value / maxValue;
 }
 
-// Conversion coordonnées cylindriques
-vec3 getCylindricalCoords(ivec2 pixel, uint w, uint h) {
-    float PI = 3.14159265359;
-    float TAU = 6.28318530718;
-    float cylinder_radius = float(w) / TAU;
-    
-    float angle = (float(pixel.x) / float(w)) * TAU;
-    float cx = cos(angle) * cylinder_radius;
-    float cz = sin(angle) * cylinder_radius;
-    // CORRIGÉ : facteur PI au lieu de 2.0 pour isotropie du bruit
-    float cy = (float(pixel.y) / float(h) - 0.5) * cylinder_radius * PI;
-    
-    return vec3(cx, cy, cz);
+
+// ============================================================================
+// GÉOMÉTRIE SPHÉRIQUE (contrat de grille, Lambert équivalente)
+// ============================================================================
+
+float sinLatitudeOfRow(float y) {
+    return clamp(1.0 - 2.0 * (y + 0.5) / float(params.height), -1.0, 1.0);
+}
+
+// Vecteur unitaire du centre de la cellule.
+vec3 unitSphere(ivec2 pixel) {
+    float lon = ((float(pixel.x) + 0.5) / float(params.width)) * TAU - PI;
+    float s = sinLatitudeOfRow(float(pixel.y));
+    float c = sqrt(max(1.0 - s * s, 0.0));
+    return vec3(c * cos(lon), s, c * sin(lon));
+}
+
+float radiusKm() {
+    return max(params.planet_radius_km, 1.0);
 }
 
 ivec2 wrappedPixel(ivec2 pixel) {
@@ -139,85 +152,107 @@ ivec2 wrappedPixel(ivec2 pixel) {
     return ivec2(wrapped_x, clamp(pixel.y, 0, h - 1));
 }
 
-// Le champ climatique contient volontairement des variations régionales.
-// Une petite convolution en croix empêche cependant un pixel chaud/froid
-// isolé de découper la lisière de la banquise en confettis. Le voisinage reste
-// fin en pixels, comme avant f37ffbb, afin qu'un export 4K/8K révèle davantage
-// de détail au lieu de fusionner la glace en grands blocs.
-float smoothedTemperature(ivec2 pixel) {
-    float center = imageLoad(climate_texture, wrappedPixel(pixel)).r;
-    float north = imageLoad(climate_texture, wrappedPixel(pixel + ivec2(0, -1))).r;
-    float south = imageLoad(climate_texture, wrappedPixel(pixel + ivec2(0, 1))).r;
-    float west = imageLoad(climate_texture, wrappedPixel(pixel + ivec2(-1, 0))).r;
-    float east = imageLoad(climate_texture, wrappedPixel(pixel + ivec2(1, 0))).r;
-    return center * 0.50 + (north + south + west + east) * 0.125;
+// Cellule atteinte en parcourant `distance_km` le long d'un grand cercle,
+// dans la direction `bearing` (0 = est, PI/2 = nord). Le calcul se fait sur
+// la sphère, il reste donc exact près des pôles et à travers eux.
+ivec2 cellAtDistance(ivec2 pixel, float distance_km, float bearing) {
+    float lon = ((float(pixel.x) + 0.5) / float(params.width)) * TAU - PI;
+    float s = sinLatitudeOfRow(float(pixel.y));
+    float c = sqrt(max(1.0 - s * s, 0.0));
+    vec3 n = vec3(c * cos(lon), s, c * sin(lon));
+    vec3 east = vec3(-sin(lon), 0.0, cos(lon));
+    vec3 north = vec3(-s * cos(lon), c, -s * sin(lon));
+    float angle = distance_km / radiusKm();
+    vec3 v = n * cos(angle) + (east * cos(bearing) + north * sin(bearing)) * sin(angle);
+    float v_lon = atan(v.z, v.x);
+    float x = (v_lon + PI) / TAU * float(params.width) - 0.5;
+    float y = (1.0 - clamp(v.y, -1.0, 1.0)) * 0.5 * float(params.height) - 0.5;
+    return wrappedPixel(ivec2(int(round(x)), int(round(y))));
 }
 
-// Fraction de terre dans un voisinage 5x5. Dans les mers froides, une faible
-// bonification stabilise la glace côtière sans créer de calotte continentale.
-float coastalProximity(ivec2 pixel) {
-    float land_samples = 0.0;
-    float sample_count = 0.0;
-    for (int oy = -2; oy <= 2; oy += 2) {
-        for (int ox = -2; ox <= 2; ox += 2) {
-            if (ox == 0 && oy == 0) {
-                continue;
+bool isLand(ivec2 pixel) {
+    return imageLoad(water_colored, pixel).a <= 0.0;
+}
+
+// Température lissée sur un disque d'environ 25 km : enlève le bruit d'une
+// seule cellule sans dépendre de la résolution.
+float smoothedTemperature(ivec2 pixel) {
+    float sum = imageLoad(climate_texture, pixel).r * 2.0;
+    float weight = 2.0;
+    for (int i = 0; i < 6; i++) {
+        float a = float(i) * (TAU / 6.0);
+        sum += imageLoad(climate_texture, cellAtDistance(pixel, 25.0, a)).r;
+        weight += 1.0;
+    }
+    return sum / weight;
+}
+
+// Distance approximative à la côte la plus proche (km), par anneaux
+// d'échantillonnage à rayons physiques. Au-delà du dernier anneau, la côte est
+// considérée lointaine.
+const int RING_COUNT = 5;
+const float RING_KM[5] = float[5](6.0, 18.0, 45.0, 110.0, 260.0);
+const int DIRECTIONS = 12;
+
+float coastDistanceKm(ivec2 pixel, out float land_fraction_near) {
+    land_fraction_near = 0.0;
+    for (int r = 0; r < RING_COUNT; r++) {
+        float hits = 0.0;
+        for (int d = 0; d < DIRECTIONS; d++) {
+            float a = (float(d) + 0.5 * float(r & 1)) * (TAU / float(DIRECTIONS));
+            if (isLand(cellAtDistance(pixel, RING_KM[r], a))) {
+                hits += 1.0;
             }
-            vec4 water = imageLoad(water_colored, wrappedPixel(pixel + ivec2(ox, oy)));
-            land_samples += water.a <= 0.0 ? 1.0 : 0.0;
-            sample_count += 1.0;
+        }
+        if (hits > 0.0) {
+            land_fraction_near = hits / float(DIRECTIONS);
+            float inner = r == 0 ? 0.0 : RING_KM[r - 1];
+            // Plus la côte occupe l'anneau, plus elle est proche de son bord
+            // intérieur.
+            return mix(RING_KM[r], inner, clamp(land_fraction_near * 2.0, 0.0, 1.0));
         }
     }
-    return land_samples / max(sample_count, 1.0);
+    return 1.0e6;
 }
 
-// La substance gelée et son point de transition dépendent du type de monde.
-// Les mers volcaniques sont du magma : elles ne produisent jamais de banquise.
-float localColdness(float temperature) {
-    if (params.atmosphere_type == 1u) {
-        return 1.0 - smoothstep(-55.0, -38.0, temperature); // condensats toxiques
-    }
-    if (params.atmosphere_type == 2u) {
-        return 0.0;
-    }
-    if (params.atmosphere_type == 3u) {
-        return 1.0 - smoothstep(-155.0, -112.0, temperature); // glace de piège froid
-    }
-    if (params.atmosphere_type == 5u) {
-        float water_frost = 1.0 - smoothstep(-58.0, -38.0, temperature);
-        float carbon_frost = 1.0 - smoothstep(-105.0, -78.0, temperature);
-        return max(water_frost * 0.72, carbon_frost);
-    }
-    // Conserver la courbe Terran/morte du commit précédent. La transition
-    // progressive jusqu'à -11 °C empêche toute la zone froide admissible de
-    // devenir instantanément un pack compact.
-    return 1.0 - smoothstep(-11.0, 0.5, temperature);
+// ============================================================================
+// PHYSIQUE SIMPLIFIÉE DE LA BANQUISE
+// ============================================================================
+// Le champ climatique est une température annuelle moyenne de l'air. Sur
+// Terre, la lisière de la banquise d'hiver suit à peu près l'isotherme annuelle
+// de -1 à -2 °C et la banquise pérenne compacte apparaît vers -12 à -15 °C.
+
+// Températures (°C) d'apparition et de banquise compacte selon le monde.
+// Les mers volcaniques sont du magma : elles ne gèlent jamais en banquise.
+vec2 freezeRange() {
+    if (params.atmosphere_type == 1u) return vec2(-38.0, -55.0); // condensats toxiques
+    if (params.atmosphere_type == 3u) return vec2(-112.0, -155.0);
+    if (params.atmosphere_type == 5u) return vec2(-38.0, -60.0);
+    return vec2(-2.0, -11.0); // eau Terran ou monde mort
 }
 
-void seaIcePalette(
-    out vec3 young_ice,
-    out vec3 old_ice,
-    out vec3 fracture_color
-) {
-    young_ice = vec3(0.42, 0.59, 0.65);
-    old_ice = vec3(0.88, 0.92, 0.91);
-    fracture_color = vec3(0.30, 0.46, 0.54);
+void seaIcePalette(out vec3 young_ice, out vec3 old_ice, out vec3 shelf_ice) {
+    // Blanc et bleu glacier : glace jeune plus grise et translucide, banquise
+    // pluriannuelle blanc bleuté, plate-forme glaciaire presque blanche.
+    young_ice = vec3(0.66, 0.78, 0.84);
+    old_ice = vec3(0.82, 0.89, 0.94);
+    shelf_ice = vec3(0.93, 0.96, 0.98);
     if (params.atmosphere_type == 1u) {
-        young_ice = vec3(0.48, 0.61, 0.42);
-        old_ice = vec3(0.80, 0.87, 0.72);
-        fracture_color = vec3(0.27, 0.38, 0.20);
+        young_ice = vec3(0.60, 0.70, 0.55);
+        old_ice = vec3(0.80, 0.87, 0.74);
+        shelf_ice = vec3(0.86, 0.91, 0.80);
     } else if (params.atmosphere_type == 3u) {
-        young_ice = vec3(0.49, 0.61, 0.67);
-        old_ice = vec3(0.79, 0.86, 0.89);
-        fracture_color = vec3(0.30, 0.39, 0.44);
+        young_ice = vec3(0.62, 0.71, 0.76);
+        old_ice = vec3(0.80, 0.86, 0.89);
+        shelf_ice = vec3(0.87, 0.91, 0.93);
     } else if (params.atmosphere_type == 4u) {
-        young_ice = vec3(0.44, 0.50, 0.47);
-        old_ice = vec3(0.75, 0.78, 0.71);
-        fracture_color = vec3(0.27, 0.31, 0.28);
+        young_ice = vec3(0.56, 0.61, 0.58);
+        old_ice = vec3(0.75, 0.78, 0.73);
+        shelf_ice = vec3(0.82, 0.84, 0.80);
     } else if (params.atmosphere_type == 5u) {
-        young_ice = vec3(0.57, 0.59, 0.58);
+        young_ice = vec3(0.66, 0.67, 0.66);
         old_ice = vec3(0.84, 0.85, 0.84);
-        fracture_color = vec3(0.38, 0.34, 0.32);
+        shelf_ice = vec3(0.90, 0.90, 0.89);
     }
 }
 
@@ -227,163 +262,99 @@ void seaIcePalette(
 
 void main() {
     ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
-    
     if (pixel.x >= int(params.width) || pixel.y >= int(params.height)) {
         return;
     }
-    
-    // Couleurs de sortie
-    vec4 no_ice_color = vec4(0.0, 0.0, 0.0, 0.0); // Transparent = pas de glace
-    
-    // Un masque de banquise ne doit jamais déborder sur la terre. Ce test est
-    // volontairement effectué avant toute logique climatique ou bruitée.
-    vec4 water = imageLoad(water_colored, pixel);
-    if (water.a <= 0.0) {
-        imageStore(ice_caps_texture, pixel, no_ice_color);
+
+    const vec4 NO_ICE = vec4(0.0);
+
+    // La banquise ne déborde jamais sur la terre.
+    if (isLand(pixel) || params.atmosphere_type == 2u) {
+        imageStore(ice_caps_texture, pixel, NO_ICE);
         return;
     }
 
-    // Lisser le champ thermique avant la décision de gel.
-    float temperature = smoothedTemperature(pixel);
-    
     float probability = clamp(params.ice_probability, 0.0, 1.0);
-    float coldness = localColdness(temperature);
-    if (probability <= 0.001 || coldness <= 0.001) {
-        imageStore(ice_caps_texture, pixel, no_ice_color);
-        return;
-    }
-    
-    // === FBM Noise pour variations naturelles ===
-    vec3 coords = getCylindricalCoords(pixel, params.width, params.height);
-    float cylinder_radius = float(params.width) / 6.28318530718;
-    
-    vec3 domain = coords / max(cylinder_radius, 1.0);
-    float signed_latitude = ((float(pixel.y) + 0.5) / float(params.height) - 0.5) * 2.0;
-    float absolute_latitude = abs(signed_latitude);
-
-    // La zone marginale reste morcelée, mais la banquise doit se souder en
-    // allant vers le pôle. La température garde le dernier mot : ce gradient
-    // ne crée jamais de glace dans une mer polaire localement trop chaude.
-    float polar_compaction = smoothstep(0.54, 0.96, absolute_latitude) * coldness;
-
-    // La taille des floes doit diminuer lorsque la carte gagne des pixels.
-    // 752x376 est la résolution d'aperçu de référence ; au-delà, la fréquence
-    // augmente avec la racine de l'échelle pour ajouter du détail sans faire
-    // disparaître la structure climatique générale de la calotte.
-    float resolution_ratio = max(
-        float(params.width) / 752.0,
-        float(params.height) / 376.0
-    );
-    float detail_scale = resolution_ratio < 1.0
-        ? resolution_ratio * 0.88
-        : sqrt(resolution_ratio);
-    detail_scale = clamp(detail_scale, 0.35, 3.25);
-
-    // Domain warping : les deux champs très larges déforment la lisière sans
-    // casser la continuité horizontale de la projection cylindrique.
-    float warp_x = fbm(domain * 1.35, 3, 0.55, 2.03, params.seed + 17011u);
-    float warp_z = fbm(domain * 1.35, 3, 0.55, 2.03, params.seed + 29021u);
-    vec3 warped = domain + vec3(warp_x * 0.30, warp_z * 0.12, warp_z * 0.30);
-
-    float macro_noise = fbm(warped * 3.6, 5, 0.55, 2.02, params.seed + 99991u);
-    float floe_noise = fbm(warped * (20.0 * detail_scale), 4, 0.56, 2.05, params.seed + 130003u);
-    float micro_floe_noise = fbm(
-        warped * (42.0 * detail_scale),
-        3,
-        0.54,
-        2.08,
-        params.seed + 150007u
-    );
-    float surface_noise = fbm(warped * (52.0 * detail_scale), 3, 0.52, 2.10, params.seed + 170003u);
-    float lead_noise = fbm(
-        warped * (22.0 * detail_scale) + vec3(floe_noise * 0.22),
-        4,
-        0.56,
-        2.03,
-        params.seed + 210011u
-    );
-    float polynya_noise = fbm(
-        warped * (12.0 * detail_scale) + vec3(macro_noise * 0.16),
-        4,
-        0.55,
-        2.05,
-        params.seed + 260003u
-    );
-
-    // La banquise dépend de la température de l'eau ; la proximité des
-    // côtes aide seulement sa stabilisation et ne peut créer de glace terrestre.
-    float coast_boost = coastalProximity(pixel) * coldness * 0.09;
-    float formation = coldness
-        + macro_noise * 0.20
-        + floe_noise * 0.050
-        + micro_floe_noise * 0.025
-        + polar_compaction * 0.13
-        + coast_boost;
-    // Une réponse en S conserve une calotte pleine au réglage nominal, tout en
-    // empêchant les faibles probabilités de profiter presque autant du cœur
-    // polaire compact. Le contrôle redevient visuellement progressif.
-    float probability_response = smoothstep(0.18, 0.90, probability);
-    float formation_threshold = mix(0.90, 0.28, probability_response);
-    float coverage = smoothstep(
-        formation_threshold - 0.22,
-        formation_threshold + 0.20,
-        formation
-    );
-
-    // La marge devient un archipel de petits floes. Un second champ plus fin
-    // brise les gros polygones sans réduire la concentration du cœur polaire.
-    float marginal_zone = 1.0 - smoothstep(0.30, 0.78, polar_compaction);
-    float floe_structure = floe_noise * mix(0.86, 0.62, polar_compaction)
-        + micro_floe_noise * mix(0.34, 0.10, polar_compaction);
-    float floe_mask = smoothstep(-0.18, 0.15, floe_structure + coverage * 0.42);
-    float core_lock = max(
-        smoothstep(0.58, 0.88, coverage),
-        smoothstep(0.44, 0.90, polar_compaction)
-    );
-    float pack_variation = clamp(
-        0.74 + floe_noise * 0.10 + micro_floe_noise * 0.08 + surface_noise * 0.05,
-        0.50,
-        0.95
-    );
-    float concentration = coverage * mix(floe_mask * 0.82, pack_variation, core_lock);
-    // 0.9 est la valeur de référence historique : son rendu reste inchangé.
-    // En dessous, le paramètre contrôle aussi la concentration du pack au
-    // lieu de ne déplacer que sa lisière, ce qui le rend visuellement effectif.
-    concentration *= pow(clamp(probability / 0.9, 0.0, 1.0), 1.55);
-    float lead_ridge = 1.0 - smoothstep(0.040, 0.185, abs(lead_noise + surface_noise * 0.055));
-    float polynya_ridge = 1.0 - smoothstep(0.018, 0.090, abs(polynya_noise - 0.08));
-    float lead_strength = lead_ridge
-        * mix(0.86, 0.62, coldness)
-        * smoothstep(0.16, 0.72, coverage)
-        * mix(0.20, 1.0, marginal_zone);
-    float polynya_strength = polynya_ridge
-        * mix(0.78, 0.48, coldness)
-        * smoothstep(0.32, 0.88, coverage)
-        * mix(0.12, 1.0, marginal_zone);
-    concentration *= (1.0 - lead_strength) * (1.0 - polynya_strength);
-
-    if (concentration <= 0.10) {
-        imageStore(ice_caps_texture, pixel, no_ice_color);
+    if (probability <= 0.001) {
+        imageStore(ice_caps_texture, pixel, NO_ICE);
         return;
     }
 
-    // Alpha = concentration réelle. Le shader de carte finale peut ainsi
-    // afficher des bords translucides et des chenaux au lieu d'un masque dur.
-    float ice_alpha = smoothstep(0.10, 0.90, concentration);
-    ice_alpha *= mix(0.52, 0.92, clamp(coldness * 0.50 + concentration * 0.50, 0.0, 1.0));
-    if (ice_alpha < 0.025) {
-        imageStore(ice_caps_texture, pixel, no_ice_color);
+    vec2 range = freezeRange();
+    float temperature = smoothedTemperature(pixel);
+    // Coupe rapide : mer nettement trop chaude pour toute glace, même avec la
+    // marge des variations régionales et du réglage d'étendue.
+    if (temperature > range.x + 9.0) {
+        imageStore(ice_caps_texture, pixel, NO_ICE);
+        return;
+    }
+
+    // --- Variations régionales de la lisière, à échelle physique ---
+    // Fréquences en 1/km appliquées à la position sur la sphère (km).
+    vec3 p_km = unitSphere(pixel) * radiusKm();
+    uint s = params.seed;
+    float warp = fbm(p_km / 900.0, 3, 0.5, 2.0, s + 17011u);
+    vec3 q = p_km + vec3(warp) * 180.0;
+    float regional = fbm(q / 420.0, 4, 0.5, 2.0, s + 99991u);   // lobes ~400 km
+    float local_var = fbm(q / 70.0, 3, 0.5, 2.0, s + 130003u);  // ~70 km
+
+    // Réglage d'étendue : 0.9 (défaut) ne déplace rien, 1.0 étend la glace
+    // d'environ 2 °C, 0.5 la recule d'environ 8 °C.
+    float extent_shift = (probability - 0.9) * 20.0;
+    float effective_temperature = temperature
+        - extent_shift
+        + regional * 2.5
+        + local_var * 0.8;
+
+    // Concentration thermique continue entre la lisière et le pack compact.
+    float thermal = 1.0 - smoothstep(range.y, range.x, effective_temperature);
+
+    // --- Effet de la côte (km) ---
+    float land_near;
+    float coast_km = coastDistanceKm(pixel, land_near);
+    // Glace de rive soudée à la côte : renforce la concentration dans les
+    // 50 à 100 premiers kilomètres des mers déjà froides.
+    float fast_ice = exp(-coast_km / 60.0) * smoothstep(0.05, 0.45, thermal);
+    // Plate-forme glaciaire : prolongement flottant d'une calotte continentale,
+    // seulement le long de côtes très froides.
+    float shelf_cold = 1.0 - smoothstep(range.y - 6.0, range.y + 2.0, temperature);
+    float shelf = shelf_cold * (1.0 - smoothstep(20.0, 90.0, coast_km));
+
+    float concentration = clamp(thermal + fast_ice * 0.35, 0.0, 1.0);
+    concentration = max(concentration, shelf);
+    // Sous le réglage de référence, la concentration elle-même diminue aussi.
+    concentration *= clamp(probability / 0.9, 0.0, 1.0);
+
+    // --- Texture fine à échelle kilométrique (chenaux, glace jeune) ---
+    // Les chenaux mesurent quelques km : ils n'apparaissent qu'aux résolutions
+    // où une cellule est plus petite qu'eux, jamais comme un motif global.
+    float leads_noise = fbm(q / 12.0, 3, 0.5, 2.0, s + 210011u);
+    float lead = 1.0 - smoothstep(0.02, 0.09, abs(leads_noise));
+    float pack_interior = smoothstep(0.55, 0.95, concentration) * (1.0 - shelf);
+    concentration *= 1.0 - lead * 0.22 * pack_interior;
+
+    // Zone marginale : glace morcelée en plaques d'une vingtaine de km au plus.
+    // L'échelle physique garantit qu'elle reste un détail local.
+    float marginal = smoothstep(0.05, 0.35, concentration)
+        * (1.0 - smoothstep(0.55, 0.85, concentration))
+        * (1.0 - shelf);
+    float floes = fbm(q / 22.0, 3, 0.55, 2.0, s + 150007u);
+    float floe_mask = smoothstep(-0.12, 0.18, floes + (concentration - 0.45) * 0.8);
+    concentration *= mix(1.0, floe_mask, marginal);
+
+    if (concentration < 0.03) {
+        imageStore(ice_caps_texture, pixel, NO_ICE);
         return;
     }
 
     vec3 young_ice;
-    vec3 pack_ice;
-    vec3 fracture_color;
-    seaIcePalette(young_ice, pack_ice, fracture_color);
-    float ice_age = clamp(coldness * 0.56 + concentration * 0.32 + surface_noise * 0.08, 0.0, 1.0);
-    float albedo_texture = 0.86 + (surface_noise * 0.5 + 0.5) * 0.15;
-    vec3 ice_color = mix(young_ice, pack_ice, ice_age) * albedo_texture;
-    ice_color = mix(ice_color, fracture_color, lead_ridge * 0.26 + polynya_ridge * 0.18);
-    ice_color = clamp(ice_color, 0.0, 1.0);
-    imageStore(ice_caps_texture, pixel, vec4(ice_color, ice_alpha));
+    vec3 old_ice;
+    vec3 shelf_ice;
+    seaIcePalette(young_ice, old_ice, shelf_ice);
+    float surface = fbm(q / 5.0, 2, 0.5, 2.0, s + 170003u);
+    float age = clamp(thermal * 0.85 + surface * 0.08, 0.0, 1.0);
+    vec3 color = mix(young_ice, old_ice, age);
+    color = mix(color, shelf_ice, shelf);
+    color *= 0.97 + surface * 0.03;
+    imageStore(ice_caps_texture, pixel, vec4(clamp(color, 0.0, 1.0), clamp(concentration, 0.0, 1.0)));
 }

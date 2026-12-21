@@ -30,14 +30,16 @@ func run(params: Dictionary, w: int, h: int) -> void:
 	var seed_val = int(params.get("seed", 12345))
 	var ice_probability = float(params.get("ice_probability", 0.9))
 	var sea_level = float(params.get("sea_level", 0.0))
+	# Le shader travaille en kilomètres : il lui faut le rayon réel.
+	var planet_radius_km = maxf(float(params.get("planet_radius", 150.0)), 1.0)
 	
-	_dispatch_ice_caps(w, h, groups_x, groups_y, seed_val, ice_probability, atmosphere_type, sea_level)
+	_dispatch_ice_caps(w, h, groups_x, groups_y, seed_val, ice_probability, atmosphere_type, sea_level, planet_radius_km)
 	
 	print("[Orchestrator] ✅ Phase 3.5 : Banquise terminée")
 
 
 ## Dispatch le shader de banquise
-func _dispatch_ice_caps(w: int, h: int, groups_x: int, groups_y: int, seed_val: int, ice_probability: float, atmosphere_type: int, sea_level: float) -> void:
+func _dispatch_ice_caps(w: int, h: int, groups_x: int, groups_y: int, seed_val: int, ice_probability: float, atmosphere_type: int, sea_level: float, planet_radius_km: float) -> void:
 	if not ctx.gpu.shaders.has("ice_caps") or not ctx.gpu.shaders["ice_caps"].is_valid():
 		push_warning("[Orchestrator] ⚠️ ice_caps shader non disponible")
 		return
@@ -67,7 +69,8 @@ func _dispatch_ice_caps(w: int, h: int, groups_x: int, groups_y: int, seed_val: 
 	# float ice_probability (4 bytes)
 	# uint atmosphere_type (4 bytes)
 	# float sea_level (4 bytes)
-	# padding (8 bytes)
+	# float planet_radius_km (4 bytes)
+	# padding (4 bytes)
 	
 	var buffer_bytes = PackedByteArray()
 	buffer_bytes.resize(32)
@@ -78,7 +81,7 @@ func _dispatch_ice_caps(w: int, h: int, groups_x: int, groups_y: int, seed_val: 
 	buffer_bytes.encode_float(12, ice_probability)
 	buffer_bytes.encode_u32(16, atmosphere_type)
 	buffer_bytes.encode_float(20, sea_level)
-	buffer_bytes.encode_u32(24, 0)  # padding
+	buffer_bytes.encode_float(24, planet_radius_km)
 	buffer_bytes.encode_u32(28, 0)  # padding
 	
 	var param_buffer = ctx.rd.uniform_buffer_create(buffer_bytes.size(), buffer_bytes)
