@@ -160,67 +160,13 @@ vec3 with_lum(vec3 hue, float lum) {
 // Rampe de ton : 0 ombre de ceinture, 0.25 ceinture, 0.75 zone, 1 crème.
 // Les tons moyens passent par M (orangé chaud) plutôt que par un mélange
 // terne ceinture/zone : les ceintures sombres baignent dans un fond ocre.
-vec3 tone_ramp(float f, vec3 B, vec3 M, vec3 Z) {
-    vec3 shadow = B * vec3(0.56, 0.50, 0.56);
-    vec3 cream = mix(Z, vec3(0.97, 0.93, 0.82), 0.55);
+vec3 tone_ramp(float f, vec3 B, vec3 M, vec3 Z, vec3 cream) {
+    vec3 shadow = B * vec3(0.62, 0.56, 0.60);
     f = clamp(f, 0.0, 1.0);
     if (f < 0.25) return mix(shadow, B, f / 0.25);
     if (f < 0.50) return mix(B, M, smoothstep(0.25, 0.50, f));
     if (f < 0.75) return mix(M, Z, smoothstep(0.50, 0.75, f));
     return mix(Z, cream, (f - 0.75) / 0.25);
-}
-
-// Couleur de l'anneau k (0 = œil, 6 = collier) d'un vortex.
-vec3 ring_color(int kind, bool anticyclone, int k, vec3 zone, vec3 belt, vec3 accent, vec3 haze) {
-    vec3 cream = mix(zone, vec3(0.97, 0.94, 0.86), 0.50);
-    vec3 collar = with_lum(mix(vec3(0.40, 0.39, 0.32), haze, 0.3), luminance(belt) * 0.55);
-    vec3 acc = accent;
-    if (kind == VORTEX_GREAT_SPOT) {
-        if (k == 0) return acc * 0.55;
-        if (k == 1) return acc * 0.95;
-        if (k == 2) return mix(acc, cream, 0.60);
-        if (k == 3) return mix(acc, zone, 0.25);
-        if (k == 4) return cream;
-        if (k == 5) return mix(acc, belt, 0.45);
-        return collar;
-    } else if (kind == VORTEX_WHITE_OVAL) {
-        // Ovale : cœur sombre mauve, halos clairs (référence « Gaseous 01 »).
-        vec3 mauve = with_lum(vec3(0.42, 0.34, 0.42), luminance(belt) * 0.70);
-        if (k == 0) return mauve * 0.80;
-        if (k == 1) return mauve;
-        if (k == 2) return mix(mauve, zone, 0.45);
-        if (k == 3) return mauve * 1.05;
-        if (k == 4) return mix(mauve, cream, 0.60);
-        if (k == 5) return mix(haze, zone, 0.50);
-        return mix(mauve, belt, 0.5);
-    } else if (kind == VORTEX_BARGE) {
-        if (k == 0) return belt * 0.45;
-        if (k == 1) return mix(belt, acc, 0.40) * 0.70;
-        if (k == 2) return belt * 0.62;
-        if (k == 3) return mix(belt, acc, 0.50) * 0.85;
-        if (k == 4) return mix(belt, zone, 0.40);
-        if (k == 5) return belt * 0.70;
-        return collar;
-    }
-    // Petits vortex polaires : cyclones sombres bordés de clair, anticyclones inverses.
-    vec3 lo = anticyclone ? mix(haze, zone, 0.55) : haze * 0.62;
-    vec3 hi = anticyclone ? mix(zone, vec3(0.96), 0.3) : mix(haze, zone, 0.40);
-    if (k == 0 || k == 3) return lo;
-    if (k == 1 || k == 4) return hi;
-    if (k == 2 || k == 5) return mix(lo, hi, 0.5);
-    return haze * 0.66;
-}
-
-// Couleur d'anneau continue (transitions nettes d'environ un pixel).
-vec3 ring_lookup(float x, int n, float sharp, int kind, bool anticyclone, vec3 zone, vec3 belt, vec3 accent, vec3 haze) {
-    x = clamp(x, 0.0, float(n) - 0.001);
-    int i = int(floor(x));
-    float f = fract(x);
-    int k0 = int(clamp(floor((float(i) + 0.5) / float(n) * 7.0), 0.0, 6.0));
-    int k1 = int(clamp(floor((float(min(i + 1, n - 1)) + 0.5) / float(n) * 7.0), 0.0, 6.0));
-    vec3 c0 = ring_color(kind, anticyclone, k0, zone, belt, accent, haze);
-    vec3 c1 = ring_color(kind, anticyclone, k1, zone, belt, accent, haze);
-    return mix(c0, c1, smoothstep(1.0 - sharp, 1.0, f));
 }
 
 // ============================================================================
@@ -298,7 +244,7 @@ void main() {
     uint grp = grouped ? (k + 1u) / 2u : k;
     uint hemi = (lat_w >= 0.0 && hashFloat(hash3(sd + 5100u, grp, 7u)) < 0.20) ? 1u : 0u;
     float tk = hashFloat(hash3(sd + 5000u, grp, hemi));
-    float T = (grp % 2u == 0u) ? mix(0.50, 0.85, tk) : (tk < 0.65 ? mix(0.02, 0.26, tk / 0.65) : mix(0.30, 0.44, (tk - 0.65) / 0.35));
+    float T = (grp % 2u == 0u) ? mix(0.50, 0.78, tk) : (tk < 0.65 ? mix(0.02, 0.26, tk / 0.65) : mix(0.30, 0.44, (tk - 0.65) / 0.35));
     // Géantes froides : bandes physiques directement (contraste faible).
     float F = mix(T + 0.06 * zz, 0.5 + 0.5 * zz, cold);
 
@@ -319,7 +265,7 @@ void main() {
     float edge_w = (1.0 - smoothstep(0.10, 0.70, abs(z))) * ((!grouped || ((int(pr.z + 0.5) % 2 == 1) == (z < 0.0))) ? 1.0 : 0.35);
     vec3 qr = zonalNoisePoint(lon, lat_w, 1.3) * 20.0 * fs + warp * 3.0;
     float ridge = 1.0 - abs(2.0 * fbm(qr, 5, 0.55, 2.0, sd + 3700u) - 1.0);
-    F += pow(ridge, 4.0) * 0.34 * edge_w * calm;
+    F += pow(ridge, 3.0) * 0.50 * edge_w * calm;
     // Grain au pixel (net, jamais lissé).
     vec3 qg = zonalNoisePoint(lon, lat, 1.0) * float(h) * 0.45;
     F += (fbm(qg, 2, 0.5, 2.0, sd + 3800u) - 0.5) * 0.07;
@@ -327,110 +273,140 @@ void main() {
     float fl = F * 7.0;
     F = mix(F, (floor(fl) + smoothstep(0.30, 0.70, fract(fl))) / 7.0, 0.70);
 
-    // === Familles de teintes par paire zone/ceinture (symétriques N/S) ===
+    // === Familles de teintes par groupe (symétriques N/S) ===
+    // Géantes à nuages d'ammoniac (≈ -135 à -40 °C) : teintes calées sur la
+    // référence (rouille, brique, orangé, tan, crème rare, aubergine et olive
+    // sombres). Ailleurs, familles dérivées de la palette physique.
+    float jup = smoothstep(-145.0, -122.0, params.avg_temperature) * (1.0 - smoothstep(-55.0, -20.0, params.avg_temperature));
     float hb = hashFloat(hash3(sd + 5200u, grp, hemi));
     float hz = hashFloat(hash3(sd + 5300u, grp, hemi));
     float lb = luminance(belt);
-    vec3 B;
     // Les groupes les plus sombres prennent les teintes aubergine ou olive.
     if (T < 0.27) hb = 0.45 + 0.55 * hb;
-    if (hb < 0.30) B = mix(belt, accent, 0.75);                                     // rouille
-    else if (hb < 0.45) B = belt * 0.78;                                            // brun
-    else if (hb < 0.75) B = with_lum(vec3(0.42, 0.34, 0.40), lb * 0.62);            // aubergine
-    else B = with_lum(vec3(0.40, 0.39, 0.32), lb * 0.62);                           // olive
+    vec3 B;
+    vec3 B_ref;
+    if (hb < 0.30) { B = mix(belt, accent, 0.75); B_ref = vec3(0.50, 0.28, 0.20); }                 // rouille
+    else if (hb < 0.45) { B = belt * 0.78; B_ref = vec3(0.43, 0.30, 0.24); }                          // brique
+    else if (hb < 0.75) { B = with_lum(vec3(0.42, 0.34, 0.40), lb * 0.62); B_ref = vec3(0.35, 0.27, 0.31); } // aubergine
+    else { B = with_lum(vec3(0.40, 0.39, 0.32), lb * 0.62); B_ref = vec3(0.31, 0.30, 0.26); }          // olive
     vec3 Z;
-    if (hz < 0.22) Z = zone;                                                        // crème
-    else if (hz < 0.60) Z = mix(zone, accent, 0.45);                                // pêche orangé
-    else Z = mix(zone, belt, 0.45);                                                 // ocre
+    vec3 Z_ref;
+    if (hz < 0.22) { Z = zone; Z_ref = vec3(0.76, 0.56, 0.42); }                                      // tan clair
+    else if (hz < 0.60) { Z = mix(zone, accent, 0.45); Z_ref = vec3(0.69, 0.47, 0.34); }             // orangé
+    else { Z = mix(zone, belt, 0.45); Z_ref = vec3(0.62, 0.40, 0.29); }                              // rouille claire
     B = mix(belt, B, variety);
     Z = mix(zone, Z, variety);
     vec3 M = mix(mix(B, Z, 0.5), mix(mix(belt, accent, 0.5), Z, 0.35), variety);
-    vec3 base_color = tone_ramp(F, B, M, Z);
+    vec3 cream = mix(Z, vec3(0.97, 0.93, 0.82), 0.55);
+    B = mix(B, B_ref, jup);
+    Z = mix(Z, Z_ref, jup);
+    M = mix(M, vec3(0.57, 0.37, 0.27), jup);
+    cream = mix(cream, vec3(0.86, 0.71, 0.56), jup);
+    vec3 base_color = tone_ramp(F, B, M, Z, cream);
 
     // === Régime polaire ===
     float polar_lat = lat >= 0.0 ? params.polar_lat_n : params.polar_lat_s;
     float polar = smoothstep(polar_lat - 10.0, polar_lat + 6.0, abs_lat_w_deg);
     vec3 Bp = mix(mix(haze * 0.80, B * 0.85, 0.5), with_lum(vec3(0.38, 0.38, 0.30), luminance(haze) * 0.80), 0.6 * variety);
     vec3 Zp = mix(haze, mix(zone, belt, 0.5), 0.45);
+    Bp = mix(Bp, vec3(0.30, 0.28, 0.25), jup);
+    Zp = mix(Zp, vec3(0.45, 0.36, 0.30), jup);
     float Fp = 0.40 + (F - 0.5) * 0.55 + mot * 0.45 * calm;
-    base_color = mix(base_color, tone_ramp(Fp, Bp, mix(Bp, Zp, 0.5), Zp), polar * 0.70);
+    base_color = mix(base_color, tone_ramp(Fp, Bp, mix(Bp, Zp, 0.5), Zp, mix(Zp, cream, 0.4)), polar * 0.70);
 
-    // === Petits tourbillons (« rondelles ») semés dans les bandes ===
-    // Grille jitterée sur la sphère (cellules d'environ 5° × 5°) : quelques
-    // cellules porte un petit vortex à 2-3 anneaux, plus fréquents
-    // dans les ceintures sombres et près des pôles.
-    {
-        float cell = radians(5.0);
-        vec2 g = vec2(lon * cos_lat, lat) / cell;
-        ivec2 gi = ivec2(floor(g));
-        float best = 1e9;
-        vec2 best_d = vec2(0.0);
-        float best_r = 0.0;
-        uint best_h = 0u;
-        for (int oy = -1; oy <= 1; oy++) {
-            for (int ox = -1; ox <= 1; ox++) {
-                ivec2 c = gi + ivec2(ox, oy);
-                uint hc = hash3(sd + 9100u, uint(c.x + 100000), uint(c.y + 100000));
-                float chance = (F < 0.40 ? 0.06 : 0.015) + 0.08 * polar;
-                if (hashFloat(hc) > chance * calm) continue;
-                vec2 center = vec2(c) + vec2(hashFloat(hc ^ 0x9e3779b9u), hashFloat(hc ^ 0x7f4a7c15u));
-                vec2 d = g - center;
-                d.x *= 0.75;
-                float rad = mix(0.26, 0.46, hashFloat(hc ^ 0x2545f491u));
-                float rr = length(d) / rad;
-                if (rr < best) { best = rr; best_d = d; best_r = rad; best_h = hc; }
-            }
-        }
-        if (best < 1.0) {
-            float rj = best + 0.05 * sin(atan(best_d.y, best_d.x) * 2.0 + float(best_h & 15u)) + 0.10 * mot;
-            float rim = smoothstep(0.55, 0.66, rj) * (1.0 - smoothstep(0.86, 0.98, rj));
-            float core = 1.0 - smoothstep(0.28, 0.38, rj);
-            bool light_core = (best_h & 1u) == 0u;
-            vec3 dark = base_color * vec3(0.70, 0.64, 0.70);
-            vec3 light = mix(base_color, vec3(0.95, 0.90, 0.80), 0.35);
-            base_color = mix(base_color, dark, rim * 0.85);
-            base_color = mix(base_color, light_core ? light : dark, core * 0.75);
-        }
-    }
-
-    // === Vortex : anneaux concentriques ondulés et sillage marbré ===
+    // === Vortex fondus dans l'écoulement ===
+    // Ovales étirés d'est en ouest, bord extérieur gauchi par la même
+    // turbulence que les bandes, anneaux aux couleurs de la palette locale ;
+    // le collier reprend la teinte de la ceinture voisine (matière enroulée
+    // autour du vortex) et s'effiloche dans le flux au lieu d'un contour net.
     float companion = 0.0;
     float lat_px = float(h) / PG_PI;  // pixels par radian de latitude
+    vec3 dark_local = mix(B * 0.80, vec3(0.27, 0.26, 0.23), 0.5 * jup);
     for (uint i = 0u; i < params.vortex_count; i++) {
         Vortex vx = vortices[i];
         int kind = int(vx.b.y + 0.5);
         bool anticyclone = vx.b.w > 0.0;
-        float reach = (kind == VORTEX_GREAT_SPOT || kind == VORTEX_WHITE_OVAL) ? 1.9 : 1.6;
+        bool big = kind == VORTEX_GREAT_SPOT || kind == VORTEX_WHITE_OVAL;
+        float reach = big ? 1.9 : 1.6;
+        // Taille visuelle : les ovales tempérés et les barges, petits dans le
+        // champ de vitesse, sont dessinés plus grands et plus étirés.
+        float sx = kind == VORTEX_WHITE_OVAL ? 2.7 : (kind == VORTEX_BARGE ? 1.9 : 1.45);
+        float sy = kind == VORTEX_WHITE_OVAL ? 1.35 : (kind == VORTEX_BARGE ? 1.25 : 1.0);
         float dlon = mod(lon - vx.a.x + PG_PI, PG_TAU) - PG_PI;
-        float dx = dlon * cos_lat / vx.a.z;
-        float dy = (lat - vx.a.y) / vx.a.w;
+        float dx = dlon * cos_lat / (vx.a.z * sx);
+        float dy = (lat - vx.a.y) / (vx.a.w * sy);
         float r2 = dx * dx + dy * dy;
-        if (r2 > reach * reach * 2.4) continue;
+        if (r2 > reach * reach * 2.6) continue;
         float r = sqrt(r2);
         float ang = atan(dy, dx);
 
         vec3 pv = vec3(dx, dy, float(i) * 3.7) * 2.0;
         float jag = fbm(pv + vec3(1.7, 5.3, 0.0), 4, 0.55, 2.0, sd + 7100u + i) - 0.5;
-        float rw = r + 0.30 * jag + 0.08 * mot + 0.06 * sin(ang - 3.0 * r + float(i));
+        // Le bord suit la turbulence des bandes (plus forte loin du centre).
+        float outer = smoothstep(0.4, 1.0, r / reach);
+        float rw = r + (0.22 * jag + 0.08 * mot) * (0.5 + outer) + outer * 0.45 * (turb - 0.5) * reach
+                 + 0.05 * sin(ang - 3.0 * r + float(i));
         float t = rw / reach;
+        float contrast = mix(1.0, 0.45, cold);
 
-        // Sillage : marbrures sombres autour des grands vortex.
-        if (t > 0.95 && (kind == VORTEX_GREAT_SPOT || kind == VORTEX_WHITE_OVAL)) {
-            float wake_n = fbm(vec3(dx, dy, float(i)) * 3.0, 4, 0.55, 2.0, sd + 7300u);
-            float wake = (1.0 - smoothstep(1.0, 1.5, t)) * smoothstep(0.45, 0.60, wake_n) * (1.0 - cold);
-            vec3 wake_col = ring_color(kind, anticyclone, 6, zone, belt, accent, haze);
-            base_color = mix(base_color, wake_col, wake * 0.75);
-        }
         if (t < 1.0) {
-            float semi_px = min(vx.a.z * cos_lat, vx.a.w) * lat_px * reach;
-            int n = clamp(int(semi_px / 3.0), kind == VORTEX_BARGE ? 3 : 2, 7);
-            float sharp = clamp(1.6 * float(n) / max(semi_px, 1.0), 0.05, 0.5);
-            vec3 rc = ring_lookup(t * float(n), n, sharp, kind, anticyclone, zone, belt, accent, haze);
-            rc *= 1.0 + 0.18 * mot * calm;
-            float contrast = mix(1.0, 0.45, cold);
-            // Bord extérieur fondu sur ~1 px dans le sillage.
-            float edge_fade = 1.0 - smoothstep(1.0 - 1.0 / max(semi_px, 1.0), 1.0, t);
-            base_color = mix(base_color, rc, contrast * edge_fade);
+            float semi_px = min(vx.a.z * sx * cos_lat, vx.a.w * sy) * lat_px * reach;
+            int n = clamp(int(semi_px / 2.6), kind == VORTEX_BARGE ? 3 : 2, 9);
+            float x = t * float(n);
+            int ri = int(floor(x));
+            float f = fract(x);
+            // Anneaux : 0 = œil ... n-1 = collier.
+            float u0 = (float(ri) + 0.5) / float(n);
+            float u1 = (float(min(ri + 1, n - 1)) + 0.5) / float(n);
+            vec3 c0;
+            vec3 c1;
+            for (int s = 0; s < 2; s++) {
+                float u = s == 0 ? u0 : u1;
+                vec3 c;
+                if (kind == VORTEX_GREAT_SPOT) {
+                    vec3 eye = mix(accent * 0.50, vec3(0.36, 0.14, 0.10), jup);
+                    vec3 ring_a = mix(mix(accent, cream, 0.45), vec3(0.80, 0.60, 0.48), jup);
+                    vec3 ring_b = mix(accent * 0.90, vec3(0.62, 0.36, 0.26), jup);
+                    if (u < 0.20) c = eye;
+                    else if (u > 0.84) c = dark_local;
+                    else c = (int(floor(u * float(n))) % 2 == 0) ? ring_a : ring_b;
+                    if (u > 0.44 && u < 0.56) c = mix(c, cream, 0.55);
+                } else if (kind == VORTEX_WHITE_OVAL) {
+                    vec3 mauve = mix(with_lum(vec3(0.42, 0.34, 0.42), lb * 0.70), vec3(0.37, 0.29, 0.34), jup);
+                    vec3 pink = mix(mix(mauve, cream, 0.55), vec3(0.62, 0.48, 0.45), jup);
+                    // Cœur mauve sombre marbré, anneaux alternés, bord rosé.
+                    if (u < 0.30) c = mauve * 0.82;
+                    else if (u < 0.80) c = (int(floor(u * float(n))) % 2 == 0) ? mauve : mix(mauve, pink, 0.45);
+                    else c = pink;
+                } else if (kind == VORTEX_BARGE) {
+                    // Cyclone : intérieur rouille clair, collier sombre (cf. le
+                    // double vortex de la référence).
+                    if (u < 0.30) c = mix(M, Z, 0.6);
+                    else if (u < 0.62) c = (int(floor(u * float(n))) % 2 == 0) ? M : mix(M, Z, 0.4);
+                    else c = dark_local;
+                } else {
+                    vec3 lo = anticyclone ? mix(Zp, cream, 0.3) : Bp * 0.85;
+                    vec3 hi = anticyclone ? Zp : mix(Bp, Zp, 0.5);
+                    c = (int(floor(u * float(n))) % 2 == 0) ? lo : hi;
+                }
+                if (s == 0) c0 = c; else c1 = c;
+            }
+            float sharp = clamp(1.4 * float(n) / max(semi_px, 1.0), 0.05, 0.5);
+            vec3 rc = mix(c0, c1, smoothstep(1.0 - sharp, 1.0, f));
+            rc *= 1.0 + 0.20 * mot * calm + 0.06 * jag;
+            // Bord net (≈ 1,5 px) mais irrégulier : t porte déjà la
+            // turbulence des bandes, pas de fondu flou.
+            float weight = 1.0 - smoothstep(1.0 - 1.5 / max(semi_px, 1.0), 1.0, t);
+            if (kind == VORTEX_POLAR) weight *= 0.6;
+            base_color = mix(base_color, rc, contrast * weight);
+        }
+        // Matière sombre entraînée autour des grands anticyclones : traînées
+        // étirées dans le sens du vent, mêlées à la turbulence des bandes.
+        if (kind == VORTEX_GREAT_SPOT && t > 0.85) {
+            vec3 pw = vec3(dx * 0.6, dy * 1.6, float(i)) * 2.2 + warp * 1.5;
+            float wake_n = fbm(pw, 4, 0.55, 2.0, sd + 7300u);
+            float wake = (1.0 - smoothstep(1.0, 1.55, t)) * smoothstep(0.49, 0.52, wake_n) * (1.0 - cold);
+            base_color = mix(base_color, dark_local, wake * 0.85);
         }
         if (kind == VORTEX_GREAT_SPOT && cold > 0.5 && luminance(accent) < 0.6 * luminance(zone)) {
             // Tache sombre : nuages compagnons brillants de méthane sur son
