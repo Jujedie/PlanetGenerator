@@ -1,10 +1,14 @@
 extends RefCounted
-## Phase « RESSOURCES & PÉTROLE » du pipeline GPU, extraite de PGGPUOrchestrator.
+## Phase « RESSOURCES & PÉTROLE » du pipeline GPU (lot L12).
 ##
-## Le code est déplacé tel quel depuis l'orchestrateur : seules les références
-## à l'état partagé passent désormais par `ctx` (l'orchestrateur), qui garde
-## l'enchaînement, le minutage et l'annulation. Une instance est créée pour
-## chaque exécution, elle ne conserve donc aucune référence durable.
+## Les gisements sont placés selon leur contexte géologique et climatique :
+## plaques (signal de frontière), relief, climat, débit des rivières et masque
+## d'eau sont lus par `ressources/resources.glsl` et `ressources/petrole.glsl`,
+## avec la table de règles de PGResourceGeology envoyée en buffer de stockage.
+## Les deux shaders partagent une même compute list (aucune dépendance entre
+## eux) et leurs uniform sets sont créés ici, pour cette exécution seulement.
+
+const LOG_TAG := "Resources"
 
 var ctx: PGGPUOrchestrator
 
@@ -15,147 +19,89 @@ func _init(context: PGGPUOrchestrator) -> void:
 
 ## Génère les cartes de pétrole et de ressources minérales.
 func run(params: Dictionary, w: int, h: int) -> void:
-	print("[Orchestrator] ⛏️ Phase 5 : Ressources & Pétrole")
-	
-	var groups_x = ceili(float(w) / 16.0)
-	var groups_y = ceili(float(h) / 16.0)
-	
-	var seed_val = int(params.get("seed", 12345))
-	var sea_level = float(params.get("sea_level", 0.0))
-	var atmosphere_type = int(params.get("planet_type", PGPlanetData.TYPE_TERRAN))
-	var cylinder_radius = float(w) / (2.0 * PI)
-	
-	# Paramètres de pétrole (depuis enum.gd)
-	var petrole_probability = float(params.get("petrole_probability", 0.025))
-	var petrole_deposit_size = float(params.get("petrole_deposit_size", 200.0))
-	
-	# Paramètres globaux des ressources
-	var global_richness = float(params.get("global_richness", 1.0))
-	
-	# === PASSE 1 : PÉTROLE ===
-	_dispatch_petrole(w, h, groups_x, groups_y, seed_val, sea_level, cylinder_radius, atmosphere_type, petrole_probability, petrole_deposit_size)
-	
-	# === PASSE 2 : AUTRES RESSOURCES ===
-	_dispatch_resources(w, h, groups_x, groups_y, seed_val, sea_level, cylinder_radius, atmosphere_type, global_richness)
-	
-	print("[Orchestrator] ✅ Phase 5 : Ressources & Pétrole terminée")
+	var gpu := ctx.gpu
+	gpu.initialize_resources_textures()
+	for name in ["geo", "climate", "plates", "river_flux", "water_mask", "petrole", "resources", "resources_multi"]:
+		if not gpu.textures.has(name) or not gpu.textures[name].is_valid():
+			PGLog.warn("Texture '%s' indisponible : phase ressources ignorée" % name, LOG_TAG)
+			return
+
+	var groups := Vector3i(ceili(float(w) / 16.0), ceili(float(h) / 16.0), 1)
+	var seed_val := int(params.get("seed", 12345)) & 0xFFFFFFFF
+	var planet_type := int(params.get("planet_type", PGPlanetData.TYPE_TERRAN))
+	var sea_level := float(params.get("sea_level", 0.0))
+	# Rayon physique : les échelles des shaders sont en km, indépendantes de w.
+	var radius_km := maxf(float(params.get("planet_radius", float(w) / (2.0 * PI))), 1.0)
+	# Seuils de rivières calculés par la phase eau (INF sans hydrologie).
+	var flux_lo := float(params.get("river_affluent_threshold", INF))
+	var flux_hi := float(params.get("river_riviere_threshold", INF))
+	var petrole_probability := float(params.get("petrole_probability", 0.025))
+	var petrole_deposit_size := float(params.get("petrole_deposit_size", 200.0))
+	var global_richness := float(params.get("global_richness", 1.0))
+
+	var batch := gpu.begin_compute()
+	var owned: Array[RID] = []
+
+	var oil_set := _create_set("petrole", [
+		gpu.create_texture_uniform(5, gpu.textures["petrole"]),
+	])
+	if oil_set.is_valid():
+		owned.append(oil_set)
+		batch.dispatch("petrole", oil_set, PGGPUContext.pack_push_constants([
+			w, h, seed_val, planet_type,
+			sea_level, radius_km, petrole_probability, petrole_deposit_size,
+			flux_lo, flux_hi, 0, 0,
+		]), groups)
+
+	var table := PGResourceGeology.build_gpu_table().to_byte_array()
+	var table_buffer := gpu.rd.storage_buffer_create(table.size(), table)
+	if table_buffer.is_valid():
+		var table_uniform := RDUniform.new()
+		table_uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER
+		table_uniform.binding = 7
+		table_uniform.add_id(table_buffer)
+		var res_set := _create_set("resources", [
+			gpu.create_texture_uniform(5, gpu.textures["resources"]),
+			gpu.create_texture_uniform(6, gpu.textures["resources_multi"]),
+			table_uniform,
+		])
+		if res_set.is_valid():
+			owned.append(res_set)
+			batch.dispatch("resources", res_set, PGGPUContext.pack_push_constants([
+				w, h, seed_val, planet_type,
+				sea_level, radius_km, global_richness, flux_lo,
+				flux_hi, PGPlanetData.RESSOURCES.size(), 0, 0,
+			]), groups)
+	else:
+		PGLog.error("Buffer de règles des ressources non créé", LOG_TAG)
+
+	if not batch.end():
+		PGLog.error("Dispatch des ressources en échec", LOG_TAG)
+	# Les sets d'abord, puis le buffer qu'ils référencent (libération différée
+	# par le contexte tant que le travail GPU n'est pas terminé).
+	for rid in owned:
+		gpu.release_rid(rid)
+	if table_buffer.is_valid():
+		gpu.release_rid(table_buffer)
 
 
-## Dispatch le shader de pétrole
-func _dispatch_petrole(w: int, h: int, groups_x: int, groups_y: int, seed_val: int, sea_level: float, cylinder_radius: float, atmosphere_type: int, petrole_probability: float, deposit_size: float) -> void:
-	if not ctx.gpu.shaders.has("petrole") or not ctx.gpu.shaders["petrole"].is_valid():
-		push_warning("[Orchestrator] ⚠️ petrole shader non disponible")
-		return
-	if not ctx.gpu.uniform_sets.has("petrole_textures") or not ctx.gpu.uniform_sets["petrole_textures"].is_valid():
-		push_warning("[Orchestrator] ⚠️ petrole uniform set non disponible")
-		return
-	
-	print("  • Pétrole (probabilité: ", petrole_probability, ", taille: ", deposit_size, ")")
-	
-	# Structure UBO (std140, 32 bytes):
-	# uint seed, width, height (12 bytes)
-	# float sea_level (4 bytes)
-	# float cylinder_radius (4 bytes)
-	# uint atmosphere_type (4 bytes)
-	# float petrole_probability (4 bytes)
-	# float deposit_size (4 bytes)
-	
-	var buffer_bytes = PackedByteArray()
-	buffer_bytes.resize(32)
-	
-	buffer_bytes.encode_u32(0, seed_val)
-	buffer_bytes.encode_u32(4, w)
-	buffer_bytes.encode_u32(8, h)
-	buffer_bytes.encode_float(12, sea_level)
-	buffer_bytes.encode_float(16, cylinder_radius)
-	buffer_bytes.encode_u32(20, atmosphere_type)
-	buffer_bytes.encode_float(24, petrole_probability)
-	buffer_bytes.encode_float(28, deposit_size)
-	
-	var param_buffer = ctx.rd.uniform_buffer_create(buffer_bytes.size(), buffer_bytes)
-	if not param_buffer.is_valid():
-		push_error("[Orchestrator] ❌ Failed to create petrole param buffer")
-		return
-	
-	var param_uniform = RDUniform.new()
-	param_uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_UNIFORM_BUFFER
-	param_uniform.binding = 0
-	param_uniform.add_id(param_buffer)
-	
-	var param_set = ctx.rd.uniform_set_create([param_uniform], ctx.gpu.shaders["petrole"], 1)
-	if not param_set.is_valid():
-		push_error("[Orchestrator] ❌ Failed to create petrole param set")
-		ctx.gpu.release_rid(param_buffer)
-		return
-	
-	var compute_list = ctx.rd.compute_list_begin()
-	ctx.rd.compute_list_bind_compute_pipeline(compute_list, ctx.gpu.pipelines["petrole"])
-	ctx.rd.compute_list_bind_uniform_set(compute_list, ctx.gpu.uniform_sets["petrole_textures"], 0)
-	ctx.rd.compute_list_bind_uniform_set(compute_list, param_set, 1)
-	ctx.rd.compute_list_dispatch(compute_list, groups_x, groups_y, 1)
-	ctx.rd.compute_list_end()
-	
-	ctx.gpu.submit_gpu_work()
-	
-	ctx.gpu.release_rid(param_set)
-	ctx.gpu.release_rid(param_buffer)
-
-
-## Dispatch le shader de ressources minérales
-func _dispatch_resources(w: int, h: int, groups_x: int, groups_y: int, seed_val: int, sea_level: float, cylinder_radius: float, atmosphere_type: int, global_richness: float) -> void:
-	if not ctx.gpu.shaders.has("resources") or not ctx.gpu.shaders["resources"].is_valid():
-		push_warning("[Orchestrator] ⚠️ resources shader non disponible")
-		return
-	if not ctx.gpu.uniform_sets.has("resources_textures") or not ctx.gpu.uniform_sets["resources_textures"].is_valid():
-		push_warning("[Orchestrator] ⚠️ resources uniform set non disponible")
-		return
-	
-	print("  • Ressources minérales (richesse: ", global_richness, ")")
-	
-	# Structure UBO (std140, 32 bytes):
-	# uint seed, width, height (12 bytes)
-	# float sea_level (4 bytes)
-	# float cylinder_radius (4 bytes)
-	# uint atmosphere_type (4 bytes)
-	# float global_richness (4 bytes)
-	# padding (4 bytes)
-	
-	var buffer_bytes = PackedByteArray()
-	buffer_bytes.resize(32)
-	
-	buffer_bytes.encode_u32(0, seed_val)
-	buffer_bytes.encode_u32(4, w)
-	buffer_bytes.encode_u32(8, h)
-	buffer_bytes.encode_float(12, sea_level)
-	buffer_bytes.encode_float(16, cylinder_radius)
-	buffer_bytes.encode_u32(20, atmosphere_type)
-	buffer_bytes.encode_float(24, global_richness)
-	buffer_bytes.encode_float(28, 0.0)  # padding
-	
-	var param_buffer = ctx.rd.uniform_buffer_create(buffer_bytes.size(), buffer_bytes)
-	if not param_buffer.is_valid():
-		push_error("[Orchestrator] ❌ Failed to create resources param buffer")
-		return
-	
-	var param_uniform = RDUniform.new()
-	param_uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_UNIFORM_BUFFER
-	param_uniform.binding = 0
-	param_uniform.add_id(param_buffer)
-	
-	var param_set = ctx.rd.uniform_set_create([param_uniform], ctx.gpu.shaders["resources"], 1)
-	if not param_set.is_valid():
-		push_error("[Orchestrator] ❌ Failed to create resources param set")
-		ctx.gpu.release_rid(param_buffer)
-		return
-	
-	var compute_list = ctx.rd.compute_list_begin()
-	ctx.rd.compute_list_bind_compute_pipeline(compute_list, ctx.gpu.pipelines["resources"])
-	ctx.rd.compute_list_bind_uniform_set(compute_list, ctx.gpu.uniform_sets["resources_textures"], 0)
-	ctx.rd.compute_list_bind_uniform_set(compute_list, param_set, 1)
-	ctx.rd.compute_list_dispatch(compute_list, groups_x, groups_y, 1)
-	ctx.rd.compute_list_end()
-	
-	ctx.gpu.submit_gpu_work()
-	
-	ctx.gpu.release_rid(param_set)
-	ctx.gpu.release_rid(param_buffer)
+## Uniform set 0 commun aux deux shaders : entrées en lecture (bindings 0 à 4)
+## plus les sorties propres à chacun.
+func _create_set(shader_name: String, extra: Array) -> RID:
+	var gpu := ctx.gpu
+	if not gpu.shaders.has(shader_name) or not gpu.shaders[shader_name].is_valid():
+		PGLog.warn("Shader '%s' indisponible" % shader_name, LOG_TAG)
+		return RID()
+	var uniforms: Array[RDUniform] = [
+		gpu.create_texture_uniform(0, gpu.textures["geo"]),
+		gpu.create_texture_uniform(1, gpu.textures["climate"]),
+		gpu.create_texture_uniform(2, gpu.textures["plates"]),
+		gpu.create_texture_uniform(3, gpu.textures["river_flux"]),
+		gpu.create_texture_uniform(4, gpu.textures["water_mask"]),
+	]
+	for uniform in extra:
+		uniforms.append(uniform)
+	var set_rid := gpu.rd.uniform_set_create(uniforms, gpu.shaders[shader_name], 0)
+	if not set_rid.is_valid():
+		PGLog.error("Uniform set '%s' non créé" % shader_name, LOG_TAG)
+	return set_rid

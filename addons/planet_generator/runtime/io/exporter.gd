@@ -720,6 +720,25 @@ func _export_runtime_query_data(gpu: PGGPUContext, output_dir: String,
 			"ocean_region_id", "ocean_region_id.r32ui", _read_texture(gpu, "ocean_region_map"),
 			"R32UI base ocean administrative region id; 0xFFFFFFFF=no-data"
 		)
+	# Ressources (lot L12) : jusqu'à quatre gisements par cellule, plus le
+	# pétrole. Lus par PlanetGenerationResult.get_resources_at().
+	if gpu.textures.has("resources_multi") and gpu.textures["resources_multi"].is_valid():
+		writer.write_raw_layer(
+			"resources", "resources.rgba16ui", _read_texture(gpu, "resources_multi"), 8,
+			"RGBA16UI 4 slots sorted by grade, each (resource_id << 8) | grade, grade 0 = empty; index into manifest.resources"
+		)
+		writer.set_extra("resources", PGRuntimeDataWriter.build_resource_table())
+	if gpu.textures.has("petrole") and gpu.textures["petrole"].is_valid():
+		var petrole := _read_texture(gpu, "petrole")
+		var petroleum := PackedByteArray()
+		petroleum.resize(width * height)
+		if petrole.size() == width * height * 4:
+			for i in range(width * height):
+				petroleum[i] = petrole[i * 4 + 3]
+			writer.write_u8_layer(
+				"petroleum", "petroleum.r8ui", petroleum,
+				"R8UI petroleum intensity 0..255, 0 = none"
+			)
 
 	var manifest_path := writer.finish()
 	if not manifest_path.is_empty():
@@ -1895,13 +1914,13 @@ func _export_administrative_maps_hybrid(gpu: PGGPUContext, output_dir: String,
 
 
 func _create_resource_export_renderer(gpu: PGGPUContext, width: int, height: int) -> Dictionary:
-	if not gpu.pipelines.has("export_resource_map") or not gpu.textures.has("resources"):
+	if not gpu.pipelines.has("export_resource_map") or not gpu.textures.has("resources_multi"):
 		return {}
 	var output := _create_export_rgba8_texture(gpu, width, height)
 	if not output.is_valid():
 		return {}
 	var texture_set := gpu.rd.uniform_set_create([
-		gpu.create_texture_uniform(0, gpu.textures["resources"]),
+		gpu.create_texture_uniform(0, gpu.textures["resources_multi"]),
 		gpu.create_texture_uniform(1, output),
 	], gpu.shaders["export_resource_map"], 0)
 	if not texture_set.is_valid():
@@ -3028,7 +3047,7 @@ func _export_resources_maps(gpu: PGGPUContext, output_dir: String, width: int,
 	if _cancel_requested():
 		return result
 
-	if not gpu.textures.has("resources") or not gpu.textures["resources"].is_valid():
+	if not gpu.textures.has("resources_multi") and not gpu.textures.has("resources"):
 		print("  ⚠️ Resources texture not available, skipping")
 		return result
 
@@ -3083,31 +3102,9 @@ func _prune_unrequested_resource_pngs(resources_dir: String, wanted: Dictionary)
 func _export_resources_cpu_fallback(gpu: PGGPUContext, resources_dir: String,
 		width: int, height: int, initial_result: Dictionary, wanted: Dictionary) -> Dictionary:
 	var result := initial_result
-	var res_data := _read_texture(gpu, "resources")
-	if res_data.size() != width * height * 4:
+	var cells := _resource_cells_from_gpu(gpu, width, height)
+	if cells.is_empty():
 		return result
-	var resource_count := RESOURCE_NAMES.size()
-	var counts := PackedInt32Array()
-	counts.resize(resource_count)
-	for pixel_index in range(width * height):
-		var source_offset := pixel_index * 4
-		var resource_id := int(res_data[source_offset])
-		if res_data[source_offset + 3] > 0 and resource_id < resource_count:
-			counts[resource_id] += 1
-	var offsets := PackedInt32Array()
-	offsets.resize(resource_count + 1)
-	for i in range(resource_count):
-		offsets[i + 1] = offsets[i] + counts[i]
-	var cursors := offsets.duplicate()
-	var resource_indices := PackedInt32Array()
-	resource_indices.resize(offsets[resource_count])
-	for pixel_index in range(width * height):
-		var source_offset := pixel_index * 4
-		var resource_id := int(res_data[source_offset])
-		if res_data[source_offset + 3] == 0 or resource_id >= resource_count:
-			continue
-		resource_indices[cursors[resource_id]] = pixel_index
-		cursors[resource_id] += 1
 	var resource_colors: Array[Color] = []
 	for resource in PGPlanetData.RESSOURCES:
 		resource_colors.append(resource.couleur)
@@ -3121,19 +3118,68 @@ func _export_resources_cpu_fallback(gpu: PGGPUContext, resources_dir: String,
 		output.resize(width * height * 4)
 		output.fill(0)
 		var base_color := resource_colors[i] if i < resource_colors.size() else Color.WHITE
-		for index_position in range(offsets[i], offsets[i + 1]):
-			var pixel_index := resource_indices[index_position]
-			var source_offset := pixel_index * 4
-			var intensity := int(res_data[source_offset + 1])
-			output[source_offset] = int((clampi(roundi(base_color.r * 255.0), 0, 255) * intensity + 127) / 255)
-			output[source_offset + 1] = int((clampi(roundi(base_color.g * 255.0), 0, 255) * intensity + 127) / 255)
-			output[source_offset + 2] = int((clampi(roundi(base_color.b * 255.0), 0, 255) * intensity + 127) / 255)
-			output[source_offset + 3] = res_data[source_offset + 3]
+		var color_bytes := [
+			clampi(roundi(base_color.r * 255.0), 0, 255),
+			clampi(roundi(base_color.g * 255.0), 0, 255),
+			clampi(roundi(base_color.b * 255.0), 0, 255),
+		]
+		var pixels: PackedInt32Array = cells["pixels"].get(i, PackedInt32Array())
+		var grades: PackedByteArray = cells["grades"].get(i, PackedByteArray())
+		for k in range(pixels.size()):
+			var offset := pixels[k] * 4
+			var grade := int(grades[k])
+			output[offset] = int((color_bytes[0] * grade + 127) / 255)
+			output[offset + 1] = int((color_bytes[1] * grade + 127) / 255)
+			output[offset + 2] = int((color_bytes[2] * grade + 127) / 255)
+			output[offset + 3] = maxi(roundi(smoothstep(0.0, 0.3, grade / 255.0) * 255.0), 1)
 		var image := Image.create_from_data(width, height, false, Image.FORMAT_RGBA8, output)
 		var path := resources_dir.path_join(RESOURCE_NAMES[i] + "_map.png")
 		if _save_png(image, path) == OK:
 			result[RESOURCE_NAMES[i] + "_map"] = path
 	return result
+
+
+## Cellules de chaque ressource : {"pixels": {id: PackedInt32Array},
+## "grades": {id: PackedByteArray}}. Lit le masque multi-ressources (lot L12),
+## ou à défaut la couche dominante (pipeline tuilé).
+func _resource_cells_from_gpu(gpu: PGGPUContext, width: int, height: int) -> Dictionary:
+	var pixels := {}
+	var grades := {}
+	var pixel_count := width * height
+	if gpu.textures.has("resources_multi") and gpu.textures["resources_multi"].is_valid():
+		var multi := _read_texture(gpu, "resources_multi")
+		if multi.size() != pixel_count * 8:
+			return {}
+		for pixel_index in range(pixel_count):
+			for s in range(4):
+				var value := multi.decode_u16(pixel_index * 8 + s * 2)
+				if (value & 0xFF) == 0:
+					continue
+				_append_resource_cell(pixels, grades, value >> 8, pixel_index, value & 0xFF)
+	elif gpu.textures.has("resources") and gpu.textures["resources"].is_valid():
+		var res_data := _read_texture(gpu, "resources")
+		if res_data.size() != pixel_count * 4:
+			return {}
+		for pixel_index in range(pixel_count):
+			var offset := pixel_index * 4
+			if res_data[offset + 3] > 0 and res_data[offset] != 255:
+				_append_resource_cell(pixels, grades, res_data[offset], pixel_index, res_data[offset + 1])
+	else:
+		return {}
+	return {"pixels": pixels, "grades": grades}
+
+
+static func _append_resource_cell(pixels: Dictionary, grades: Dictionary, resource_id: int,
+		pixel_index: int, grade: int) -> void:
+	if not pixels.has(resource_id):
+		pixels[resource_id] = PackedInt32Array()
+		grades[resource_id] = PackedByteArray()
+	var p: PackedInt32Array = pixels[resource_id]
+	p.append(pixel_index)
+	pixels[resource_id] = p
+	var g: PackedByteArray = grades[resource_id]
+	g.append(grade)
+	grades[resource_id] = g
 
 # ============================================================================
 # ÉTAPE 2.5 : EXPORT CLASSIFICATION DES EAUX (CPU FLOOD-FILL)

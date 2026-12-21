@@ -194,6 +194,16 @@ func _test_runtime_query_contract() -> void:
     ocean_region.encode_u32(4, 3)
     _check(writer.write_u32_layer("ocean_region_id", "ocean_region_id.r32ui", ocean_region, "contract"), "runtime ocean region write")
 
+    # Lot L12 : plusieurs gisements par cellule (Cuivre 19 et Or 45 en 0,0).
+    var resources := PackedByteArray()
+    resources.resize(16)
+    resources.encode_u16(0, (19 << 8) | 200)
+    resources.encode_u16(2, (45 << 8) | 100)
+    _check(writer.write_raw_layer("resources", "resources.rgba16ui", resources, 8, "contract"), "runtime resources write")
+    writer.set_extra("resources", PGRuntimeDataWriter.build_resource_table())
+    var petroleum := PackedByteArray([0, 128])
+    _check(writer.write_u8_layer("petroleum", "petroleum.r8ui", petroleum, "contract"), "runtime petroleum write")
+
     var runtime_manifest := writer.finish()
     _check(not runtime_manifest.is_empty(), "runtime manifest write")
 
@@ -237,7 +247,16 @@ func _test_runtime_query_contract() -> void:
     _check(not result.get_biome_at(Vector2i(0, 0)).is_empty(), "biome getter")
     _check(not result.get_biome_name_at(Vector2i(0, 0)).is_empty(), "biome name getter")
     _check(not result.get_biome_display_name_at(Vector2i(0, 0)).is_empty(), "biome display-name getter")
+    var cell_resources := result.get_resources_at(Vector2i(0, 0))
+    _check(cell_resources.size() == 2, "resources getter returns every deposit of the cell")
+    _check(cell_resources.size() == 2 and str(cell_resources[0].get("name", "")) == "Cuivre", "resources getter dominant name")
+    _check(cell_resources.size() == 2 and is_equal_approx(float(cell_resources[1].get("grade", 0.0)), 100.0 / 255.0), "resources getter grade")
+    _check(result.has_resource_at(Vector2i(0, 0), "Or"), "has_resource_at")
+    _check(result.get_resources_at(Vector2i(1, 0)).is_empty(), "resources getter empty cell")
+    _check(result.get_main_resource_at(Vector2i(0, 0)) == "Cuivre", "main resource getter")
+    _check(is_equal_approx(result.get_petroleum_at(Vector2i(1, 0)), 128.0 / 255.0), "petroleum getter")
     var cell := result.get_cell_data(Vector2i(0, 0))
+    _check((cell.get("resources", []) as Array).size() == 2, "cell aggregate resources")
     _check(bool(cell.get("runtime_data_available", false)), "cell aggregate runtime flag")
     _check(is_equal_approx(float(cell.get("height_m", NAN)), 100.0), "cell aggregate height")
     _check(not str(cell.get("biome_name", "")).is_empty(), "cell aggregate biome name")
