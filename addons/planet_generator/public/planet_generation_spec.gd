@@ -70,8 +70,8 @@ func compile() -> Dictionary:
 		generation_seed = rng.randi()
 
 	var planet_radius_km := float(ui["planet_radius"])
-	var canonical_resolution := PGPlanetGridContract.logical_dimensions(planet_radius_km)
 	var planet_type := clampi(int(ui.get("planet_type", 0)), 0, 6)
+	var canonical_resolution := PGPlanetGridContract.dimensions_for_type(planet_radius_km, planet_type)
 	var selected_export_preset := _resolved_export_preset()
 	var params := ui.duplicate(true)
 

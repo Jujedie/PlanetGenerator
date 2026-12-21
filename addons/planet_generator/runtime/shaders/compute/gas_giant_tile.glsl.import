@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://cx68v5se28mji"
+path="res://.godot/imported/gas_giant_tile.glsl-3b205436d9d23ddc08bfb2f222ab5c90.res"
+
+[deps]
+
+source_file="res://addons/planet_generator/runtime/shaders/compute/gas_giant_tile.glsl"
+dest_files=["res://.godot/imported/gas_giant_tile.glsl-3b205436d9d23ddc08bfb2f222ab5c90.res"]
+
+[params]
+

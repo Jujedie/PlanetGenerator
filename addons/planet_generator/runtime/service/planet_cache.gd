@@ -39,6 +39,8 @@ signal planet_evicted(descriptor_id: String, reason: String)
 ## PGPlanetDescriptor.check_version()).
 signal version_mismatch(descriptor: PGPlanetDescriptor, info: Dictionary)
 signal queue_changed(queued_count: int, active_descriptor_id: String)
+## Lot L16 : tuiles à 1 km² d'une géante gazeuse prêtes (voir request_gas_giant_tiles()).
+signal gas_giant_ready(request: PGPlanetRequest, field: PGGasGiantField)
 
 const DEFAULT_MEMORY_BUDGET_BYTES := 256 * 1024 * 1024
 const DEFAULT_DISK_BUDGET_BYTES := 4 * 1024 * 1024 * 1024
@@ -53,6 +55,13 @@ const AUTO_PREVIEW_PRIORITY := -1000.0
 const JOB_CANCEL_REASON := "user"
 
 enum WorkState { QUEUED, RUNNING, LOADING, DONE }
+
+## Genre de travail des géantes gazeuses à 1 km² (lot L16) : champ atmosphérique
+## grossier + tuiles, calculés sur le worker GPU. Distinct de
+## PGPlanetRequest.Kind.PLANET (0) et PREVIEW (1).
+const WORK_GAS := 2
+## Budget mémoire des géantes gazeuses à 1 km² (champ grossier ~40 Mo + tuiles).
+const DEFAULT_GAS_GIANT_BUDGET_BYTES := 256 * 1024 * 1024
 
 ## Budget mémoire des planètes complètes (couches + tuiles), en octets.
 var memory_budget_bytes: int = DEFAULT_MEMORY_BUDGET_BYTES
@@ -75,7 +84,15 @@ var force_tiled_generation: bool = false
 ## signaux de PlanetGenerationJob et une méthode cancel(reason).
 var generation_backend: Callable = Callable()
 
+## Budget mémoire des géantes gazeuses à 1 km² (champs grossiers et tuiles).
+var gas_giant_budget_bytes: int = DEFAULT_GAS_GIANT_BUDGET_BYTES
+## Paramètres ajoutés à ceux des descripteurs de géantes (tests : largeur du
+## champ grossier, taille de tuile). Hors usage normal.
+var gas_giant_overrides: Dictionary = {}
+
 var _runtime: Node = null
+var _gas_fields: Dictionary = {}       # id -> PGGasGiantField
+var _gas_lru: Array[String] = []       # ids, le plus ancien en premier
 var _entries: Dictionary = {}          # clé -> PGPlanetCacheEntry
 var _lru: Array[String] = []           # clés, la plus ancienne en premier
 var _previews: Dictionary = {}         # id -> PGPlanetPreview
@@ -132,6 +149,55 @@ func request_preview(descriptor: PGPlanetDescriptor, priority: float = 0.0,
 	request.layers = PGPlanetCacheEntry.normalize_layers(["color", "altitude", "water"])
 	_submit(request, bool(options.get("reject_outdated", false)))
 	return request
+
+
+## Lot L16 : demande des tuiles à 1 km² d'une géante gazeuse à rayon réaliste
+## (descripteur pour lequel uses_atmospheric_tiles() est vrai). `tiles` : tuiles
+## de la grille de tuiles du champ (côté PGGasGiantAtmosphere.DEFAULT_TILE_SIZE,
+## voir PGGasGiantField.get_tile_grid() ; une tuile couvre 1024 × 1024 km).
+## La demande se résout avec un PGGasGiantField dont get_tile() renvoie les
+## images RGBA8. Le champ grossier est calculé une seule fois par géante ; chaque
+## tuile ne coûte ensuite que quelques secondes au pire (quelques millisecondes
+## sur un vrai GPU) et sort identique quel que soit l'ordre des requêtes.
+## `options` : "reject_outdated" (bool).
+func request_gas_giant_tiles(descriptor: PGPlanetDescriptor, tiles: Array = [],
+		priority: float = 0.0, options: Dictionary = {}) -> PGPlanetRequest:
+	var request := _new_request(descriptor, PGPlanetRequest.Kind.PLANET, priority)
+	request.set_meta("gas_tiles", true)
+	for tile_value in tiles:
+		if tile_value is Vector2i:
+			request.tiles.append(tile_value)
+	_submit(request, bool(options.get("reject_outdated", false)))
+	return request
+
+
+## Géante à 1 km² en mémoire (sans lancer de calcul), ou null.
+func get_gas_giant(descriptor: Variant) -> PGGasGiantField:
+	var id := _id_of(descriptor)
+	var field := _gas_fields.get(id) as PGGasGiantField
+	if field != null:
+		_touch_gas(id)
+	return field
+
+
+func has_gas_giant(descriptor: Variant) -> bool:
+	return _gas_fields.has(_id_of(descriptor))
+
+
+## Vide les géantes à 1 km² en mémoire (celles sans calcul en cours ni épinglées).
+func clear_gas_giants() -> void:
+	for id in _gas_lru.duplicate():
+		var field := _gas_fields.get(id) as PGGasGiantField
+		if field != null and field.pin_count == 0 and not _works.has("%s|gas" % id):
+			_evict_gas(id, "clear")
+
+
+## Mémoire occupée par les géantes à 1 km² (champs grossiers et tuiles).
+func gas_giant_memory_bytes() -> int:
+	var total := 0
+	for field_value in _gas_fields.values():
+		total += (field_value as PGGasGiantField).memory_bytes()
+	return total
 
 
 ## Planète en mémoire (sans lancer de génération), ou null. Compte comme un
@@ -253,6 +319,8 @@ func get_stats() -> Dictionary:
 	result["planets"] = _entries.size()
 	result["previews"] = _previews.size()
 	result["preview_bytes"] = preview_memory_bytes()
+	result["gas_giants"] = _gas_fields.size()
+	result["gas_giant_bytes"] = gas_giant_memory_bytes()
 	result["queued"] = _queue.size()
 	return result
 
@@ -280,6 +348,8 @@ func shutdown() -> void:
 			pending.erase("task")
 	for key in _lru.duplicate():
 		_evict_key(key, "shutdown")
+	for gas_id in _gas_lru.duplicate():
+		_evict_gas(gas_id, "shutdown")
 	if not disk_cache_enabled and not _temp_root.is_empty():
 		_remove_tree(_temp_root)
 	_shutting_down = false
@@ -332,6 +402,13 @@ func _submit(request: PGPlanetRequest, reject_outdated: bool) -> void:
 ## Chemin d'une demande : mémoire, aperçu connu, disque, ou file de génération.
 func _route(request: PGPlanetRequest) -> void:
 	var id := request.descriptor.get_id()
+	if request.descriptor.uses_atmospheric_tiles():
+		_route_gas(request)
+		return
+	if request.has_meta("gas_tiles"):
+		_fail_deferred(request, {"code": "not_atmospheric",
+				"message": "Ce descripteur n'est pas une géante gazeuse à rayon réaliste (rayon d'environ 1630 km et plus)."})
+		return
 	if request.kind == PGPlanetRequest.Kind.PREVIEW:
 		var known := get_preview(id)
 		if known != null:
@@ -505,6 +582,9 @@ func _pump() -> void:
 
 
 func _start_work(work: Dictionary) -> void:
+	if int(work["kind"]) == WORK_GAS:
+		_start_gas_work(work)
+		return
 	var descriptor := work["descriptor"] as PGPlanetDescriptor
 	work["state"] = WorkState.RUNNING
 	work["started_msec"] = Time.get_ticks_msec()
@@ -915,6 +995,236 @@ func _evict_key(key: String, reason: String) -> void:
 	if entry.tiled and not disk_cache_enabled:
 		_remove_tree(entry.get_tile_root().get_base_dir())
 	emit_signal("planet_evicted", entry.id, reason)
+
+
+# ---------------------------------------------------------------------------
+# Géantes gazeuses à 1 km² (lot L16)
+# ---------------------------------------------------------------------------
+
+func _route_gas(request: PGPlanetRequest) -> void:
+	var id := request.descriptor.get_id()
+	var wants_tiles := request.has_meta("gas_tiles")
+	if not wants_tiles and request.kind != PGPlanetRequest.Kind.PREVIEW:
+		_fail_deferred(request, {"code": "use_gas_giant_tiles",
+				"message": "Une géante gazeuse à rayon réaliste n'existe qu'à la demande : utiliser request_gas_giant_tiles()."})
+		return
+	if request.kind == PGPlanetRequest.Kind.PREVIEW:
+		var known := get_preview(id)
+		if known != null:
+			_stats["memory_hits"] += 1
+			call_deferred("_resolve", request, known)
+			return
+	var field := _gas_fields.get(id) as PGGasGiantField
+	if field != null and field.is_ready():
+		if wants_tiles and field.has_tiles(request.tiles):
+			_stats["memory_hits"] += 1
+			_touch_gas(id)
+			call_deferred("_resolve_gas", request, field)
+			return
+		if request.kind == PGPlanetRequest.Kind.PREVIEW:
+			_stats["memory_hits"] += 1
+			call_deferred("_resolve_gas_preview", request, field)
+			return
+	var key := "%s|gas" % id
+	var work := _works.get(key, {}) as Dictionary
+	if not work.is_empty():
+		if work["state"] == WorkState.QUEUED:
+			_merge_into_work(work, request)
+			request.state = PGPlanetRequest.State.QUEUED
+			_emit_queue_changed()
+			return
+		if work["state"] == WorkState.RUNNING and not bool(work["cancelling"]) and _work_covers(work, request):
+			_merge_into_work(work, request)
+			request.state = PGPlanetRequest.State.RUNNING
+			return
+		(work["followups"] as Array).append(request)
+		return
+	work = _new_work(key, WORK_GAS, request)
+	_works[key] = work
+	_queue.append(work)
+	_emit_queue_changed()
+	_pump()
+
+
+## Calcule sur le worker GPU le champ grossier (une fois) puis les tuiles demandées.
+func _start_gas_work(work: Dictionary) -> void:
+	var descriptor := work["descriptor"] as PGPlanetDescriptor
+	var id := str(work["id"])
+	work["state"] = WorkState.RUNNING
+	work["started_msec"] = Time.get_ticks_msec()
+	_active_work = work
+	for request_value in work["requests"]:
+		(request_value as PGPlanetRequest).state = PGPlanetRequest.State.RUNNING
+		(request_value as PGPlanetRequest)._update_progress("gas_giant", 0.05)
+	var field := _gas_fields.get(id) as PGGasGiantField
+	if field == null:
+		var params := descriptor.compile_parameters()
+		if params.is_empty():
+			_active_work = {}
+			_finish_work_failed(work, {"code": "invalid_descriptor", "message": "Le descripteur ne compile pas."})
+			_pump()
+			return
+		params.merge(gas_giant_overrides, true)
+		field = PGGasGiantField.new(descriptor, params)
+		_gas_fields[id] = field
+		_gas_lru.append(id)
+	_touch_gas(id)
+	var tiles: Array = (work["tiles"] as Array).duplicate()
+	var token := PGGenerationCancelToken.new()
+	work["job"] = token
+	work["field"] = field
+	var submitted := PGGPUGenerationWorker.submit(func() -> void:
+		var report := field.compute(tiles, token)
+		call_deferred("_on_gas_done", work, report))
+	if not submitted:
+		_active_work = {}
+		if not field.is_ready():
+			_drop_gas(id)
+		_finish_work_failed(work, {"code": "generation_not_started",
+				"message": "Le worker GPU n'accepte pas de travail."})
+		_pump()
+		return
+	_emit_queue_changed()
+	if bool(work["cancelling"]):
+		token.cancel(JOB_CANCEL_REASON)
+
+
+func _on_gas_done(work: Dictionary, report: Dictionary) -> void:
+	if _active_work.get("key", "") == work["key"]:
+		_active_work = {}
+	work["generation_ms"] = Time.get_ticks_msec() - int(work["started_msec"])
+	work["state"] = WorkState.DONE
+	work["job"] = null
+	_works.erase(work["key"])
+	var id := str(work["id"])
+	var field := work.get("field") as PGGasGiantField
+	var requests: Array = (work["requests"] as Array).duplicate()
+	if _shutting_down:
+		for request_value in requests:
+			var request := request_value as PGPlanetRequest
+			if not request.is_done():
+				request._finish_cancelled("service_shutdown")
+		return
+	if not bool(report.get("ok", false)):
+		if field != null and not field.is_ready():
+			_drop_gas(id)
+		if bool(report.get("cancelled", false)):
+			_stats["cancelled"] += 1
+			for request_value in requests:
+				var request := request_value as PGPlanetRequest
+				if not request.is_done():
+					request._finish_cancelled(str(report.get("reason", "user")))
+					emit_signal("request_cancelled", request, str(report.get("reason", "user")))
+		else:
+			_stats["failed"] += 1
+			for request_value in requests:
+				_finish_request_failed(request_value as PGPlanetRequest, {"code": "gas_giant_failed",
+						"message": "Le calcul de la géante a échoué (%s)." % str(report.get("reason", "")),
+						"reason": str(report.get("reason", ""))})
+		_reroute_followups(work)
+		_emit_queue_changed()
+		_pump()
+		return
+	_stats["generated"] += 1
+	last_generation_stats.append({
+		"id": id,
+		"kind": "gas_tiles",
+		"radius_km": (work["descriptor"] as PGPlanetDescriptor).get_planet_radius_km(),
+		"generation_ms": int(work["generation_ms"]),
+		"tiles": int(report.get("computed", 0)),
+		"coarse_ms": field.coarse_ms if field != null else 0,
+	})
+	_touch_gas(id)
+	_enforce_gas_budget(id)
+	for request_value in requests:
+		var request := request_value as PGPlanetRequest
+		if request.is_done():
+			continue
+		if request.kind == PGPlanetRequest.Kind.PREVIEW:
+			_resolve_gas_preview(request, field)
+		else:
+			_resolve_gas(request, field)
+	_reroute_followups(work)
+	_emit_queue_changed()
+	_pump()
+
+
+func _resolve_gas(request: PGPlanetRequest, field: PGGasGiantField) -> void:
+	if request.is_done():
+		return
+	request._finish_completed(field)
+	emit_signal("gas_giant_ready", request, field)
+
+
+## L'aperçu 512×256 d'une géante est la carte globale du champ grossier réduite.
+func _resolve_gas_preview(request: PGPlanetRequest, field: PGGasGiantField) -> void:
+	if request.is_done():
+		return
+	var preview := _previews.get(field.id) as PGPlanetPreview
+	if preview == null and field.get_overview() != null:
+		preview = PGPlanetPreview.build(field.id, field.descriptor.output_revision, field.get_overview(),
+				null, null, 0.0, field.get_dimensions())
+		_store_preview(preview)
+	if preview == null:
+		_finish_request_failed(request, {"code": "preview_unavailable", "message": "L'aperçu n'a pas pu être produit."})
+		return
+	_resolve(request, preview)
+
+
+func _touch_gas(id: String) -> void:
+	var field := _gas_fields.get(id) as PGGasGiantField
+	if field == null:
+		return
+	_gas_lru.erase(id)
+	_gas_lru.append(id)
+	field.touch()
+
+
+func _enforce_gas_budget(protected_id: String) -> void:
+	var guard := 0
+	while gas_giant_memory_bytes() > gas_giant_budget_bytes and _gas_lru.size() > 1 and guard < 1000:
+		guard += 1
+		var victim := ""
+		for id in _gas_lru:
+			var field := _gas_fields.get(id) as PGGasGiantField
+			if id == protected_id or field == null or field.pin_count > 0 or _works.has("%s|gas" % id):
+				continue
+			victim = id
+			break
+		if victim.is_empty():
+			break
+		_evict_gas(victim, "lru")
+
+
+func _evict_gas(id: String, reason: String) -> void:
+	if not _gas_fields.has(id):
+		return
+	_stats["evicted"] += 1
+	_drop_gas(id)
+	emit_signal("planet_evicted", id, reason)
+
+
+## Retire une géante du cache et libère ses ressources GPU sur le worker GPU.
+func _drop_gas(id: String) -> void:
+	var field := _gas_fields.get(id) as PGGasGiantField
+	_gas_fields.erase(id)
+	_gas_lru.erase(id)
+	if field == null:
+		return
+	field.release()
+	PGGPUGenerationWorker.submit(func() -> void: field.release_gpu())
+
+
+## Empêche l'éviction d'une géante (celle où se trouve le joueur).
+func pin_gas_giant(field: PGGasGiantField) -> void:
+	if field != null:
+		field.pin_count += 1
+
+
+func unpin_gas_giant(field: PGGasGiantField) -> void:
+	if field != null and field.pin_count > 0:
+		field.pin_count -= 1
+		_enforce_gas_budget("")
 
 
 # ---------------------------------------------------------------------------

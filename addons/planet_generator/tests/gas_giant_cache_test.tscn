@@ -1,0 +1,6 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://addons/planet_generator/tests/gas_giant_cache_test.gd" id="1_l16cache"]
+
+[node name="GasGiantCacheTest" type="Node"]
+script = ExtResource("1_l16cache")

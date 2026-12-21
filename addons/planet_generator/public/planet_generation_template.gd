@@ -193,8 +193,8 @@ func validation_report() -> Dictionary:
 		var value: Variant = get(key)
 		if definition.has("min") and float(value) < float(definition["min"]):
 			errors.append("%s is below its minimum (%s)." % [key, definition["min"]])
-		if definition.has("max") and float(value) > float(definition["max"]):
-			errors.append("%s is above its maximum (%s)." % [key, definition["max"]])
+		if definition.has("max") and float(value) > PGParameterSchema.max_for_type(key, planet_type):
+			errors.append("%s is above its maximum (%s)." % [key, PGParameterSchema.max_for_type(key, planet_type)])
 	return {"ok": errors.is_empty(), "errors": errors, "warnings": warnings}
 
 
@@ -285,7 +285,9 @@ static func _clamp_float(value: float, definition: Dictionary) -> float:
 	if definition.has("min"):
 		value = maxf(value, float(definition["min"]))
 	if definition.has("max"):
-		value = minf(value, float(definition["max"]))
+		# Les clés à plafond par type (rayon des géantes) sont bornées au plus
+		# haut plafond ici ; validation_report() applique celui du type.
+		value = minf(value, float(definition.get("gas_giant_max", definition["max"])))
 	return value
 
 
