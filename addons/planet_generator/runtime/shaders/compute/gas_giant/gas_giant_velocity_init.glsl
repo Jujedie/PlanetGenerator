@@ -4,22 +4,24 @@
 #include "res://addons/planet_generator/runtime/shaders/common/planet_geometry.glslinc"
 
 // ============================================================================
-// GAS GIANT VELOCITY INIT — champ d'écoulement statique (curl-noise)
+// GAS GIANT VELOCITY INIT — champ d'écoulement statique
 // ============================================================================
-// Calcule un champ de vélocité 2D (vx, vy) à divergence nulle, combinant :
-// - Des jets zonaux (vent moyen par bande de latitude, alternant de sens)
-// - Des tourbillons multi-échelles (curl noise, 3 octaves)
+// Calcule un champ de vélocité 2D (vx, vy) à divergence quasi nulle, somme de :
+// - jets zonaux u(lat) issus de l'échelle de Rhines (table calculée côté CPU
+//   par gas_giant_phase.gd, symétrique à une petite perturbation près) ;
+// - vortex longue durée (fonction de courant gaussienne elliptique
+//   stationnaire : lignes de courant fermées, le colorant y reste piégé) ;
+// - tourbillons multi-échelles dérivés d'une fonction de courant bruitée,
+//   étirée d'est en ouest hors des pôles (les jets canalisent les ondes de
+//   Rossby), isotrope dans le régime polaire.
 //
 // Ce champ est calculé UNE SEULE FOIS et sert ensuite à advecter le
-// "colorant" (dye) sur plusieurs passes (gas_giant_advect.glsl), ce qui
-// produit un véritable écoulement turbulent au lieu d'un simple warp
-// statique : le curl noise est mathématiquement garanti sans divergence,
-// donc il forme naturellement des tourbillons/cisaillements au lieu de
-// simples taches.
+// colorant (gas_giant_advect.glsl).
 //
 // Sortie :
-// - velocity_texture (RGBA32F) : R=vx, G=vy, B=vorticité locale (utilisée
-//   par la passe finale pour détecter les tempêtes), A=inutilisé
+// - velocity_texture (RGBA32F) : R = vx, G = vy (cellules par itération,
+//   +y = Sud), B = intensité tourbillonnaire locale, A = marqueur de vortex
+//   signé : G_max ∈ [0, 1] du vortex dominant, + anticyclone / - cyclone.
 // ============================================================================
 
 layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
@@ -30,14 +32,35 @@ layout(set = 1, binding = 0, std140) uniform VelocityParams {
     uint seed;
     uint width;
     uint height;
-    float cylinder_radius;
-    uint num_bands;
-    float jet_strength;
-    float eddy_strength;
+    uint vortex_count;
+    float cylinder_radius;  // largeur / 2π : rayon en cellules équatoriales
+    float jet_strength;     // vitesse d'une unité de jet (cellules / itération)
+    float eddy_strength;    // intensité des tourbillons (cellules / itération)
+    float band_count;       // alternances zone/ceinture par hémisphère (Rhines)
+    float polar_lat_n;      // début du régime polaire (degrés)
+    float polar_lat_s;
+    float padding0;
     float padding1;
 } params;
 
-const float PI = 3.14159265359;
+// Profil zonal : 721 entrées de -90° à +90° (pas 0,25°).
+// x = u (unités de jet), y = Z zone/ceinture, z = indice de bande, w = facteur tourbillons
+layout(set = 1, binding = 1, std430) readonly buffer JetProfile {
+    vec4 profile[];
+};
+
+// Vortex : a = (lon, lat, demi-axe est-ouest, demi-axe nord-sud) en radians,
+// b = (vitesse max signée, type, vent de fond au centre, +1 anticyclone/-1 cyclone)
+struct Vortex {
+    vec4 a;
+    vec4 b;
+};
+layout(set = 1, binding = 2, std430) readonly buffer Vortices {
+    Vortex vortices[];
+};
+
+const float PROFILE_STEP_DEG = 0.25;
+const int PROFILE_SIZE = 721;
 
 // ============================================================================
 // BRUIT
@@ -102,23 +125,43 @@ float fbm(vec3 p, int octaves, float persistence, float lacunarity, uint s) {
 }
 
 // ============================================================================
-// CURL NOISE — champ à divergence nulle (rotationnel)
+// PROFIL ZONAL
 // ============================================================================
-// tangent_lon / tangent_lat sont les directions tangentes réelles (est, nord)
-// à la surface de la sphère au point échantillonné : cela garde le champ cohérent
-// avec le wrap horizontal seamless.
-vec2 curlWarp(vec3 p, vec3 tangent_lon, vec3 tangent_lat, float freq, uint seed_offset, float eps) {
-    vec3 pf = p * freq;
 
-    float n_lat_p = fbm(pf + tangent_lat * eps, 4, 0.55, 2.0, seed_offset);
-    float n_lat_m = fbm(pf - tangent_lat * eps, 4, 0.55, 2.0, seed_offset);
-    float n_lon_p = fbm(pf + tangent_lon * eps, 4, 0.55, 2.0, seed_offset);
-    float n_lon_m = fbm(pf - tangent_lon * eps, 4, 0.55, 2.0, seed_offset);
+vec4 profileAt(float lat_rad) {
+    float f = clamp((degrees(lat_rad) + 90.0) / PROFILE_STEP_DEG, 0.0, float(PROFILE_SIZE - 1));
+    int i0 = int(floor(f));
+    int i1 = min(i0 + 1, PROFILE_SIZE - 1);
+    return mix(profile[i0], profile[i1], f - float(i0));
+}
 
-    float d_lat = (n_lat_p - n_lat_m) / (2.0 * eps);
-    float d_lon = (n_lon_p - n_lon_m) / (2.0 * eps);
+float polarWeight(float lat_rad) {
+    float polar_lat = lat_rad >= 0.0 ? params.polar_lat_n : params.polar_lat_s;
+    return smoothstep(polar_lat - 8.0, polar_lat + 4.0, abs(degrees(lat_rad)));
+}
 
-    return vec2(d_lat, -d_lon);
+// ============================================================================
+// FONCTION DE COURANT DES TOURBILLONS
+// ============================================================================
+// Coordonnées de bruit sans couture : la longitude passe par (cos, sin), la
+// composante horizontale est comprimée d'un facteur `stretch` (structures
+// allongées d'est en ouest), la latitude reste linéaire. Le rayon du cercle
+// suit cos(lat) : l'échelle physique est conservée jusqu'aux pôles.
+float eddyStream(float lon, float lat, float stretch, float scale) {
+    float c = cos(lat);
+    vec3 q = vec3(c * cos(lon) / stretch, c * sin(lon) / stretch, lat);
+    vec3 offset = vec3(17.3, 41.7, 9.1);
+    float psi = 0.0;
+    // 3 octaves de fonction de courant, chacune divisée par sa fréquence pour
+    // donner des vitesses du même ordre à toutes les échelles.
+    float freqs[3] = float[3](3.0, 9.0, 24.0);
+    float amps[3] = float[3](1.0, 0.9, 0.75);
+    for (int o = 0; o < 3; o++) {
+        float f = freqs[o] * scale;
+        float n = fbm(q * f + offset * float(o + 1), 3, 0.5, 2.0, params.seed + 1000u * uint(o + 1));
+        psi += amps[o] * (n - 0.5) / f;
+    }
+    return psi;
 }
 
 // ============================================================================
@@ -131,42 +174,85 @@ void main() {
     int h = int(params.height);
     if (pos.x >= w || pos.y >= h) return;
 
-    // Latitude réelle normalisée [-1, 1] (positive au Nord) et base tangente
-    // (est, nord) de la sphère au centre de la cellule (contrat de grille).
-    float lat = pg_cell_latitude_norm(pos, params.width, params.height);
-    vec3 unit_point = pg_cell_unit_vector(pos, params.width, params.height);
-    vec3 cyl = pg_noise_rotate(unit_point) * params.cylinder_radius;
-    vec3 tangent_lon = pg_noise_rotate(pg_east_at(unit_point));
-    vec3 tangent_lat = pg_noise_rotate(pg_north_at(unit_point));
+    float lat = pg_cell_latitude(pos, params.width, params.height);
+    float lon = pg_cell_longitude(pos, params.width, params.height);
+    float cos_lat = max(cos(lat), PG_MIN_COS_LAT);
+    float R = params.cylinder_radius;
 
-    float base_freq = 1.4 / params.cylinder_radius;
+    vec4 prof = profileAt(lat);
+    float polar = polarWeight(lat);
 
-    vec2 flow_L = curlWarp(cyl, tangent_lon, tangent_lat, base_freq * 0.6, params.seed + 1000u, 0.6);
-    vec2 flow_M = curlWarp(cyl, tangent_lon, tangent_lat, base_freq * 2.2, params.seed + 2000u, 0.35);
-    vec2 flow_S = curlWarp(cyl, tangent_lon, tangent_lat, base_freq * 6.0, params.seed + 3000u, 0.18);
+    // --- Vortex longue durée -------------------------------------------------
+    // ψ_i = Γ_i·exp(-(dx²/a² + dy²/b²)) en cellules équatoriales ;
+    // u = -∂ψ/∂y, v = ∂ψ/∂x. Γ = V·b / 0.86 pour une vitesse maximale V.
+    // Le vent de fond u_c au centre est annulé localement par
+    // ψ_c = u_c·dy·W (fenêtre W deux fois plus large, divergence nulle), de
+    // sorte que le vortex reste en place pendant toute l'advection.
+    float v_east = 0.0;
+    float v_north = 0.0;
+    float marker = 0.0;
+    float marker_abs = 0.0;
+    float vortex_cover = 0.0;
+    for (uint i = 0u; i < params.vortex_count; i++) {
+        Vortex vx = vortices[i];
+        float dlon = mod(lon - vx.a.x + PG_PI, PG_TAU) - PG_PI;
+        float dx = dlon * cos_lat * R;
+        float dy = (lat - vx.a.y) * R;
+        float a = vx.a.z * R;
+        float b = vx.a.w * R;
+        float r2 = dx * dx / (a * a) + dy * dy / (b * b);
+        if (r2 > 30.0) continue;
+        float G = exp(-r2);
+        float gamma = vx.b.x * params.jet_strength * b / 0.86;
+        v_east += gamma * G * 2.0 * dy / (b * b);
+        v_north += -gamma * G * 2.0 * dx / (a * a);
 
-    vec2 eddy = (flow_L * 1.0 + flow_M * 0.6 + flow_S * 0.3) * params.eddy_strength;
+        float u_c = vx.b.z * params.jet_strength;
+        float W = exp(-0.25 * r2);
+        v_east += -u_c * W * (1.0 - dy * dy / (2.0 * b * b));
+        v_north += -u_c * W * dx * dy / (2.0 * a * a);
 
-    // Jet zonal moyen : alternance de sens par bande de latitude, magnitude
-    // modulée par un bruit lent (comme les jet-streams réels des géantes gazeuses)
-    float jet_phase = lat * float(params.num_bands) * PI * 0.5;
-    float jet_sign = sin(jet_phase);
-    float jet_mod = 0.6 + 0.4 * fbm(cyl * base_freq * 0.2, 3, 0.5, 2.0, params.seed + 5000u);
-    float jet_speed = jet_sign * jet_mod * params.jet_strength;
+        vortex_cover = max(vortex_cover, G);
+        if (G > marker_abs) {
+            marker_abs = G;
+            marker = G * vx.b.w;
+        }
+    }
+
+    // --- Jets zonaux ---------------------------------------------------------
+    v_east += prof.x * params.jet_strength;
+
+    // --- Tourbillons ---------------------------------------------------------
+    // Échelle des tourbillons liée à la largeur des bandes (Rhines).
+    float scale = clamp(params.band_count / 12.0, 0.4, 2.2);
+    float stretch = mix(2.4, 1.0, polar);
+    float d_lat = 0.6 / R;
+    float d_lon = 0.6 / (R * cos_lat);
+    float psi_n = eddyStream(lon, lat + d_lat, stretch, scale);
+    float psi_s = eddyStream(lon, lat - d_lat, stretch, scale);
+    float psi_e = eddyStream(lon + d_lon, lat, stretch, scale);
+    float psi_w = eddyStream(lon - d_lon, lat, stretch, scale);
+    // Dérivées par radian d'arc (vitesse sans dimension, O(1)).
+    float e_u = -(psi_n - psi_s) / (2.0 * d_lat);
+    float e_v = (psi_e - psi_w) / (2.0 * d_lon * cos_lat);
+    // Les tourbillons sont plus intenses dans les ceintures et aux pôles et
+    // ne pénètrent pas le cœur des vortex.
+    float eddy_gain = params.eddy_strength * 0.45 * prof.w * (1.0 - 0.9 * vortex_cover);
+    v_east += e_u * eddy_gain;
+    v_north += e_v * eddy_gain;
 
     // Vitesse physique (est, nord) en largeurs de cellule équatoriales, puis
-    // convertie en cellules par itération pour l'advection : près des pôles
-    // une cellule est plus étroite (plus de colonnes) et plus haute (moins de
-    // lignes). Les lignes croissent vers le Sud.
-    float v_east = jet_speed + eddy.y;
-    float v_north = eddy.x;
+    // convertie en cellules par itération : près des pôles une cellule est
+    // plus étroite (plus de colonnes) et plus haute (moins de lignes). Les
+    // lignes croissent vers le Sud.
     vec2 cell_size_eq = pg_cell_size_eq(pos, params.width, params.height);
-    float vx = v_east / cell_size_eq.x;
-    float vy = -v_north / cell_size_eq.y;
+    float vx_cells = v_east / cell_size_eq.x;
+    float vy_cells = -v_north / cell_size_eq.y;
+    // Garde-fou : à la toute première ligne, une cellule couvre ~10° de
+    // longitude ; on borne le déplacement à un quart de tour.
+    vx_cells = clamp(vx_cells, -0.25 * float(w), 0.25 * float(w));
 
-    // Vorticité locale (les champs curl sont déjà rotationnels par construction,
-    // leur norme donne directement une bonne mesure d'intensité tourbillonnaire)
-    float vorticity_mag = length(flow_M) + length(flow_S) * 0.6;
+    float turbulence = length(vec2(e_u, e_v)) * prof.w;
 
-    imageStore(velocity_texture, pos, vec4(vx, vy, vorticity_mag, 0.0));
+    imageStore(velocity_texture, pos, vec4(vx_cells, vy_cells, turbulence, marker));
 }
