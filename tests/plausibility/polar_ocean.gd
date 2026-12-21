@@ -36,7 +36,7 @@ func _run() -> void:
 			var i := y * resolution.x + x
 			if heights[i] >= sea_level:
 				continue
-			var dry := water[i] == HydrologySolver.WATER_NONE
+			var dry := water[i] == PGHydrologySolver.WATER_NONE
 			below += 1
 			if dry:
 				below_dry += 1

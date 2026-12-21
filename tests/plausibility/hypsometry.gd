@@ -16,7 +16,7 @@ func _ready() -> void:
 
 
 func _run() -> void:
-	var mountain := PlanetTemplates.values("Mountain World")
+	var mountain := PGPlanetTemplates.values("Mountain World")
 	var p := C.params(C.DEFAULT_RESOLUTION, mountain)
 	var layers := C.run_full(p)
 	if not layers.has("geo"):

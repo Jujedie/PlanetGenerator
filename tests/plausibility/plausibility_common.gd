@@ -19,19 +19,19 @@ const DEFAULT_SEED := 2577655122
 
 
 static func params(resolution: Vector2i, overrides: Dictionary = {}) -> Dictionary:
-	var p := PlanetParameterSchema.defaults()
+	var p := PGParameterSchema.defaults()
 	p["seed"] = DEFAULT_SEED
 	p["resolution"] = resolution
 	p["global_dimensions"] = resolution
 	p["planet_radius"] = 150.0
-	p["planet_type"] = Enum.TYPE_TERRAN
+	p["planet_type"] = PGPlanetData.TYPE_TERRAN
 	p["avg_temperature"] = 15.0
 	p["ocean_ratio"] = 71.0
 	p["large_monolithic_lifecycle"] = false
 	for key in overrides:
 		p[key] = overrides[key]
 	# Clés dérivées, comme dans _compile_generation_params() de master.gd.
-	p["global_cell_area_km2"] = PlanetGridContract.effective_cell_area_km2(float(p["planet_radius"]), resolution)
+	p["global_cell_area_km2"] = PGPlanetGridContract.effective_cell_area_km2(float(p["planet_radius"]), resolution)
 	p["admin_country_enclave_cleanup"] = true
 	p["admin_country_enclave_max_fraction"] = 0.30
 	p["admin_country_enclave_dominance"] = 0.60
@@ -46,11 +46,11 @@ static func params(resolution: Vector2i, overrides: Dictionary = {}) -> Dictiona
 ## l'export (octets bruts), ou un dictionnaire vide si le GPU est indisponible.
 static func run_full(p: Dictionary) -> Dictionary:
 	var resolution: Vector2i = p["resolution"]
-	var gpu := GPUContext.new(resolution)
+	var gpu := PGGPUContext.new(resolution)
 	if gpu == null or gpu.rd == null:
 		push_error("[Plausibility] RenderingDevice indisponible")
 		return {}
-	var orchestrator := GPUOrchestrator.new(gpu, resolution, p)
+	var orchestrator := PGGPUOrchestrator.new(gpu, resolution, p)
 	if orchestrator == null or orchestrator.rd == null:
 		push_error("[Plausibility] Orchestrateur non initialisé")
 		gpu.cleanup()
@@ -72,11 +72,11 @@ static func run_until_climate(p: Dictionary) -> Dictionary:
 	var resolution: Vector2i = p["resolution"]
 	var w := resolution.x
 	var h := resolution.y
-	var gpu := GPUContext.new(resolution)
+	var gpu := PGGPUContext.new(resolution)
 	if gpu == null or gpu.rd == null:
 		push_error("[Plausibility] RenderingDevice indisponible")
 		return {}
-	var orchestrator := GPUOrchestrator.new(gpu, resolution, p)
+	var orchestrator := PGGPUOrchestrator.new(gpu, resolution, p)
 	if orchestrator == null or orchestrator.rd == null:
 		push_error("[Plausibility] Orchestrateur non initialisé")
 		gpu.cleanup()
@@ -146,7 +146,7 @@ static func fingerprint(layers: Dictionary) -> Dictionary:
 ## Latitude réelle (degrés) du centre de la ligne `y` selon le contrat de
 ## grille (projection cylindrique équivalente de Lambert).
 static func contract_latitude_deg(y: int, resolution: Vector2i) -> float:
-	var lon_lat := PlanetGridContract.global_cell_to_world(Vector2i(0, y), resolution)
+	var lon_lat := PGPlanetGridContract.global_cell_to_world(Vector2i(0, y), resolution)
 	return rad_to_deg(lon_lat.y)
 
 
@@ -163,5 +163,5 @@ static func report(id: String, ok: bool, measured: Variant, expected: Variant, d
 
 
 static func finish(tree: SceneTree, setup_ok: bool) -> void:
-	GPUContext.shutdown_shared_device()
+	PGGPUContext.shutdown_shared_device()
 	tree.quit(0 if setup_ok else 1)
