@@ -28,7 +28,7 @@ layout(set = 1, binding = 0, std140) uniform CloudsParams {
     float cylinder_radius;   // Pour bruit seamless
     uint atmosphere_type;    // 0=Terre, 1=Toxique, 2=Volcanique, 3=Sans atm
     float cloud_density;     // Densité des nuages [0, 1]
-    float padding1;
+    float logical_width;     // Largeur logique (cellules de 1 km²) au rayon réel, 0 = width
 } params;
 
 // ============================================================================
@@ -128,8 +128,12 @@ void main() {
     // de la planète : une exportation plus grande révèle davantage de détail
     // au lieu d'agrandir les mêmes taches cotonneuses.
     vec3 coords = pg_cell_sphere_point(pixel, params.width, params.height, params.cylinder_radius);
+    // Taille physique de la planète (largeur logique 1 km²), indépendante de
+    // la grille de calcul : une grille grossière (pipeline tuilé) ou une
+    // grille fine donnent les mêmes systèmes nuageux.
+    float physical_width = params.logical_width > 0.0 ? params.logical_width : float(params.width);
     float resolution_scale = clamp(
-        sqrt(max(float(params.width) / 2048.0, float(params.height) / 1024.0)),
+        sqrt(physical_width / 2048.0),
         0.82,
         2.4
     );

@@ -154,7 +154,10 @@ func _analyze(
 					ocean_precipitation.append(humidity)
 				elif u > 0.34 and u < 0.42:
 					inland_precipitation.append(humidity)
-			if v > 0.18 and v < 0.34:
+			# Grille à aire égale (Lambert, L6) : v = (1 - sin lat) / 2. La bande
+			# 0,09-0,21 couvre 35-55° N, entièrement dans les vents d'ouest ;
+			# l'ancienne bande 0,18-0,34 (19-40° N) chevauchait les alizés.
+			if v > 0.09 and v < 0.21:
 				if u > 0.43 and u < 0.48:
 					windward_precipitation.append(humidity)
 				elif u > 0.52 and u < 0.59:

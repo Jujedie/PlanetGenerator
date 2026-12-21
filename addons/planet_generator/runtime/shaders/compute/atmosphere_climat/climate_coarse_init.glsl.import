@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://coyr838ly2o4q"
+path="res://.godot/imported/climate_coarse_init.glsl-1d38751494bbf3f2a8775daec198de1c.res"
+
+[deps]
+
+source_file="res://addons/planet_generator/runtime/shaders/compute/atmosphere_climat/climate_coarse_init.glsl"
+dest_files=["res://.godot/imported/climate_coarse_init.glsl-1d38751494bbf3f2a8775daec198de1c.res"]
+
+[params]
+

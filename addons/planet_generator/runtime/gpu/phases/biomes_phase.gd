@@ -69,7 +69,10 @@ func run(params: Dictionary, w: int, h: int) -> void:
 	print("  • Classification des biomes...")
 	_dispatch_biome_classify(
 		w, h, groups_x, groups_y, seed_val, atmosphere_type, sea_level,
-		cylinder_radius, flux_humidity_boost, river_affluent_threshold, biomes_ssbo
+		cylinder_radius, flux_humidity_boost, river_affluent_threshold, biomes_ssbo,
+		float(params.get("planet_radius", float(w) / 5.0133)),
+		minf(float(params.get("river_riviere_threshold", 1.0e20)), 1.0e20),
+		minf(float(params.get("river_fleuve_threshold", 1.0e20)), 1.0e20)
 	)
 	
 	# === PASSES 2-3 : LISSAGE (2 passes ping-pong) ===
@@ -78,7 +81,8 @@ func run(params: Dictionary, w: int, h: int) -> void:
 		var border_noise = 0.3  # Force du bruit aux frontières
 		
 		for pass_idx in range(2):
-			_dispatch_biome_smooth(w, h, groups_x, groups_y, seed_val, pass_idx, border_noise, biomes_ssbo)
+			_dispatch_biome_smooth(w, h, groups_x, groups_y, seed_val, pass_idx, border_noise, biomes_ssbo,
+				float(params.get("global_cell_area_km2", 1.0)))
 	else:
 		push_warning("[Orchestrator] ⚠️ biome_smooth shader not ready, skipping smoothing")
 	
@@ -92,7 +96,8 @@ func run(params: Dictionary, w: int, h: int) -> void:
 func _dispatch_biome_classify(w: int, h: int, groups_x: int, groups_y: int, 
 		seed_val: int, atmosphere_type: int, sea_level: float, 
 		cylinder_radius: float, flux_humidity_boost: float,
-		river_affluent_threshold: float, biomes_ssbo: RID) -> void:
+		river_affluent_threshold: float, biomes_ssbo: RID, radius_km: float = 150.0,
+		river_riviere_threshold: float = 1.0e20, river_fleuve_threshold: float = 1.0e20) -> void:
 	
 	# Vérifier les textures nécessaires
 	var required_textures = ["geo", "climate", "water_mask", "river_flux", "biome_id", "biome_colored"]
@@ -116,12 +121,21 @@ func _dispatch_biome_classify(w: int, h: int, groups_x: int, groups_y: int,
 	tex_uniforms.append(ctx.gpu.create_texture_uniform(4, ctx.gpu.textures["biome_id"]))
 	# Binding 5: biome_colored (writeonly)
 	tex_uniforms.append(ctx.gpu.create_texture_uniform(5, ctx.gpu.textures["biome_colored"]))
+	# Binding 6: climate_physics (lot L10 : P en mm/an, amplitude saisonnière).
+	# Repli sur climate si la phase atmosphère n'a pas produit les champs
+	# physiques (les contraintes saisonnières ne s'appliquent qu'aux planètes
+	# terrestres, qui les ont toujours).
+	var physics_tex: RID = ctx.gpu.textures.get("climate_physics", ctx.gpu.textures["climate"])
+	tex_uniforms.append(ctx.gpu.create_texture_uniform(6, physics_tex))
 	
 	var tex_set = ctx.rd.uniform_set_create(tex_uniforms, ctx.gpu.shaders["biome_classify"], 0)
 	
-	# === SET 1 : PARAMÈTRES UBO (32 bytes aligné std140) ===
+	# === SET 1 : PARAMÈTRES UBO (48 bytes aligné std140) ===
 	var buffer_bytes = PackedByteArray()
-	buffer_bytes.resize(32)
+	buffer_bytes.resize(48)
+	buffer_bytes.encode_float(32, radius_km)           # rayon physique (km)
+	buffer_bytes.encode_float(36, river_riviere_threshold)
+	buffer_bytes.encode_float(40, river_fleuve_threshold)
 	buffer_bytes.encode_u32(0, w)                       # width
 	buffer_bytes.encode_u32(4, h)                       # height
 	buffer_bytes.encode_u32(8, atmosphere_type)        # atmosphere_type
@@ -165,7 +179,8 @@ func _dispatch_biome_classify(w: int, h: int, groups_x: int, groups_y: int,
 
 ## Dispatch le shader de lissage des biomes (ping-pong)
 func _dispatch_biome_smooth(w: int, h: int, groups_x: int, groups_y: int,
-		seed_val: int, pass_index: int, border_noise: float, biomes_ssbo: RID) -> void:
+		seed_val: int, pass_index: int, border_noise: float, biomes_ssbo: RID,
+		cell_area_km2: float = 1.0) -> void:
 	
 	# Déterminer les textures source/destination selon le pass
 	var src_id_tex: String
@@ -216,7 +231,7 @@ func _dispatch_biome_smooth(w: int, h: int, groups_x: int, groups_y: int,
 	buffer_bytes.encode_u32(8, pass_index)         # pass_index
 	buffer_bytes.encode_u32(12, seed_val)          # seed
 	buffer_bytes.encode_float(16, border_noise)    # border_noise
-	buffer_bytes.encode_float(20, 0.0)             # padding1
+	buffer_bytes.encode_float(20, cell_area_km2)   # aire d'une cellule (km²)
 	buffer_bytes.encode_float(24, 0.0)             # padding2
 	buffer_bytes.encode_float(28, 0.0)             # padding3
 	

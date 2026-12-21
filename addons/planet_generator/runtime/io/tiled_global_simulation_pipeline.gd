@@ -85,8 +85,10 @@ static func macro_parameters(generation_params: Dictionary, coarse_layout: Dicti
 	macro["global_cell_area_km2"] = float(coarse_layout["macro_cell_area_km2"])
 	macro["tiled_global_generation"] = false
 	macro["large_monolithic_lifecycle"] = PGTiledGlobalGenerator.exceeds_preferred_monolithic_budget(macro_dims)
+	# Les tailles minimales d'eau (saltwater/freshwater_min_size) sont en km² et
+	# converties par l'hydrologie via global_cell_area_km2 (lot L11).
 	for key in ["nb_cases_regions", "nb_cases_ocean_regions", "land_department_target_cells",
-			"ocean_department_target_cells", "saltwater_min_size", "freshwater_min_size"]:
+			"ocean_department_target_cells"]:
 		if macro.has(key):
 			macro[key] = maxf(float(macro[key]) / area_ratio, 1.0)
 	var max_dim := maxi(macro_dims.x, macro_dims.y)

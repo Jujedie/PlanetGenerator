@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://njm1abs2wyku"
+path="res://.godot/imported/climate_wind.glsl-3cb462cb2cb684b60b0026883ec4f69a.res"
+
+[deps]
+
+source_file="res://addons/planet_generator/runtime/shaders/compute/atmosphere_climat/climate_wind.glsl"
+dest_files=["res://.godot/imported/climate_wind.glsl-3cb462cb2cb684b60b0026883ec4f69a.res"]
+
+[params]
+

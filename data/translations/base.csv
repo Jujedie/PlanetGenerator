@@ -61,6 +61,9 @@ EROSION_TECTONIQUE_CATEGORIE,Relief & tectonics,Relief et tectonique,Relief und 
 SPREADING_RATE,Spreading rate : {val},Taux d'étalement : {val},Ausbreitungsrate : {val}
 MAX_CRUST_AGE,Max crust age : {val},Âge max de la croûte : {val},Maximales Alter der Kruste : {val}
 SUBSIDENCE_COEFFICIENT,Ocean floor subsidence at 100 Ma : {val},Affaissement du plancher océanique à 100 Ma : {val},Absenkung des Ozeanbodens bei 100 Ma : {val}
+FLUVIAL_ERODIBILITY,River erodibility K : {val},Érodabilité fluviale K : {val},Fluviale Erodierbarkeit K : {val}
+EROSION_DURATION,Erosion duration : {val},Durée de l’érosion : {val},Erosionsdauer : {val}
+HILLSLOPE_DIFFUSION,Hillslope diffusion : {val},Diffusion des versants : {val},Hangdiffusion : {val}
 CRATER_CATEGORIE,Crater category,Catégorie cratère,Kraterkategorie
 CRATER_DENSITY,Crater density : {val},Densité de cratères : {val},Kraterdichte : {val}
 CRATER_MIN_RADIUS,Crater min radius : {val},Rayon min du cratère : {val},Min. Kraterradius : {val}
@@ -529,6 +532,16 @@ BIOME_CRATERES_SECS,Dry Craters,Cratères secs,Trockene Krater
 BIOME_BANQUISE,Sea Ice,Banquise,Meereis
 BIOME_BANQUISE_ACIDE,Acid Sea Ice,Banquise acide,Saures Meereis
 BIOME_BANQUISE_GRISE,Grey Sea Ice,Banquise grise,Graues Meereis
+CLIMAT_CATEGORIE,Climate,Climat,Klima
+CLIMATE_MEAN_MODE,Mean temperature,Température moyenne,Mitteltemperatur
+CLIMATE_MEAN_FIXED,Set by the temperature slider,Fixée par le curseur de température,Durch den Temperaturregler festgelegt
+CLIMATE_MEAN_PHYSICAL,Computed from star and greenhouse effect,Calculée (étoile et effet de serre),Berechnet (Stern und Treibhauseffekt)
+CLIMATE_OBLIQUITY,Axial tilt : {val},Obliquité : {val},Achsneigung : {val}
+CLIMATE_ROTATION_PERIOD,Day length : {val},Durée du jour : {val},Tageslänge : {val}
+CLIMATE_STELLAR_FLUX,Stellar flux (Earth = 100%) : {val},Flux stellaire (Terre = 100 %) : {val},Sternenfluss (Erde = 100 %) : {val}
+CLIMATE_GREENHOUSE,Greenhouse effect (Earth = 100%) : {val},Effet de serre (Terre = 100 %) : {val},Treibhauseffekt (Erde = 100 %) : {val}
+BIOME_RIPISYLVE,Riparian Forest,Ripisylve,Auwald
+BIOME_PLAINE_INONDABLE,Floodplain,Plaine inondable,Überschwemmungsebene
 GEN_PHASE_MACRO_SIMULATION,Global simulation (coarse grid),Simulation globale (grille grossière),Globale Simulation (grobes Raster)
 GEN_STEP_MACRO_SIMULATION,Simulating the whole planet on a coarse grid,Simulation de toute la planète sur une grille grossière,Simulation des ganzen Planeten auf grobem Raster
 GEN_PHASE_OCEAN_RATIO,Ocean ratio,Ratio océan,Ozeananteil

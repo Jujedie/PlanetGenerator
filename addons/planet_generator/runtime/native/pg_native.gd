@@ -11,10 +11,12 @@ extends RefCounted
 ## PGNative.set_enabled(false) (utilisé par les tests de parité).
 
 const ADMIN_CLASS := &"PGNativeAdmin"
+const HYDROLOGY_CLASS := &"PGNativeHydrology"
 
 static var _enabled: bool = true
 static var _checked: bool = false
 static var _admin: Object = null
+static var _hydrology: Object = null
 
 
 ## Instance de PGNativeAdmin, ou null si le chemin GDScript doit être utilisé.
@@ -28,7 +30,17 @@ static func admin() -> Object:
 			return null
 		if ClassDB.class_exists(ADMIN_CLASS) and ClassDB.can_instantiate(ADMIN_CLASS):
 			_admin = ClassDB.instantiate(ADMIN_CLASS)
+		if ClassDB.class_exists(HYDROLOGY_CLASS) and ClassDB.can_instantiate(HYDROLOGY_CLASS):
+			_hydrology = ClassDB.instantiate(HYDROLOGY_CLASS)
 	return _admin
+
+
+## Instance de PGNativeHydrology (hydrologie et érosion, lot L11), ou null si
+## le chemin GDScript doit être utilisé (bibliothèque absente, ancienne
+## bibliothèque sans cette classe, ou chemin natif désactivé).
+static func hydrology() -> Object:
+	admin()
+	return _hydrology if _enabled else null
 
 
 static func is_available() -> bool:
