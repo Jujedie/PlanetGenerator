@@ -96,7 +96,9 @@ func _run_final_map_shader(params: Dictionary, w: int, h: int) -> void:
 	# Rayon réel : les pentes du rendu sont calculées en m/m avec la taille
 	# physique des cellules (0 = déduit de la grille dans le shader).
 	buffer_bytes.encode_float(36, float(params.get("planet_radius", 0.0))) # planet_radius_km
-	buffer_bytes.encode_float(40, 0.0)                # padding2
+	# Graine du rendu : le bruit fractal des écotones et des sols (final_map)
+	# est propre à chaque planète mais reproductible.
+	buffer_bytes.encode_u32(40, int(params.get("seed", 0)) & 0xFFFFFFFF) # render_seed
 	buffer_bytes.encode_float(44, 0.0)                # padding3
 	
 	var param_buffer = ctx.rd.uniform_buffer_create(buffer_bytes.size(), buffer_bytes)
