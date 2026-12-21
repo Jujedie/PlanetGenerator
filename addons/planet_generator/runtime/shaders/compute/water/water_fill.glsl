@@ -34,7 +34,7 @@ layout(set = 0, binding = 1, r8ui) uniform writeonly uimage2D water_mask;
 layout(set = 0, binding = 2, rgba32f) uniform readonly image2D climate_texture;
 
 // Uniform Buffer : Paramètres
-layout(set = 1, binding = 0, std140) uniform WaterParams {
+layout(push_constant, std430) uniform WaterParams {
     uint width;           // Largeur texture
     uint height;          // Hauteur texture
     float sea_level;      // Niveau de la mer

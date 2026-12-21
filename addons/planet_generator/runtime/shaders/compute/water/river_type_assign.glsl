@@ -30,7 +30,7 @@ layout(set = 0, binding = 1, r8ui)  uniform readonly uimage2D water_mask;
 layout(set = 0, binding = 2, r8ui)  uniform writeonly uimage2D river_type_out;
 
 // === SET 1: PARAMETERS UBO ===
-layout(set = 1, binding = 0, std140) uniform TypeAssignParams {
+layout(push_constant, std430) uniform TypeAssignParams {
     uint width;
     uint height;
     float affluent_threshold;

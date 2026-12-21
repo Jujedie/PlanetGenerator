@@ -88,10 +88,8 @@ func run(params: Dictionary, w: int, h: int) -> void:
 
 	# === 1. GRILLE GROSSIÈRE ===
 	var coarse_groups := PGGPUContext.groups_for(coarse)
-	var init_set := ctx.gpu.get_or_create_uniform_set("climate_coarse_init", "climate_coarse_init", [
-		PGGPUContext.image_uniform(0, ctx.gpu.textures["geo"]),
-		PGGPUContext.image_uniform(1, ctx.gpu.textures["climate_coarse_geo"]),
-	])
+	var init_set := ctx.gpu.get_image_set("climate_coarse_init", "climate_coarse_init",
+		{0: "geo", 1: "climate_coarse_geo"})
 	ctx.gpu.dispatch("climate_coarse_init", init_set, PGGPUContext.pack_push_constants([
 		w, h, coarse.x, coarse.y, sea_level, 0.0, 0.0, 0.0
 	]), coarse_groups)
@@ -126,10 +124,8 @@ func run(params: Dictionary, w: int, h: int) -> void:
 	var zonal_ssbo := ctx.rd.storage_buffer_create(zonal_bytes.size(), zonal_bytes)
 
 	# === 3. VENTS ===
-	var wind_set := ctx.gpu.get_or_create_uniform_set("climate_wind", "climate_wind", [
-		PGGPUContext.image_uniform(0, ctx.gpu.textures["climate_coarse_geo"]),
-		PGGPUContext.image_uniform(1, ctx.gpu.textures["climate_coarse_wind"]),
-	])
+	var wind_set := ctx.gpu.get_image_set("climate_wind", "climate_wind",
+		{0: "climate_coarse_geo", 1: "climate_coarse_wind"})
 	ctx.gpu.dispatch("climate_wind", wind_set, PGGPUContext.pack_push_constants([
 		coarse.x, coarse.y, float(solution["hadley_edge_deg"]), float(solution["ferrel_edge_deg"]),
 		radius_km, 0.0 if airless else 1.0, clampf(float(params.get("obliquity_deg", 23.44)), 0.0, 90.0), 0.0
@@ -153,10 +149,11 @@ func run(params: Dictionary, w: int, h: int) -> void:
 	var accumulate_from := iterations - MOISTURE_ACCUMULATION_STEPS
 	var target_humidity := 0.0 if airless else lerpf(0.55, 0.92, humidity)
 	var evaporation_scale := 0.0 if airless else pow(2.0, (humidity - 0.5) * 2.0)
-	var zonal_uniform: Array[RDUniform] = [PGGPUContext.storage_buffer_uniform(0, zonal_ssbo)]
-	var moisture_zonal := ctx.rd.uniform_set_create(zonal_uniform, ctx.gpu.shaders["climate_moisture"], 1)
-	var sets_ab := ctx.rd.uniform_set_create(_moisture_uniforms("climate_coarse_state_a", "climate_coarse_state_b"), ctx.gpu.shaders["climate_moisture"], 0)
-	var sets_ba := ctx.rd.uniform_set_create(_moisture_uniforms("climate_coarse_state_b", "climate_coarse_state_a"), ctx.gpu.shaders["climate_moisture"], 0)
+	var moisture_zonal := ctx.gpu.get_storage_set("climate_moisture_zonal", "climate_moisture", zonal_ssbo, 1)
+	var sets_ab := ctx.gpu.get_image_set("climate_moisture_ab", "climate_moisture",
+		_moisture_bindings("climate_coarse_state_a", "climate_coarse_state_b"))
+	var sets_ba := ctx.gpu.get_image_set("climate_moisture_ba", "climate_moisture",
+		_moisture_bindings("climate_coarse_state_b", "climate_coarse_state_a"))
 	var batch := ctx.gpu.begin_compute()
 	for it in range(iterations):
 		batch.dispatch("climate_moisture", [sets_ab if it % 2 == 0 else sets_ba, moisture_zonal],
@@ -169,15 +166,13 @@ func run(params: Dictionary, w: int, h: int) -> void:
 	var final_state := "climate_coarse_state_b" if iterations % 2 == 1 else "climate_coarse_state_a"
 
 	# === 5. TEMPÉRATURE FINE ===
-	var temp_zonal := ctx.rd.uniform_set_create(zonal_uniform, ctx.gpu.shaders["temperature"], 1)
+	var temp_zonal := ctx.gpu.get_storage_set("temperature_zonal", "temperature", zonal_ssbo, 1)
 	var temp_palette_data: PackedByteArray = PGPlanetData.build_temperature_palette(atmosphere_type)
 	var temp_palette := ctx.rd.storage_buffer_create(temp_palette_data.size(), temp_palette_data)
-	var temp_palette_set := ctx.rd.uniform_set_create([PGGPUContext.storage_buffer_uniform(0, temp_palette)], ctx.gpu.shaders["temperature"], 2)
-	var temp_extra := ctx.rd.uniform_set_create([
-		PGGPUContext.image_uniform(0, ctx.gpu.textures[final_state]),
-		PGGPUContext.image_uniform(1, ctx.gpu.textures["climate_physics"]),
-		PGGPUContext.image_uniform(2, ctx.gpu.textures["climate_coarse_wind"]),
-	], ctx.gpu.shaders["temperature"], 3)
+	var temp_palette_set := ctx.gpu.get_storage_set("temperature_palette", "temperature", temp_palette, 2)
+	var temp_extra := ctx.gpu.get_image_set("temperature_extra", "temperature", {
+		0: final_state, 1: "climate_physics", 2: "climate_coarse_wind",
+	}, 3)
 	ctx.gpu.dispatch("temperature", [ctx.gpu.uniform_sets["temperature_textures"], temp_zonal, temp_palette_set, temp_extra],
 		PGGPUContext.pack_push_constants([
 			seed_val, w, h, coarse.x, coarse.y, atmosphere_type, sea_level, radius_km,
@@ -188,13 +183,10 @@ func run(params: Dictionary, w: int, h: int) -> void:
 	# === 6. PRÉCIPITATIONS FINES ===
 	var precip_palette_data: PackedByteArray = PGPlanetData.build_precipitation_palette(atmosphere_type)
 	var precip_palette := ctx.rd.storage_buffer_create(precip_palette_data.size(), precip_palette_data)
-	var precip_palette_set := ctx.rd.uniform_set_create([PGGPUContext.storage_buffer_uniform(0, precip_palette)], ctx.gpu.shaders["precipitation"], 2)
-	var precip_extra := ctx.rd.uniform_set_create([
-		PGGPUContext.image_uniform(0, ctx.gpu.textures[final_state]),
-		PGGPUContext.image_uniform(1, ctx.gpu.textures["climate_coarse_wind"]),
-		PGGPUContext.image_uniform(2, ctx.gpu.textures["climate_coarse_geo"]),
-		PGGPUContext.image_uniform(3, ctx.gpu.textures["climate_physics"]),
-	], ctx.gpu.shaders["precipitation"], 3)
+	var precip_palette_set := ctx.gpu.get_storage_set("precipitation_palette", "precipitation", precip_palette, 2)
+	var precip_extra := ctx.gpu.get_image_set("precipitation_extra", "precipitation", {
+		0: final_state, 1: "climate_coarse_wind", 2: "climate_coarse_geo", 3: "climate_physics",
+	}, 3)
 	ctx.gpu.dispatch("precipitation", [ctx.gpu.uniform_sets["precipitation_textures"], RID(), precip_palette_set, precip_extra],
 		PGGPUContext.pack_push_constants([
 			seed_val, w, h, coarse.x, coarse.y, atmosphere_type, sea_level, radius_km,
@@ -202,8 +194,9 @@ func run(params: Dictionary, w: int, h: int) -> void:
 		]), groups)
 
 	_mark("précipitations fines")
-	for rid in [precip_extra, precip_palette_set, precip_palette, temp_extra, temp_palette_set,
-			temp_palette, temp_zonal, sets_ab, sets_ba, moisture_zonal, zonal_ssbo]:
+	# Les uniform sets sont en cache dans le contexte (libérés avec lui) ;
+	# seuls les buffers propres à cette génération sont libérés ici.
+	for rid in [precip_palette, temp_palette, zonal_ssbo]:
 		ctx.gpu.release_rid(rid)
 	ctx.gpu.retire_textures(COARSE_TEXTURES)
 
@@ -234,13 +227,8 @@ static func _ClimateModel_reference_radius_m() -> float:
 	return 6371.0e3
 
 
-func _moisture_uniforms(state_in: String, state_out: String) -> Array[RDUniform]:
-	return [
-		PGGPUContext.image_uniform(0, ctx.gpu.textures["climate_coarse_geo"]),
-		PGGPUContext.image_uniform(1, ctx.gpu.textures["climate_coarse_wind"]),
-		PGGPUContext.image_uniform(2, ctx.gpu.textures[state_in]),
-		PGGPUContext.image_uniform(3, ctx.gpu.textures[state_out]),
-	]
+func _moisture_bindings(state_in: String, state_out: String) -> Dictionary:
+	return {0: "climate_coarse_geo", 1: "climate_coarse_wind", 2: state_in, 3: state_out}
 
 
 ## Charge les shaders propres à la phase et crée ses textures.
@@ -293,49 +281,11 @@ func _dispatch_clouds(w: int, h: int, groups_x: int, groups_y: int, seed_val: in
 	
 	print("  • Nuages (coverage: ", cloud_coverage, ", density: ", cloud_density, ")")
 	
-	# Structure UBO (std140, 32 bytes):
-	# uint seed, width, height (12 bytes)
-	# float cloud_coverage, cylinder_radius (8 bytes)
-	# uint atmosphere_type (4 bytes)
-	# float cloud_density (4 bytes)
-	# float logical_width (4 bytes) : largeur logique 1 km² au rayon réel
-	
-	var buffer_bytes = PackedByteArray()
-	buffer_bytes.resize(32)
-	
-	buffer_bytes.encode_u32(0, seed_val)
-	buffer_bytes.encode_u32(4, w)
-	buffer_bytes.encode_u32(8, h)
-	buffer_bytes.encode_float(12, cloud_coverage)
-	buffer_bytes.encode_float(16, cylinder_radius)
-	buffer_bytes.encode_u32(20, atmosphere_type)
-	buffer_bytes.encode_float(24, cloud_density)
-	buffer_bytes.encode_float(28, logical_width)
-	
-	var param_buffer = ctx.rd.uniform_buffer_create(buffer_bytes.size(), buffer_bytes)
-	if not param_buffer.is_valid():
-		push_error("[Orchestrator] ❌ Failed to create clouds param buffer")
-		return
-	
-	var param_uniform = RDUniform.new()
-	param_uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_UNIFORM_BUFFER
-	param_uniform.binding = 0
-	param_uniform.add_id(param_buffer)
-	
-	var param_set = ctx.rd.uniform_set_create([param_uniform], ctx.gpu.shaders["clouds"], 1)
-	if not param_set.is_valid():
-		push_error("[Orchestrator] ❌ Failed to create clouds param set")
-		ctx.gpu.release_rid(param_buffer)
-		return
-	
-	var compute_list = ctx.rd.compute_list_begin()
-	ctx.rd.compute_list_bind_compute_pipeline(compute_list, ctx.gpu.pipelines["clouds"])
-	ctx.rd.compute_list_bind_uniform_set(compute_list, ctx.gpu.uniform_sets["clouds_textures"], 0)
-	ctx.rd.compute_list_bind_uniform_set(compute_list, param_set, 1)
-	ctx.rd.compute_list_dispatch(compute_list, groups_x, groups_y, 1)
-	ctx.rd.compute_list_end()
-	
-	ctx.gpu.submit_gpu_work()
-	
-	ctx.gpu.release_rid(param_set)
-	ctx.gpu.release_rid(param_buffer)
+	# Bloc push_constant (32 octets) : seed, width, height, cloud_coverage,
+	# cylinder_radius, atmosphere_type, cloud_density, logical_width (largeur
+	# logique 1 km² au rayon réel).
+	ctx.gpu.dispatch("clouds", ctx.gpu.uniform_sets["clouds_textures"],
+		PGGPUContext.pack_push_constants([
+			seed_val, w, h, cloud_coverage, cylinder_radius, atmosphere_type,
+			cloud_density, logical_width,
+		]), Vector3i(groups_x, groups_y, 1))

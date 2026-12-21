@@ -49,7 +49,7 @@ layout(set = 0, binding = 0, rgba32f) uniform writeonly image2D geo_texture;
 layout(set = 0, binding = 1, rgba32f) uniform writeonly image2D plates_texture;
 
 // Uniform Buffer : Paramètres globaux de génération
-layout(set = 1, binding = 0, std140) uniform GenerationParams {
+layout(push_constant, std430) uniform GenerationParams {
     uint seed;              // Graine de génération
     uint width;             // Largeur texture
     uint height;            // Hauteur texture

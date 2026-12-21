@@ -101,121 +101,26 @@ func _run_final_map_shader(params: Dictionary, w: int, h: int) -> void:
 	buffer_bytes.encode_u32(40, int(params.get("seed", 0)) & 0xFFFFFFFF) # render_seed
 	buffer_bytes.encode_float(44, 0.0)                # padding3
 	
-	var param_buffer = ctx.rd.uniform_buffer_create(buffer_bytes.size(), buffer_bytes)
-	if not param_buffer.is_valid():
-		push_error("[Orchestrator] ❌ Failed to create final_map param buffer")
-		return
+	# Set 0 : textures. Binding 8 : climat continu (température et humidité),
+	# utilisé pour éviter les aplats séparés par biome.
+	var tex_set := ctx.gpu.get_image_set("final_map_textures", "final_map", {
+		0: "geo", 1: "biome_colored", 2: "river_flux", 3: "ice_caps",
+		4: "water_colored", 5: "final_map", 6: "biome_id", 7: "river_biome_id",
+		8: "climate",
+	})
 	
-	# Créer les uniformes pour set 0 (textures)
-	var tex_uniforms: Array[RDUniform] = []
-	
-	# Binding 0: geo_texture (RGBA32F)
-	var u_geo = RDUniform.new()
-	u_geo.uniform_type = RenderingDevice.UNIFORM_TYPE_IMAGE
-	u_geo.binding = 0
-	u_geo.add_id(ctx.gpu.textures["geo"])
-	tex_uniforms.append(u_geo)
-	
-	# Binding 1: biome_colored (RGBA8)
-	var u_biome = RDUniform.new()
-	u_biome.uniform_type = RenderingDevice.UNIFORM_TYPE_IMAGE
-	u_biome.binding = 1
-	u_biome.add_id(ctx.gpu.textures["biome_colored"])
-	tex_uniforms.append(u_biome)
-	
-	# Binding 2: river_flux (R32F)
-	var u_river = RDUniform.new()
-	u_river.uniform_type = RenderingDevice.UNIFORM_TYPE_IMAGE
-	u_river.binding = 2
-	u_river.add_id(ctx.gpu.textures["river_flux"])
-	tex_uniforms.append(u_river)
-	
-	# Binding 3: ice_caps (RGBA8)
-	var u_ice = RDUniform.new()
-	u_ice.uniform_type = RenderingDevice.UNIFORM_TYPE_IMAGE
-	u_ice.binding = 3
-	u_ice.add_id(ctx.gpu.textures["ice_caps"])
-	tex_uniforms.append(u_ice)
-	
-	# Binding 4: water_colored (RGBA8) - couleurs des eaux (salée/douce)
-	var u_water = RDUniform.new()
-	u_water.uniform_type = RenderingDevice.UNIFORM_TYPE_IMAGE
-	u_water.binding = 4
-	u_water.add_id(ctx.gpu.textures["water_colored"])
-	tex_uniforms.append(u_water)
-	
-	# Binding 5: final_map (RGBA8) output
-	var u_final = RDUniform.new()
-	u_final.uniform_type = RenderingDevice.UNIFORM_TYPE_IMAGE
-	u_final.binding = 5
-	u_final.add_id(ctx.gpu.textures["final_map"])
-	tex_uniforms.append(u_final)
-	
-	# Binding 6: biome_id (R32UI) - IDs des biomes pour lookup SSBO végétation
-	var u_biome_id = RDUniform.new()
-	u_biome_id.uniform_type = RenderingDevice.UNIFORM_TYPE_IMAGE
-	u_biome_id.binding = 6
-	u_biome_id.add_id(ctx.gpu.textures["biome_id"])
-	tex_uniforms.append(u_biome_id)
-	
-	# Binding 7: river_biome_id (R32UI) - présence/classification des rivières
-	var u_river_biome_id = RDUniform.new()
-	u_river_biome_id.uniform_type = RenderingDevice.UNIFORM_TYPE_IMAGE
-	u_river_biome_id.binding = 7
-	u_river_biome_id.add_id(ctx.gpu.textures["river_biome_id"])
-	tex_uniforms.append(u_river_biome_id)
-
-	# Binding 8: climate (RGBA32F) - température et humidité continues. La
-	# final map les utilise afin d'éviter les aplats séparés par biome.
-	var u_climate = RDUniform.new()
-	u_climate.uniform_type = RenderingDevice.UNIFORM_TYPE_IMAGE
-	u_climate.binding = 8
-	u_climate.add_id(ctx.gpu.textures["climate"])
-	tex_uniforms.append(u_climate)
-	
-	var tex_set = ctx.rd.uniform_set_create(tex_uniforms, ctx.gpu.shaders["final_map"], 0)
-	
-	# Créer les uniformes pour set 1 (paramètres)
-	var param_uniform = RDUniform.new()
-	param_uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_UNIFORM_BUFFER
-	param_uniform.binding = 0
-	param_uniform.add_id(param_buffer)
-	
-	var param_set = ctx.rd.uniform_set_create([param_uniform], ctx.gpu.shaders["final_map"], 1)
-	
-	# Créer le SSBO des biomes avec couleurs végétation pour set 2
+	# Set 2 : SSBO des biomes avec couleurs de végétation. Les paramètres
+	# (48 octets, bloc push_constant) n'ont plus de set 1.
 	var biomes_veg_data = PGPlanetData.build_biomes_gpu_buffer(atmosphere_type, true)  # is_vegetation = true
 	var biomes_veg_ssbo = ctx.rd.storage_buffer_create(biomes_veg_data.size(), biomes_veg_data)
-	
 	if not biomes_veg_ssbo.is_valid():
 		push_error("[Orchestrator] ❌ Failed to create vegetation biomes SSBO")
-		ctx.gpu.release_rid(param_set)
-		ctx.gpu.release_rid(tex_set)
-		ctx.gpu.release_rid(param_buffer)
 		return
+	var ssbo_set := ctx.gpu.get_storage_set("final_map_biomes", "final_map", biomes_veg_ssbo, 2)
 	
-	var ssbo_uniform = RDUniform.new()
-	ssbo_uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER
-	ssbo_uniform.binding = 0
-	ssbo_uniform.add_id(biomes_veg_ssbo)
+	ctx.gpu.dispatch("final_map", [tex_set, RID(), ssbo_set], buffer_bytes,
+		Vector3i(groups_x, groups_y, 1))
 	
-	var ssbo_set = ctx.rd.uniform_set_create([ssbo_uniform], ctx.gpu.shaders["final_map"], 2)
-	
-	# Dispatcher
-	var compute_list = ctx.rd.compute_list_begin()
-	ctx.rd.compute_list_bind_compute_pipeline(compute_list, ctx.gpu.pipelines["final_map"])
-	ctx.rd.compute_list_bind_uniform_set(compute_list, tex_set, 0)
-	ctx.rd.compute_list_bind_uniform_set(compute_list, param_set, 1)
-	ctx.rd.compute_list_bind_uniform_set(compute_list, ssbo_set, 2)
-	ctx.rd.compute_list_dispatch(compute_list, groups_x, groups_y, 1)
-	ctx.rd.compute_list_end()
-	ctx.gpu.submit_gpu_work()
-	
-	# Nettoyer
-	ctx.gpu.release_rid(ssbo_set)
 	ctx.gpu.release_rid(biomes_veg_ssbo)
-	ctx.gpu.release_rid(param_set)
-	ctx.gpu.release_rid(tex_set)
-	ctx.gpu.release_rid(param_buffer)
 	
 	print("  [Orchestrator] ✅ Carte finale générée")

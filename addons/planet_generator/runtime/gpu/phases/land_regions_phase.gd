@@ -156,8 +156,6 @@ func run(params: Dictionary, w: int, h: int) -> void:
 		"region_growth", groups_x, groups_y
 	)
 	if convergence.is_empty():
-		for growth_uniform_set in region_growth_sets:
-			ctx.gpu.release_rid(growth_uniform_set)
 		return
 	var convergence_set: RID = convergence["set"]
 	var convergence_buffer: RID = convergence["buffer"]
@@ -181,8 +179,6 @@ func run(params: Dictionary, w: int, h: int) -> void:
 		if not bool(growth_status["changed"]):
 			growth_converged = true
 			break
-	for growth_uniform_set in region_growth_sets:
-		ctx.gpu.release_rid(growth_uniform_set)
 	_common._release_growth_convergence_resources(convergence)
 	print("    Croissance: ", growth_executed, "/", region_iterations,
 		" passes exécutées | convergence=", growth_converged,
@@ -223,8 +219,6 @@ func run(params: Dictionary, w: int, h: int) -> void:
 			)
 			cleanup_unassigned = int(cleanup_status["unassigned"])
 		_common._release_growth_convergence_resources(cleanup_convergence)
-		for cleanup_uniform_set in region_cleanup_sets:
-			ctx.gpu.release_rid(cleanup_uniform_set)
 		print("    Couverture après nettoyage : non assignées=", cleanup_unassigned)
 	else:
 		print("  • Nettoyage final ignoré : croissance déjà convergée")
@@ -304,60 +298,15 @@ func _dispatch_region_seed_placement(w: int, h: int, groups_x: int,
 	if not ctx.gpu.shaders.has("region_seed_placement") or not ctx.gpu.shaders["region_seed_placement"].is_valid():
 		push_warning("[Orchestrator] ⚠️ region_seed_placement shader non disponible")
 		return
-	
-	# Créer les uniforms de texture (set 0)
-	var tex_uniforms: Array[RDUniform] = []
-	
-	# water_mask (R8UI) — seul arbitre terre/eau pour l'administration
-	var mask_uniform = RDUniform.new()
-	mask_uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_IMAGE
-	mask_uniform.binding = 1
-	mask_uniform.add_id(ctx.gpu.textures["water_mask"])
-	tex_uniforms.append(mask_uniform)
-	
-	# region_map (R32UI)
-	var map_uniform = RDUniform.new()
-	map_uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_IMAGE
-	map_uniform.binding = 2
-	map_uniform.add_id(ctx.gpu.textures["region_map"])
-	tex_uniforms.append(map_uniform)
-	
-	# region_cost (R32F)
-	tex_uniforms.append(ctx.gpu.create_texture_uniform(3, ctx.gpu.textures["region_cost"]))
-	
-	var tex_set = ctx.rd.uniform_set_create(tex_uniforms, ctx.gpu.shaders["region_seed_placement"], 0)
-	
-	# UBO paramètres (32 bytes, std140)
-	var buffer_bytes = PackedByteArray()
-	buffer_bytes.resize(32)
-	buffer_bytes.encode_u32(0, w)
-	buffer_bytes.encode_u32(4, h)
-	buffer_bytes.encode_u32(8, seed_val)
-	buffer_bytes.encode_float(12, seed_probability)
-	buffer_bytes.encode_float(16, sea_level)
-	buffer_bytes.encode_float(20, budget_variation)
-	buffer_bytes.encode_float(24, mean_spacing_px)
-	buffer_bytes.encode_float(28, 0.0)  # padding
-	
-	var param_buffer = ctx.rd.uniform_buffer_create(buffer_bytes.size(), buffer_bytes)
-	var param_uniform = RDUniform.new()
-	param_uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_UNIFORM_BUFFER
-	param_uniform.binding = 0
-	param_uniform.add_id(param_buffer)
-	var param_set = ctx.rd.uniform_set_create([param_uniform], ctx.gpu.shaders["region_seed_placement"], 1)
-	
-	var compute_list = ctx.rd.compute_list_begin()
-	ctx.rd.compute_list_bind_compute_pipeline(compute_list, ctx.gpu.pipelines["region_seed_placement"])
-	ctx.rd.compute_list_bind_uniform_set(compute_list, tex_set, 0)
-	ctx.rd.compute_list_bind_uniform_set(compute_list, param_set, 1)
-	ctx.rd.compute_list_dispatch(compute_list, groups_x, groups_y, 1)
-	ctx.rd.compute_list_end()
-	
-	ctx.gpu.submit_gpu_work()
-	
-	ctx.gpu.release_rid(param_set)
-	ctx.gpu.release_rid(param_buffer)
-	ctx.gpu.release_rid(tex_set)
+	# water_mask (R8UI) : seul arbitre terre/eau pour l'administration.
+	var tex_set := ctx.gpu.get_image_set("region_seed_placement_textures",
+		"region_seed_placement", {1: "water_mask", 2: "region_map", 3: "region_cost"})
+	# Bloc push_constant (32 octets) : width, height, seed, seed_probability,
+	# sea_level, budget_variation, mean_spacing_px, padding.
+	ctx.gpu.dispatch("region_seed_placement", tex_set, PGGPUContext.pack_push_constants([
+		w, h, seed_val, seed_probability, sea_level, budget_variation,
+		mean_spacing_px, 0.0,
+	]), Vector3i(groups_x, groups_y, 1))
 
 
 func _dispatch_region_edge_cost(w: int, h: int, groups_x: int, groups_y: int,
@@ -367,74 +316,30 @@ func _dispatch_region_edge_cost(w: int, h: int, groups_x: int, groups_y: int,
 	if not ctx.gpu.shaders.has("region_edge_cost") or not ctx.gpu.shaders["region_edge_cost"].is_valid():
 		push_warning("[Orchestrator] ⚠️ region_edge_cost shader non disponible")
 		return
-	var tex_uniforms: Array[RDUniform] = []
-	tex_uniforms.append(ctx.gpu.create_texture_uniform(0, ctx.gpu.textures["geo"]))
-	var mask_uniform := RDUniform.new()
-	mask_uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_IMAGE
-	mask_uniform.binding = 1
-	mask_uniform.add_id(ctx.gpu.textures["water_mask"])
-	tex_uniforms.append(mask_uniform)
-	tex_uniforms.append(ctx.gpu.create_texture_uniform(2, ctx.gpu.textures["river_flux"]))
-	tex_uniforms.append(ctx.gpu.create_texture_uniform(3, ctx.gpu.textures["administrative_edge_cost"]))
-	var tex_set := ctx.rd.uniform_set_create(tex_uniforms, ctx.gpu.shaders["region_edge_cost"], 0)
-
-	var push := PackedByteArray()
-	push.resize(48)
-	push.encode_u32(0, w)
-	push.encode_u32(4, h)
-	push.encode_u32(8, seed_val)
-	push.encode_float(12, river_threshold)
-	push.encode_float(16, cost_flat)
-	push.encode_float(20, cost_uphill)
-	push.encode_float(24, cost_river)
-	push.encode_float(28, noise_strength)
-	push.encode_float(32, mean_spacing_px)
-
-	var compute_list := ctx.rd.compute_list_begin()
-	ctx.rd.compute_list_bind_compute_pipeline(compute_list, ctx.gpu.pipelines["region_edge_cost"])
-	ctx.rd.compute_list_bind_uniform_set(compute_list, tex_set, 0)
-	ctx.rd.compute_list_set_push_constant(compute_list, push, push.size())
-	ctx.rd.compute_list_dispatch(compute_list, groups_x, groups_y, 1)
-	ctx.rd.compute_list_end()
-	ctx.gpu.submit_gpu_work()
-	ctx.gpu.release_rid(tex_set)
+	var tex_set := ctx.gpu.get_image_set("region_edge_cost_textures", "region_edge_cost", {
+		0: "geo", 1: "water_mask", 2: "river_flux", 3: "administrative_edge_cost",
+	})
+	# Bloc push_constant (48 octets, complété à 16) : width, height, seed,
+	# river_threshold, cost_flat, cost_uphill, cost_river, noise_strength,
+	# mean_spacing_px.
+	ctx.gpu.dispatch("region_edge_cost", tex_set, PGGPUContext.pack_push_constants([
+		w, h, seed_val, river_threshold, cost_flat, cost_uphill, cost_river,
+		noise_strength, mean_spacing_px,
+	]), Vector3i(groups_x, groups_y, 1))
 
 
-## Dispatch le shader de croissance des régions (Dijkstra-like)
 func _create_region_growth_texture_set(use_swap: bool) -> RID:
 	if not ctx.gpu.shaders.has("region_growth") or not ctx.gpu.shaders["region_growth"].is_valid():
 		return RID()
-	# Textures ping-pong (comme pour les régions océaniques)
-	var map_in: RID = ctx.gpu.textures["region_map"] if not use_swap else ctx.gpu.textures["region_map_temp"]
-	var map_out: RID = ctx.gpu.textures["region_map_temp"] if not use_swap else ctx.gpu.textures["region_map"]
-	var cost_in: RID = ctx.gpu.textures["region_cost"] if not use_swap else ctx.gpu.textures["region_cost_temp"]
-	var cost_out: RID = ctx.gpu.textures["region_cost_temp"] if not use_swap else ctx.gpu.textures["region_cost"]
-	
-	# Static cardinal traversal costs were computed once before growth.
-	var tex_uniforms: Array[RDUniform] = []
-	tex_uniforms.append(ctx.gpu.create_texture_uniform(0, ctx.gpu.textures["administrative_edge_cost"]))
-	
-	# region_map_in (binding 3) - lecture
-	var map_in_uniform = RDUniform.new()
-	map_in_uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_IMAGE
-	map_in_uniform.binding = 3
-	map_in_uniform.add_id(map_in)
-	tex_uniforms.append(map_in_uniform)
-	
-	# region_cost_in (binding 4) - lecture
-	tex_uniforms.append(ctx.gpu.create_texture_uniform(4, cost_in))
-	
-	# region_map_out (binding 5) - écriture
-	var map_out_uniform = RDUniform.new()
-	map_out_uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_IMAGE
-	map_out_uniform.binding = 5
-	map_out_uniform.add_id(map_out)  # Ping-pong correct pour éviter les race conditions
-	tex_uniforms.append(map_out_uniform)
-	
-	# region_cost_out (binding 6) - écriture
-	tex_uniforms.append(ctx.gpu.create_texture_uniform(6, cost_out))
-	
-	return ctx.rd.uniform_set_create(tex_uniforms, ctx.gpu.shaders["region_growth"], 0)
+	# Textures ping-pong (comme pour les régions océaniques). Les coûts de
+	# traversée statiques ont été calculés une fois avant la croissance.
+	var map_in: String = "region_map" if not use_swap else "region_map_temp"
+	var map_out: String = "region_map_temp" if not use_swap else "region_map"
+	var cost_in: String = "region_cost" if not use_swap else "region_cost_temp"
+	var cost_out: String = "region_cost_temp" if not use_swap else "region_cost"
+	return ctx.gpu.get_image_set("region_growth_textures_%d" % int(use_swap), "region_growth", {
+		0: "administrative_edge_cost", 3: map_in, 4: cost_in, 5: map_out, 6: cost_out,
+	})
 
 
 func _dispatch_region_growth_batch(w: int, h: int, groups_x: int, groups_y: int,
@@ -449,8 +354,9 @@ func _dispatch_region_growth_batch(w: int, h: int, groups_x: int, groups_y: int,
 	if texture_sets.size() < 2 or not convergence_set.is_valid():
 		return
 
-	# One command list for the entire batch removes per-pass driver/list overhead.
-	# Explicit barriers retain the exact ping-pong dependency between passes.
+	# Une seule compute list pour tout le lot : elle supprime le surcoût de
+	# liste par passe. Des barrières explicites conservent la dépendance exacte
+	# du ping-pong entre deux passes.
 	var buffer_bytes := PackedByteArray()
 	buffer_bytes.resize(48)
 	buffer_bytes.encode_u32(0, w)
@@ -465,19 +371,14 @@ func _dispatch_region_growth_batch(w: int, h: int, groups_x: int, groups_y: int,
 	buffer_bytes.encode_float(40, mean_spacing_px)
 	buffer_bytes.encode_float(44, 0.0)  # padding
 	
-	var compute_list := ctx.rd.compute_list_begin()
-	ctx.rd.compute_list_bind_compute_pipeline(compute_list, ctx.gpu.pipelines["region_growth"])
-	ctx.rd.compute_list_bind_uniform_set(compute_list, convergence_set, 1)
+	var batch := ctx.gpu.begin_compute()
 	for pass_idx in range(pass_begin, pass_end):
 		buffer_bytes.encode_u32(8, pass_idx)
-		ctx.rd.compute_list_bind_uniform_set(compute_list, texture_sets[pass_idx % 2], 0)
-		ctx.rd.compute_list_set_push_constant(compute_list, buffer_bytes, buffer_bytes.size())
-		ctx.rd.compute_list_dispatch(compute_list, groups_x, groups_y, 1)
+		batch.dispatch("region_growth", [texture_sets[pass_idx % 2], convergence_set],
+			buffer_bytes, Vector3i(groups_x, groups_y, 1))
 		if pass_idx + 1 < pass_end:
-			ctx.rd.compute_list_add_barrier(compute_list)
-	ctx.rd.compute_list_end()
-	
-	ctx.gpu.submit_gpu_work()
+			batch.barrier()
+	batch.end()
 
 
 ## Copie les textures de région du buffer temp vers le buffer principal
@@ -488,43 +389,16 @@ func _copy_region_textures(w: int, h: int) -> void:
 	ctx._copy_texture(ctx.gpu.textures["region_cost_temp"], ctx.gpu.textures["region_cost"], w, h)
 
 
-## Dispatch le shader de nettoyage final des régions (assigne toute terre restante)
 func _create_region_cleanup_texture_set(use_swap: bool) -> RID:
 	if not ctx.gpu.shaders.has("region_cleanup") or not ctx.gpu.shaders["region_cleanup"].is_valid():
 		return RID()
-	# Choisir les textures source/destination selon le ping-pong
-	var src_map: RID = ctx.gpu.textures["region_map"] if not use_swap else ctx.gpu.textures["region_map_temp"]
-	var dst_map: RID = ctx.gpu.textures["region_map_temp"] if not use_swap else ctx.gpu.textures["region_map"]
-	var dst_cost: RID = ctx.gpu.textures["region_cost_temp"] if not use_swap else ctx.gpu.textures["region_cost"]
-	
-	# Créer les uniforms de texture (set 0)
-	var tex_uniforms: Array[RDUniform] = []
-	
-	# water_mask (R8UI)
-	var mask_uniform = RDUniform.new()
-	mask_uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_IMAGE
-	mask_uniform.binding = 0
-	mask_uniform.add_id(ctx.gpu.textures["water_mask"])
-	tex_uniforms.append(mask_uniform)
-	
-	# region_map_in (R32UI)
-	var map_in_uniform = RDUniform.new()
-	map_in_uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_IMAGE
-	map_in_uniform.binding = 1
-	map_in_uniform.add_id(src_map)
-	tex_uniforms.append(map_in_uniform)
-	
-	# region_map_out (R32UI)
-	var map_out_uniform = RDUniform.new()
-	map_out_uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_IMAGE
-	map_out_uniform.binding = 2
-	map_out_uniform.add_id(dst_map)
-	tex_uniforms.append(map_out_uniform)
-	
-	# region_cost_out (R32F)
-	tex_uniforms.append(ctx.gpu.create_texture_uniform(3, dst_cost))
-	
-	return ctx.rd.uniform_set_create(tex_uniforms, ctx.gpu.shaders["region_cleanup"], 0)
+	# Choisir les textures source/destination selon le ping-pong.
+	var src_map: String = "region_map" if not use_swap else "region_map_temp"
+	var dst_map: String = "region_map_temp" if not use_swap else "region_map"
+	var dst_cost: String = "region_cost_temp" if not use_swap else "region_cost"
+	return ctx.gpu.get_image_set("region_cleanup_textures_%d" % int(use_swap), "region_cleanup", {
+		0: "water_mask", 1: src_map, 2: dst_map, 3: dst_cost,
+	})
 
 
 func _dispatch_region_cleanup_batch(w: int, h: int, groups_x: int,
@@ -538,91 +412,32 @@ func _dispatch_region_cleanup_batch(w: int, h: int, groups_x: int,
 	if texture_sets.size() < 2 or cleanup_passes <= 0 or not convergence_set.is_valid():
 		return
 
-	# Push constants (16 bytes): avoid per-pass parameter RIDs.
-	var buffer_bytes = PackedByteArray()
-	buffer_bytes.resize(16)
-	buffer_bytes.encode_u32(0, w)
-	buffer_bytes.encode_u32(4, h)
-	buffer_bytes.encode_u32(8, seed_val)
-	buffer_bytes.encode_float(12, sea_level)
+	# Push constants (16 octets) : aucun RID de paramètres par passe.
+	var push := PGGPUContext.pack_push_constants([w, h, seed_val, sea_level])
 	
-	# Dispatch all cleanup passes in one list; barriers preserve the exact
-	# pass-by-pass ping-pong visibility of the former implementation.
-	var compute_list := ctx.rd.compute_list_begin()
-	ctx.rd.compute_list_bind_compute_pipeline(compute_list, ctx.gpu.pipelines["region_cleanup"])
-	ctx.rd.compute_list_bind_uniform_set(compute_list, convergence_set, 1)
+	# Toutes les passes de nettoyage dans une seule liste ; les barrières
+	# conservent la visibilité passe par passe du ping-pong.
+	var batch := ctx.gpu.begin_compute()
 	for cleanup_pass in range(cleanup_passes):
 		var use_swap := ((growth_passes + cleanup_pass) % 2 == 1)
-		ctx.rd.compute_list_bind_uniform_set(
-			compute_list, texture_sets[1 if use_swap else 0], 0
-		)
-		ctx.rd.compute_list_set_push_constant(compute_list, buffer_bytes, buffer_bytes.size())
-		ctx.rd.compute_list_dispatch(compute_list, groups_x, groups_y, 1)
+		batch.dispatch("region_cleanup", [texture_sets[1 if use_swap else 0], convergence_set],
+			push, Vector3i(groups_x, groups_y, 1))
 		if cleanup_pass + 1 < cleanup_passes:
-			ctx.rd.compute_list_add_barrier(compute_list)
-	ctx.rd.compute_list_end()
-	
-	ctx.gpu.submit_gpu_work()
+			batch.barrier()
+	batch.end()
 
 
-## Dispatch le shader de finalisation des régions (coloration)
 func _dispatch_region_finalize(w: int, h: int, groups_x: int,
 		groups_y: int, seed_val: int, sea_level: float) -> void:
 	if not ctx.gpu.shaders.has("region_finalize") or not ctx.gpu.shaders["region_finalize"].is_valid():
 		push_warning("[Orchestrator] ⚠️ region_finalize shader non disponible")
 		return
-	
-	# Créer les uniforms de texture (set 0)
-	var tex_uniforms: Array[RDUniform] = []
-	
-	# region_map (binding 0)
-	var map_uniform = RDUniform.new()
-	map_uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_IMAGE
-	map_uniform.binding = 0
-	map_uniform.add_id(ctx.gpu.textures["region_map"])
-	tex_uniforms.append(map_uniform)
-	
-	# water_mask (binding 1)
-	var mask_uniform = RDUniform.new()
-	mask_uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_IMAGE
-	mask_uniform.binding = 1
-	mask_uniform.add_id(ctx.gpu.textures["water_mask"])
-	tex_uniforms.append(mask_uniform)
-	
-	# region_colored (binding 2)
-	tex_uniforms.append(ctx.gpu.create_texture_uniform(2, ctx.gpu.textures["region_colored"]))
-	
-	var tex_set = ctx.rd.uniform_set_create(tex_uniforms, ctx.gpu.shaders["region_finalize"], 0)
-	
-	# UBO paramètres (32 bytes, std140)
-	# Couleur eau legacy : 0x161a1f = RGB(22, 26, 31)
-	var buffer_bytes = PackedByteArray()
-	buffer_bytes.resize(32)
-	buffer_bytes.encode_u32(0, w)
-	buffer_bytes.encode_u32(4, h)
-	buffer_bytes.encode_u32(8, seed_val)
-	buffer_bytes.encode_u32(12, 22)   # water_color_r
-	buffer_bytes.encode_u32(16, 26)   # water_color_g
-	buffer_bytes.encode_u32(20, 31)   # water_color_b
-	buffer_bytes.encode_float(24, sea_level)
-	buffer_bytes.encode_float(28, 0.0)  # padding
-	
-	var param_buffer = ctx.rd.uniform_buffer_create(buffer_bytes.size(), buffer_bytes)
-	var param_uniform = RDUniform.new()
-	param_uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_UNIFORM_BUFFER
-	param_uniform.binding = 0
-	param_uniform.add_id(param_buffer)
-	var param_set = ctx.rd.uniform_set_create([param_uniform], ctx.gpu.shaders["region_finalize"], 1)
-	
-	var compute_list = ctx.rd.compute_list_begin()
-	ctx.rd.compute_list_bind_compute_pipeline(compute_list, ctx.gpu.pipelines["region_finalize"])
-	ctx.rd.compute_list_bind_uniform_set(compute_list, tex_set, 0)
-	ctx.rd.compute_list_bind_uniform_set(compute_list, param_set, 1)
-	ctx.rd.compute_list_dispatch(compute_list, groups_x, groups_y, 1)
-	ctx.rd.compute_list_end()
-	
-	ctx.gpu.submit_gpu_work()
-	
-	ctx.gpu.release_rid(param_set)
-	ctx.gpu.release_rid(param_buffer)
-	ctx.gpu.release_rid(tex_set)
+	var tex_set := ctx.gpu.get_image_set("region_finalize_textures", "region_finalize", {
+		0: "region_map", 1: "water_mask", 2: "region_colored",
+	})
+	# Bloc push_constant (32 octets) : width, height, seed, couleur de l'eau
+	# legacy 0x161a1f = RGB(22, 26, 31), sea_level, padding.
+	ctx.gpu.dispatch("region_finalize", tex_set, PGGPUContext.pack_push_constants([
+		w, h, seed_val, 22, 26, 31, sea_level, 0.0,
+	]), Vector3i(groups_x, groups_y, 1))
+

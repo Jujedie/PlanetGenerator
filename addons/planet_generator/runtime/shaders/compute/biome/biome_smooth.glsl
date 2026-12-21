@@ -23,7 +23,7 @@ layout(set = 0, binding = 3, rgba8) uniform writeonly image2D biome_colored_out;
 layout(set = 0, binding = 4, r8ui) uniform readonly uimage2D water_mask;          // Pour préserver transitions eau/terre
 
 // === SET 1 : PARAMÈTRES ===
-layout(set = 1, binding = 0, std140) uniform SmoothParams {
+layout(push_constant, std430) uniform SmoothParams {
     uint width;
     uint height;
     uint pass_index;         // 0 ou 1 pour ping-pong

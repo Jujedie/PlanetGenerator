@@ -25,7 +25,7 @@ layout(set = 0, binding = 2, r32ui) uniform writeonly uimage2D ocean_region_map;
 layout(set = 0, binding = 3, r32f) uniform writeonly image2D ocean_region_cost;
 
 // === SET 1 : PARAMÈTRES ===
-layout(set = 1, binding = 0, std140) uniform SeedParams {
+layout(push_constant, std430) uniform SeedParams {
     uint width;
     uint height;
     uint seed;

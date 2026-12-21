@@ -37,7 +37,7 @@ layout(set = 0, binding = 2, rgba8) uniform writeonly image2D ice_caps_texture;
 layout(set = 0, binding = 3, rgba8) uniform readonly image2D water_colored;
 
 // Uniform Buffer
-layout(set = 1, binding = 0, std140) uniform IceParams {
+layout(push_constant, std430) uniform IceParams {
     uint seed;
     uint width;
     uint height;

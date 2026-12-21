@@ -64,50 +64,10 @@ func _dispatch_ice_caps(w: int, h: int, groups_x: int, groups_y: int, seed_val: 
 	
 	print("  • Banquise (probabilité: ", ice_probability, ")")
 	
-	# Structure UBO (std140, 32 bytes):
-	# uint seed, width, height (12 bytes)
-	# float ice_probability (4 bytes)
-	# uint atmosphere_type (4 bytes)
-	# float sea_level (4 bytes)
-	# float planet_radius_km (4 bytes)
-	# padding (4 bytes)
-	
-	var buffer_bytes = PackedByteArray()
-	buffer_bytes.resize(32)
-	
-	buffer_bytes.encode_u32(0, seed_val)
-	buffer_bytes.encode_u32(4, w)
-	buffer_bytes.encode_u32(8, h)
-	buffer_bytes.encode_float(12, ice_probability)
-	buffer_bytes.encode_u32(16, atmosphere_type)
-	buffer_bytes.encode_float(20, sea_level)
-	buffer_bytes.encode_float(24, planet_radius_km)
-	buffer_bytes.encode_u32(28, 0)  # padding
-	
-	var param_buffer = ctx.rd.uniform_buffer_create(buffer_bytes.size(), buffer_bytes)
-	if not param_buffer.is_valid():
-		push_error("[Orchestrator] ❌ Failed to create ice_caps param buffer")
-		return
-	
-	var param_uniform = RDUniform.new()
-	param_uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_UNIFORM_BUFFER
-	param_uniform.binding = 0
-	param_uniform.add_id(param_buffer)
-	
-	var param_set = ctx.rd.uniform_set_create([param_uniform], ctx.gpu.shaders["ice_caps"], 1)
-	if not param_set.is_valid():
-		push_error("[Orchestrator] ❌ Failed to create ice_caps param set")
-		ctx.gpu.release_rid(param_buffer)
-		return
-	
-	var compute_list = ctx.rd.compute_list_begin()
-	ctx.rd.compute_list_bind_compute_pipeline(compute_list, ctx.gpu.pipelines["ice_caps"])
-	ctx.rd.compute_list_bind_uniform_set(compute_list, ctx.gpu.uniform_sets["ice_caps_textures"], 0)
-	ctx.rd.compute_list_bind_uniform_set(compute_list, param_set, 1)
-	ctx.rd.compute_list_dispatch(compute_list, groups_x, groups_y, 1)
-	ctx.rd.compute_list_end()
-	
-	ctx.gpu.submit_gpu_work()
-	
-	ctx.gpu.release_rid(param_set)
-	ctx.gpu.release_rid(param_buffer)
+	# Bloc push_constant (32 octets) : seed, width, height, ice_probability,
+	# atmosphere_type, sea_level, planet_radius_km, padding.
+	ctx.gpu.dispatch("ice_caps", ctx.gpu.uniform_sets["ice_caps_textures"],
+		PGGPUContext.pack_push_constants([
+			seed_val, w, h, ice_probability, atmosphere_type, sea_level,
+			planet_radius_km, 0,
+		]), Vector3i(groups_x, groups_y, 1))

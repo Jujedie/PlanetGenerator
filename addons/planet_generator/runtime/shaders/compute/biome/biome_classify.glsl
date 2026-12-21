@@ -36,7 +36,7 @@ layout(set = 0, binding = 5, rgba8) uniform writeonly image2D biome_colored;    
 layout(set = 0, binding = 6, rgba32f) uniform readonly image2D climate_physics;   // R=P mm/an, G=demi-amplitude °C
 
 // === SET 1 : PARAMÈTRES ===
-layout(set = 1, binding = 0, std140) uniform BiomeParams {
+layout(push_constant, std430) uniform BiomeParams {
     uint width;
     uint height;
     uint atmosphere_type;    // 0=Terran, 1=Toxic, 2=Volcanic, 3=NoAtmo, 4=Dead, 5=Sterile

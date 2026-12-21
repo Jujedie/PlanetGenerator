@@ -27,7 +27,7 @@ layout(set = 0, binding = 1, rgba32f) uniform readonly image2D climate_texture;
 layout(set = 0, binding = 2, r32ui)   uniform writeonly uimage2D river_biome_id;
 
 // === SET 1: PARAMETERS UBO ===
-layout(set = 1, binding = 0, std140) uniform ClassifyParams {
+layout(push_constant, std430) uniform ClassifyParams {
     uint width;
     uint height;
     uint padding1;

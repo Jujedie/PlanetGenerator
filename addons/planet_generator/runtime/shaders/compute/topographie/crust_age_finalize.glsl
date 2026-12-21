@@ -46,7 +46,7 @@ layout(set = 0, binding = 1, rgba32f) uniform           image2D crust_age_textur
 layout(set = 0, binding = 2, rgba32f) uniform           image2D geo_texture;
 
 // Set 1: Paramètres
-layout(set = 1, binding = 0) uniform Params {
+layout(push_constant, std430) uniform Params {
     uint width;
     uint height;
     float spreading_rate;    // km/Ma (typiquement 20-80)

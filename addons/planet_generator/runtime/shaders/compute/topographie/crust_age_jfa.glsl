@@ -38,7 +38,7 @@ layout(set = 0, binding = 2, rgba32f) uniform writeonly image2D crust_age_output
 layout(set = 0, binding = 3, rgba32f) uniform readonly  image2D geo_texture;
 
 // Set 1: Paramètres
-layout(set = 1, binding = 0) uniform Params {
+layout(push_constant, std430) uniform Params {
     uint width;
     uint height;
     uint pass_index;    // 0 = initialisation, 1+ = propagation JFA
