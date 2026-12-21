@@ -21,11 +21,27 @@ const NOISE_HISTOGRAM_BINS := 4096
 const NOISE_HISTOGRAM_MIN := -1.5
 const NOISE_HISTOGRAM_MAX := 1.5
 
-## Les altitudes de base_elevation.glsl sont bornées à [-7500, 8500] avant
-## compression : cette plage couvre tout, avec des cases d'environ 1 m.
-const HEIGHT_HISTOGRAM_BINS := 16384
-const HEIGHT_HISTOGRAM_MIN := -8000.0
-const HEIGHT_HISTOGRAM_MAX := 9000.0
+## Plage de l'histogramme des altitudes, cases d'environ 1 m. Les reliefs
+## bornés par la gravité d'une petite planète peuvent dépasser cette plage :
+## ils tombent alors dans les cases extrêmes, loin du niveau de la mer.
+const HEIGHT_HISTOGRAM_BINS := 32768
+const HEIGHT_HISTOGRAM_MIN := -16000.0
+const HEIGHT_HISTOGRAM_MAX := 16000.0
+
+## Part de l'océan occupée par le plateau continental (0 à -200 m environ) et
+## par le talus, en rang du champ de croûte. Sur Terre, les plateaux couvrent
+## environ 7 à 8 % de l'océan.
+const SHELF_OCEAN_FRACTION := 0.062
+const SLOPE_OCEAN_FRACTION := 0.16
+
+## Références terrestres pour les bornes liées à la gravité.
+const EARTH_GRAVITY := 9.81
+const EARTH_MAX_ELEVATION_M := 9000.0
+const EARTH_MAX_DEPTH_M := 11000.0
+## Au-delà, les reliefs d'une très petite planète restent plausibles à l'œil.
+const MAX_ELEVATION_CAP_M := 30000.0
+## Profondeur minimale (m) sous la côte sur laquelle s'éteint le remappage.
+const MIN_ADJUST_BLEND_DEPTH_M := 600.0
 
 
 ## Génère la heightmap de base avec bruit fBm et structures tectoniques.
@@ -60,20 +76,30 @@ func run(params: Dictionary, w: int, h: int) -> void:
 	var cylinder_radius = float(w) / (2.0 * PI)  # Rayon du cylindre pour le bruit seamless
 	var planet_radius_km = maxf(float(params.get("planet_radius", 150.0)), 1.0)
 	var radius_scale = maxf(planet_radius_km / 150.0, 0.01)
-	var active_plate_count = clampi(int(round(12.0 * pow(radius_scale, 0.55))), 8, 48)
+	# Une douzaine de grandes plaques comme sur Terre, un peu plus sur les
+	# grandes planètes : des plaques trop petites hachent les chaînes.
+	var active_plate_count = clampi(int(round(12.0 * pow(radius_scale, 0.22))), 10, 24)
 	var feature_frequency_scale = clampf(pow(radius_scale, 0.45), 0.65, 3.0)
-	var chain_width_km = clampf(6.0 * pow(radius_scale, 0.35), 4.0, 18.0)
+	# Largeur de référence des chaînes : fraction fixe de la taille moyenne
+	# d'une plaque, pour que la part des reliefs ne dépende pas du rayon.
+	var chain_width_km = clampf(0.03 * planet_radius_km * sqrt(4.0 * PI / float(active_plate_count)), 6.0, 60.0)
 	var ocean_ratio = clampf(float(params.get("ocean_ratio", 55.0)), 0.0, 100.0)
 	var cell_count := w * h
 	var ocean_cells := clampi(int(round(float(cell_count) * ocean_ratio / 100.0)), 0, cell_count)
 	
 	var groups_x = ceili(float(w) / 16.0)
 	var groups_y = ceili(float(h) / 16.0)
+	var gravity: float = ctx.compute_gravity(planet_radius_km, float(params.get("planet_density", 5.51)))
+	var relief_scale := clampf(EARTH_GRAVITY / maxf(gravity, 0.01), 0.25, MAX_ELEVATION_CAP_M / EARTH_MAX_ELEVATION_M)
+	var tectonic_rate := clampf(sqrt(maxf(float(params.get("spreading_rate", 50.0)), 1.0) / 50.0), 0.5, 2.0)
 	var ubo_values := {
 		"seed": seed_val, "w": w, "h": h, "elevation_modifier": elevation_modifier,
 		"sea_level": sea_level, "cylinder_radius": cylinder_radius,
 		"planet_radius_km": planet_radius_km, "active_plate_count": active_plate_count,
 		"feature_frequency_scale": feature_frequency_scale, "chain_width_km": chain_width_km,
+		"max_elevation_m": EARTH_MAX_ELEVATION_M * relief_scale,
+		"max_depth_m": EARTH_MAX_DEPTH_M * relief_scale,
+		"tectonic_rate": tectonic_rate,
 	}
 	
 	# Histogramme du bruit continental (set 2). Toujours lié, car le shader le
@@ -89,40 +115,52 @@ func run(params: Dictionary, w: int, h: int) -> void:
 		ctx.gpu.release_rid(noise_histogram)
 		return
 	
-	# 1. Seuil exact du bruit continental au percentile océan demandé. Les bornes
-	#    0 % et 100 % se passent de mesure : tout continent ou tout océan.
-	var ocean_threshold: float
-	if ocean_cells <= 0:
-		ocean_threshold = NOISE_HISTOGRAM_MIN - 1.0
-	elif ocean_cells >= cell_count:
-		ocean_threshold = NOISE_HISTOGRAM_MAX + 1.0
-	else:
-		if not _dispatch_base_elevation(ubo_values, 0.0, 1.0, histogram_set, groups_x, groups_y):
+	# 1. Seuil exact du champ de croûte (plaques + bruit continental) au
+	#    percentile océan demandé, et seuils du plateau et du talus aux rangs
+	#    océaniques correspondants. Les bornes 0 % et 100 % fixent le seuil
+	#    hors plage : tout continent ou tout océan.
+	var ocean_threshold: float = NOISE_HISTOGRAM_MIN - 1.0
+	var shelf_threshold: float = ocean_threshold
+	var slope_threshold: float = ocean_threshold
+	if ocean_cells > 0:
+		if not _dispatch_base_elevation(ubo_values, Vector3(0.0, 0.0, 0.0), 1.0, histogram_set, groups_x, groups_y):
 			_release([histogram_set, noise_histogram])
 			return
-		ctx.gpu.sync_for_cpu("ocean_ratio_noise_histogram")
-		var noise_counts := ctx.rd.buffer_get_data(noise_histogram).to_int32_array()
-		ocean_threshold = value_below_count(noise_counts, ocean_cells, NOISE_HISTOGRAM_MIN, NOISE_HISTOGRAM_MAX)
+		var noise_counts := ctx.gpu.read_buffer(noise_histogram, 0, 0, "ocean_ratio_noise_histogram").to_int32_array()
+		if ocean_cells >= cell_count:
+			ocean_threshold = NOISE_HISTOGRAM_MAX + 1.0
+		else:
+			ocean_threshold = value_below_count(noise_counts, ocean_cells, NOISE_HISTOGRAM_MIN, NOISE_HISTOGRAM_MAX)
+		var shelf_rank := int(round(float(ocean_cells) * (1.0 - SHELF_OCEAN_FRACTION)))
+		var slope_rank := int(round(float(ocean_cells) * (1.0 - SHELF_OCEAN_FRACTION - SLOPE_OCEAN_FRACTION)))
+		shelf_threshold = minf(value_below_count(noise_counts, shelf_rank, NOISE_HISTOGRAM_MIN, NOISE_HISTOGRAM_MAX), ocean_threshold)
+		slope_threshold = minf(value_below_count(noise_counts, slope_rank, NOISE_HISTOGRAM_MIN, NOISE_HISTOGRAM_MAX), shelf_threshold)
 	
 	print("  Seed: ", seed_val)
 	print("  Elevation Modifier: ", elevation_modifier)
 	print("  Sea Level: ", sea_level)
 	print("  Cylinder Radius: ", cylinder_radius)
-	print("  Ocean Ratio: ", ocean_ratio, "% -> threshold: ", ocean_threshold)
+	print("  Ocean Ratio: ", ocean_ratio, "% -> threshold: ", ocean_threshold,
+		" (shelf ", snappedf(shelf_threshold, 0.0001), ", slope ", snappedf(slope_threshold, 0.0001), ")")
+	print("  Gravity: ", snappedf(gravity, 0.01), " m/s² -> max relief ",
+		int(ubo_values["max_elevation_m"]), " m, max depth ", int(ubo_values["max_depth_m"]),
+		" m | tectonic rate ", snappedf(tectonic_rate, 0.01))
 	print("  Physical tectonics: ", active_plate_count, " plates | feature scale: ",
 		snappedf(feature_frequency_scale, 0.01), " | chain width: ",
 		snappedf(chain_width_km, 0.1), " km")
 	print("  Dispatch: ", groups_x, "x", groups_y, " groupes (", w, "x", h, " pixels)")
 	
 	# 2. Génération du relief avec ce seuil.
-	var generated := _dispatch_base_elevation(ubo_values, ocean_threshold, 0.0, histogram_set, groups_x, groups_y)
+	var generated := _dispatch_base_elevation(ubo_values,
+		Vector3(ocean_threshold, shelf_threshold, slope_threshold), 0.0, histogram_set, groups_x, groups_y)
 	_release([histogram_set, noise_histogram])
 	if not generated:
 		return
 	
-	# 3. Décalage vertical uniforme pour que la part des cellules sous le niveau
-	#    de la mer soit exactement celle demandée (le masque continental ne fixe
-	#    pas seul le signe de l'altitude : bruit de relief, tectonique, etc.).
+	# 3. Le champ de croûte fixe déjà la côte (terres > 0, océan < 0), mais
+	#    les arcs insulaires et les fossés peuvent franchir le niveau de la mer.
+	#    Un remappage croissant, nul dans les fonds marins, rétablit le ratio
+	#    exact sans remonter la bathymétrie.
 	_adjust_sea_level(ocean_cells, cell_count, sea_level, w, h, groups_x, groups_y)
 	
 	print("[Orchestrator] ✅ Phase 0 : Topographie de base générée")
@@ -130,27 +168,35 @@ func run(params: Dictionary, w: int, h: int) -> void:
 
 ## Une exécution de base_elevation.glsl. pass_mode = 1 ne fait que remplir
 ## l'histogramme du bruit continental.
-func _dispatch_base_elevation(v: Dictionary, ocean_threshold: float, pass_mode: float,
+func _dispatch_base_elevation(v: Dictionary, thresholds: Vector3, pass_mode: float,
 		histogram_set: RID, groups_x: int, groups_y: int) -> bool:
-	# Structure alignée std140 (48 bytes) :
+	# Structure alignée std140 (80 bytes) :
 	# - uint seed, width, height ; float elevation_modifier
 	# - float sea_level, cylinder_radius, ocean_threshold, pass_mode
 	# - float planet_radius_km ; uint active_plate_count
 	# - float feature_frequency_scale, chain_width_km
+	# - float shelf_threshold, slope_threshold, max_elevation_m, max_depth_m
+	# - float tectonic_rate, padding x3
 	var buffer_bytes = PackedByteArray()
-	buffer_bytes.resize(48)
+	buffer_bytes.resize(80)
+	buffer_bytes.fill(0)
 	buffer_bytes.encode_u32(0, int(v["seed"]))
 	buffer_bytes.encode_u32(4, int(v["w"]))
 	buffer_bytes.encode_u32(8, int(v["h"]))
 	buffer_bytes.encode_float(12, float(v["elevation_modifier"]))
 	buffer_bytes.encode_float(16, float(v["sea_level"]))
 	buffer_bytes.encode_float(20, float(v["cylinder_radius"]))
-	buffer_bytes.encode_float(24, ocean_threshold)
+	buffer_bytes.encode_float(24, thresholds.x)
 	buffer_bytes.encode_float(28, pass_mode)
 	buffer_bytes.encode_float(32, float(v["planet_radius_km"]))
 	buffer_bytes.encode_u32(36, int(v["active_plate_count"]))
 	buffer_bytes.encode_float(40, float(v["feature_frequency_scale"]))
 	buffer_bytes.encode_float(44, float(v["chain_width_km"]))
+	buffer_bytes.encode_float(48, thresholds.y)
+	buffer_bytes.encode_float(52, thresholds.z)
+	buffer_bytes.encode_float(56, float(v["max_elevation_m"]))
+	buffer_bytes.encode_float(60, float(v["max_depth_m"]))
+	buffer_bytes.encode_float(64, float(v["tectonic_rate"]))
 	
 	var param_buffer = ctx.rd.uniform_buffer_create(buffer_bytes.size(), buffer_bytes)
 	if not param_buffer.is_valid():
@@ -182,8 +228,9 @@ func _dispatch_base_elevation(v: Dictionary, ocean_threshold: float, pass_mode: 
 	return true
 
 
-## Mesure l'histogramme des altitudes puis décale tout le relief pour placer
-## exactement `ocean_cells` cellules sous `sea_level`.
+## Mesure l'histogramme des altitudes puis remappe le relief (fonction
+## croissante, nulle en profondeur) pour placer exactement `ocean_cells`
+## cellules sous `sea_level`.
 func _adjust_sea_level(ocean_cells: int, cell_count: int, sea_level: float,
 		w: int, h: int, groups_x: int, groups_y: int) -> void:
 	if not ctx.gpu.pipelines.has(_ADJUST_SHADER_NAME) or not ctx.gpu.pipelines[_ADJUST_SHADER_NAME].is_valid():
@@ -205,22 +252,23 @@ func _adjust_sea_level(ocean_cells: int, cell_count: int, sea_level: float,
 		ctx.gpu.release_rid(histogram)
 		return
 	
-	_dispatch_adjust(uniform_set, 0, 0.0, sea_level, w, h, groups_x, groups_y)
-	ctx.gpu.sync_for_cpu("ocean_ratio_height_histogram")
-	var counts := ctx.rd.buffer_get_data(histogram).to_int32_array()
+	_dispatch_adjust(uniform_set, 0, 0.0, sea_level, w, h, groups_x, groups_y, 0.0, 1.0)
+	var counts := ctx.gpu.read_buffer(histogram, 0, 0, "ocean_ratio_height_histogram").to_int32_array()
 	var target_height := value_below_count(counts, ocean_cells, HEIGHT_HISTOGRAM_MIN, HEIGHT_HISTOGRAM_MAX)
 	var shift := sea_level - target_height
+	var blend_depth := maxf(MIN_ADJUST_BLEND_DEPTH_M, 3.0 * absf(shift))
 	print("  Ocean level adjust: ", ocean_cells, "/", cell_count, " cellules sous la mer, décalage ",
-		snappedf(shift, 0.1), " m")
+		snappedf(shift, 0.1), " m (atténué sur ", int(blend_depth), " m sous la côte)")
 	if absf(shift) > 0.0:
-		_dispatch_adjust(uniform_set, 1, shift, sea_level, w, h, groups_x, groups_y)
+		_dispatch_adjust(uniform_set, 1, shift, sea_level, w, h, groups_x, groups_y, target_height, blend_depth)
 	_release([uniform_set, histogram])
 
 
 func _dispatch_adjust(uniform_set: RID, mode: int, shift: float, sea_level: float,
-		w: int, h: int, groups_x: int, groups_y: int) -> void:
+		w: int, h: int, groups_x: int, groups_y: int, threshold: float, blend_depth: float) -> void:
 	var push := PackedByteArray()
-	push.resize(32)
+	push.resize(48)
+	push.fill(0)
 	push.encode_u32(0, mode)
 	push.encode_u32(4, w)
 	push.encode_u32(8, h)
@@ -229,6 +277,8 @@ func _dispatch_adjust(uniform_set: RID, mode: int, shift: float, sea_level: floa
 	push.encode_float(20, HEIGHT_HISTOGRAM_MAX)
 	push.encode_float(24, shift)
 	push.encode_float(28, sea_level)
+	push.encode_float(32, threshold)
+	push.encode_float(36, blend_depth)
 	var compute_list := ctx.rd.compute_list_begin()
 	ctx.rd.compute_list_bind_compute_pipeline(compute_list, ctx.gpu.pipelines[_ADJUST_SHADER_NAME])
 	ctx.rd.compute_list_bind_uniform_set(compute_list, uniform_set, 0)

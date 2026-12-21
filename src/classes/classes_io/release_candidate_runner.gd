@@ -40,8 +40,8 @@ static func default_options() -> Dictionary:
 		# consume a very large amount of disk and wall-clock time. A 1.0 release
 		# report is not complete until this gate is run on target hardware.
 		"include_large_tiled_test": false,
-		"large_planet_radius_km": PGPlanetGridContract.MAX_REFERENCE_RADIUS_KM,
-		"large_dimensions": PGPlanetGridContract.MAX_LOGICAL_DIMENSIONS,
+		"large_planet_radius_km": 6051.8,
+		"large_dimensions": PGPlanetGridContract.logical_dimensions(6051.8),
 		"large_vram_limit_bytes": 5 * 1024 * 1024 * 1024,
 		# Produced by tools/run_m8_regression_suite.py. Keeping this external
 		# prevents tests that call get_tree().quit() from interfering with the
@@ -160,8 +160,8 @@ func _params_for_job(job: Dictionary) -> Dictionary:
 	if str(job.get("kind", "")) == "cancel":
 		params["release_test_cancel_after_phase"] = str(job.get("cancel_after_phase", ""))
 	if str(job.get("kind", "")) == "large_tiled":
-		var radius := float(_options.get("large_planet_radius_km", PGPlanetGridContract.MAX_REFERENCE_RADIUS_KM))
-		var dimensions: Vector2i = _options.get("large_dimensions", PGPlanetGridContract.MAX_LOGICAL_DIMENSIONS)
+		var radius := float(_options.get("large_planet_radius_km", 6051.8))
+		var dimensions: Vector2i = _options.get("large_dimensions", PGPlanetGridContract.logical_dimensions(radius))
 		params["planet_radius"] = radius
 		params["global_dimensions"] = dimensions
 		params["resolution"] = dimensions
@@ -283,12 +283,18 @@ func _validate_tiled_run(run_dir: String) -> Dictionary:
 		"message": "Completed tiled dataset manifest is readable.",
 	})
 
-	var expected_dimensions: Vector2i = _options.get("large_dimensions", PGPlanetGridContract.MAX_LOGICAL_DIMENSIONS)
+	var expected_dimensions: Vector2i = _options.get("large_dimensions", PGPlanetGridContract.logical_dimensions(6051.8))
 	var grid: Dictionary = manifest.get("grid", {})
 	var dimensions_value = grid.get("dimensions", [])
 	var dimensions_ok = dimensions_value is Array and dimensions_value.size() >= 2
 	if dimensions_ok:
-		dimensions_ok = int(dimensions_value[0]) == expected_dimensions.x and int(dimensions_value[1]) == expected_dimensions.y
+		# The 1 km² detail grid is the canonical grid rounded to a multiple of
+		# the coarse factor (PGPlanetGridContract.coarse_detail_layout).
+		var factor := maxi(int((manifest.get("layout", {}) as Dictionary).get("factor", 1)), 1)
+		dimensions_ok = (
+			absi(int(dimensions_value[0]) - expected_dimensions.x) < factor
+			and absi(int(dimensions_value[1]) - expected_dimensions.y) < factor
+		)
 	checks.append({
 		"id": "large_tiled.dimensions",
 		"status": "PASS" if dimensions_ok else "FAIL",

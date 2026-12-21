@@ -76,11 +76,10 @@ const GENERATION_PHASE_TRANSLATION_KEYS := {
 	"final_map": "GEN_PHASE_FINAL_MAP",
 	"export": "GEN_PHASE_EXPORT",
 	"complete": "GEN_PHASE_COMPLETE",
-	"global_hydrology_context": "GEN_PHASE_GLOBAL_HYDROLOGY_CONTEXT",
-	"terrain_tectonics": "GEN_PHASE_TERRAIN_TECTONICS",
-	"climate": "GEN_PHASE_CLIMATE",
-	"hydrology": "GEN_PHASE_HYDROLOGY",
-	"classification": "GEN_PHASE_CLASSIFICATION",
+	"macro_simulation": "GEN_PHASE_MACRO_SIMULATION",
+	"ocean_ratio": "GEN_PHASE_OCEAN_RATIO",
+	"detail": "GEN_PHASE_DETAIL",
+	"preview_export": "GEN_PHASE_PREVIEW_EXPORT",
 }
 
 const GENERATION_PHASE_DETAIL_TRANSLATION_KEYS := {
@@ -99,11 +98,10 @@ const GENERATION_PHASE_DETAIL_TRANSLATION_KEYS := {
 	"final_map": "GEN_STEP_FINAL_MAP",
 	"export": "GEN_STEP_EXPORT",
 	"complete": "GEN_STEP_COMPLETE",
-	"global_hydrology_context": "GEN_STEP_GLOBAL_HYDROLOGY_CONTEXT",
-	"terrain_tectonics": "GEN_STEP_TERRAIN_TECTONICS",
-	"climate": "GEN_STEP_CLIMATE",
-	"hydrology": "GEN_STEP_HYDROLOGY",
-	"classification": "GEN_STEP_CLASSIFICATION",
+	"macro_simulation": "GEN_STEP_MACRO_SIMULATION",
+	"ocean_ratio": "GEN_STEP_OCEAN_RATIO",
+	"detail": "GEN_STEP_DETAIL",
+	"preview_export": "GEN_STEP_PREVIEW_EXPORT",
 }
 
 const MAP_NAME_TO_KEY = {

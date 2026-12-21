@@ -30,6 +30,7 @@ static func build(generation_params: Dictionary, exported_files: Dictionary, out
 		"planet_type": int(generation_params.get("planet_type", 0)),
 		"parameters": _stable_parameters(generation_params),
 		"grid": PGPlanetGridContract.contract_dictionary(radius_km, dimensions, tile_size),
+		"physics": PGPlanetPhysics.report(generation_params),
 		"palette_version": PALETTE_VERSION,
 		"layer_formats": {
 			"height": "R32F metres",

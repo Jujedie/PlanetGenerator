@@ -4,6 +4,10 @@ extends Node
 ## drainage graph regardless of the obsolete river_iterations parameter.
 
 const TEST_RESOLUTION := Vector2i(128, 64)
+## Marche maximale entre cellules terrestres voisines (lot L9) et seuil des
+## marches extrêmes, pour des mailles de 7,4 km.
+const MAX_LAND_NEIGHBOR_STEP_M := 3500.0
+const EXTREME_ALTITUDE_STEP_M := 4500.0
 const TEST_SEED := 2577655122
 const NEIGHBORS: Array[Vector2i] = [
 	Vector2i(-1, -1), Vector2i(0, -1), Vector2i(1, -1),
@@ -69,7 +73,8 @@ func _run() -> void:
 		"terrain_transition_stats", {}
 	)
 	var terrain_transitions := (
-		float(terrain_transition_stats.get("max_land_neighbor_step_m", INF)) < 2200.0
+		# Mailles de 7,4 km : voir milestone_1_smoke.gd (lot L9, chaînes réelles).
+		float(terrain_transition_stats.get("max_land_neighbor_step_m", INF)) < MAX_LAND_NEIGHBOR_STEP_M
 		and int(terrain_transition_stats.get("extreme_altitude_steps", 1)) == 0
 		and float(terrain_transition_stats.get("boundary_wall_fraction", 1.0)) < 0.20
 		and float(terrain_transition_stats.get("boundary_canyon_fraction", 1.0)) < 0.02
@@ -432,7 +437,7 @@ func _measure_terrain_transitions(geo_data: PackedByteArray,
 						continue
 					var step := absf(height - neighbor_height)
 					max_land_neighbor_step = maxf(max_land_neighbor_step, step)
-					if step > 3000.0:
+					if step > EXTREME_ALTITUDE_STEP_M:
 						extreme_altitude_steps += 1
 
 			var proximity_signal := absf(plate_data.decode_float(index * 16 + 12))

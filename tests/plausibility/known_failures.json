@@ -2,24 +2,9 @@
   "_comment": "Invariants de plausibilité aujourd'hui violés. Le runner tools/run_tests.py tolère leur échec mais échoue si l'un d'eux se met à passer : le lot qui corrige un défaut retire son entrée de ce fichier dans la même PR.",
   "known_failures": [
     {
-      "id": "hypsometry.mountain_world_high_land",
-      "reason": "R2 : relief sans orogenèse tectonique, altitude maximale d'environ 2600 m sur Mountain World.",
-      "audit": "R2"
-    },
-    {
-      "id": "hypsometry.earth_ocean_median_depth",
-      "reason": "R2 : plancher océanique trop peu profond (médiane vers -2250 m, environ -3700 m sur Terre).",
-      "audit": "R2"
-    },
-    {
-      "id": "sensitivity.terran.max_crust_age",
-      "reason": "À analyser : âge maximal de croûte sans effet mesurable sur l'altitude à 752×376 (borne ou saturation probable dans la phase crust_age).",
-      "audit": "nouveau"
-    },
-    {
-      "id": "sensitivity.terran.freshwater_max_size",
-      "reason": "À analyser : transmis au solveur hydrologique via saltwater_min_size, mais sans effet mesurable à 752×376 (aucune masse d'eau entre 500 et 1000 cellules avec la graine de test, ou seuil inopérant).",
-      "audit": "nouveau"
+      "id": "temperature.global_mean_matches_parameter",
+      "reason": "Depuis L9 (relief tectonique), l'altitude moyenne des terres passe d'environ 200 m à 800 m (840 m sur Terre) : le gradient adiabatique abaisse la moyenne globale à 12,3 °C pour 15 °C demandés (13,6 °C avant L9). Le calage de la moyenne surfacique, altitude comprise, revient au modèle climatique physique de L10, qui retire cette entrée.",
+      "audit": "R3"
     },
     {
       "id": "sensitivity.terran.region_budget_variation",

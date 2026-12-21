@@ -1,19 +1,19 @@
 class_name PGTiledDatasetManifest
 extends RefCounted
 
-const VERSION := 1
+const VERSION := 2
 const LAYER_FORMATS := {
-	"height_base": "R32F metres (pre-erosion)",
-	"height": "R32F metres",
-	"plates": "R32UI deterministic plate id",
-	"climate": "RG32F temperature_C, humidity_0_1",
-	"water_mask": "R8UI 0=land 1=surface water",
-	"river_flux": "R32F hierarchical accumulated proxy flux",
-	"flow_direction": "R8UI D8 0..7, 255=no-flow",
-	"biome_id": "R32UI biome class id",
-	"region_map": "R32UI land administrative id",
-	"ocean_region_map": "R32UI water administrative id",
-	"resources": "RGBA8UI deterministic resource channels",
+	"height": "R32F metres (detail relief over the coarse simulation)",
+	"water_mask": "R8UI 0=land 1=saltwater 2=freshwater",
+	"climate": "RGBA32F temperature_C, precipitation_0_1, wind_x, wind_y",
+	"flow_direction": "R8UI D8 0..7 (hydrology_solver order), 255=water or polar outlet",
+	"river_flux": "R32F km² x precipitation (macro flux x k² along rivers)",
+	"biome_id": "R32UI biome id (PGPlanetData.BIOMES)",
+	"region_map": "R32UI land administrative id, 0xFFFFFFFF on water",
+	"ocean_region_map": "R32UI water administrative id, 0xFFFFFFFF on land",
+	"plates": "R32UI plate id",
+	"resources": "RGBA8UI resource_id, intensity, cluster_id, presence",
+	"final_map": "RGBA8 sRGB colour with detail hillshade",
 }
 
 
@@ -43,7 +43,7 @@ static func generation_fingerprint(generation_params: Dictionary, dimensions: Ve
 
 static func save(root_dir: String, generation_params: Dictionary,
 		dimensions: Vector2i, tile_size: int, phase_reports: Dictionary,
-		hydrology_report: Dictionary, runtime_report: Dictionary) -> String:
+		layout_report: Dictionary, runtime_report: Dictionary) -> String:
 	DirAccess.make_dir_recursive_absolute(root_dir)
 	var checksums: Dictionary = {}
 	var phase_names := phase_reports.keys(); phase_names.sort()
@@ -62,7 +62,8 @@ static func save(root_dir: String, generation_params: Dictionary,
 		"grid": PGPlanetGridContract.contract_dictionary(radius, dimensions, tile_size),
 		"layer_formats": LAYER_FORMATS,
 		"phase_reports": phase_reports,
-		"global_hydrology": hydrology_report,
+		"layout": layout_report,
+		"physics": PGPlanetPhysics.report(generation_params),
 		"runtime": runtime_report,
 		"tile_checksums": checksums,
 	}

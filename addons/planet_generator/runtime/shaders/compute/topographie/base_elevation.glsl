@@ -7,9 +7,12 @@
 // BASE ELEVATION SHADER - Étape 0 : Génération Topographique de Base
 // ============================================================================
 // Génère une heightmap initiale avec :
-// - Bruit fBm multi-octaves (relief général)
-// - Plaques tectoniques (Voronoi) avec frottement aux frontières
-// - Plateaux sur les plaques continentales
+// - Croûte continentale ou océanique portée par les plaques (affinité lissée
+//   entre plaques + bruit continental), seuil exact au percentile océan
+// - Plateau continental, talus et plaine abyssale aux rangs océaniques fixés
+// - Orogenèse aux frontières convergentes (collision, cordillère et fosse de
+//   subduction, arc insulaire), rifts aux frontières divergentes continentales
+// - Altitudes et profondeurs maximales bornées selon la gravité
 // - Seamless sur l'axe X (projection cylindrique équivalente de Lambert)
 //
 // Entrées (UBO) :
@@ -18,8 +21,8 @@
 // - elevation_modifier : Amplificateur d'altitude
 // - sea_level      : Niveau de la mer
 // - cylinder_radius: Rayon du cylindre pour le bruit (width / (2*PI))
-// - ocean_threshold: seuil du bruit continental au percentile océan demandé
-// - pass_mode      : 0 = génération, 1 = histogramme du bruit continental seul
+// - ocean_threshold: seuil du champ de croûte au percentile océan demandé
+// - pass_mode      : 0 = génération, 1 = histogramme du champ de croûte seul
 //
 // Sorties :
 // - GeoTexture (RGBA32F) : R=height, G=bedrock, B=sediment, A=water_height
@@ -49,15 +52,23 @@ layout(set = 1, binding = 0, std140) uniform GenerationParams {
     uint seed;              // Graine de génération
     uint width;             // Largeur texture
     uint height;            // Hauteur texture
-    float elevation_modifier; // Multiplicateur altitude (terrain_scale)
+    float elevation_modifier; // Altitude additionnelle (terrain_scale, m)
     float sea_level;        // Niveau de la mer
     float cylinder_radius;  // Rayon cylindre = width / (2*PI)
-    float ocean_threshold;  // Seuil océan/continent, percentile exact (passe 1)
-    float pass_mode;        // 0 = génération, 1 = histogramme du bruit continental
+    float ocean_threshold;  // Seuil croûte océanique/continentale, percentile exact
+    float pass_mode;        // 0 = génération, 1 = histogramme du champ de croûte
     float planet_radius_km; // Échelle physique, indépendante de la texture
     uint active_plate_count;// Nombre de plaques adapté à la surface
     float feature_frequency_scale;
-    float chain_width_km;   // Largeur physique des chaînes tectoniques
+    float chain_width_km;   // Largeur physique de référence des chaînes
+    float shelf_threshold;  // Champ au bas du plateau continental (percentile)
+    float slope_threshold;  // Champ au pied du talus continental (percentile)
+    float max_elevation_m;  // Relief maximal soutenable (dépend de la gravité)
+    float max_depth_m;      // Profondeur maximale des fosses (idem)
+    float tectonic_rate;    // Vitesse relative des plaques (taux d'expansion / 50 km/Ma)
+    float _pad0;
+    float _pad1;
+    float _pad2;
 } params;
 
 // Histogramme du bruit continental (pass_mode = 1). La phase en déduit le
@@ -312,18 +323,6 @@ vec2 getPlateVelocity(int plateId, uint seed) {
     return vec2(cos(angle), sin(angle)) * speed;
 }
 
-// Détermine si un point est océanique basé sur le bruit continental
-// Indépendant des plaques - permet zones mixtes dans une même plaque
-// Seuil params.ocean_threshold : percentile exact du bruit (passe d'histogramme)
-bool isLocallyOceanic(vec3 coords, float cylinder_radius, uint seed) {
-    // Bruit continental à TRÈS grande échelle
-    // Fréquence réduite = zones plus grandes et cohérentes
-    float continental_freq = 0.8 * params.feature_frequency_scale / cylinder_radius;
-    float continentalNoise = fbm(coords * continental_freq, 6, 0.6, 2.0, seed + 77777u);
-    // Même seuil que la génération (percentile exact du bruit continental)
-    return continentalNoise < params.ocean_threshold;
-}
-
 // Distance cyclique sur X (wrap horizontal pour continuité)
 float cyclicDistanceX(float x1, float x2, float width) {
     float dx = abs(x1 - x2);
@@ -387,39 +386,66 @@ vec3 domainWarp(vec3 p, uint seed) {
     return offset;
 }
 
-// Structure pour stocker les infos de frontière
+// ============================================================================
+// PLAQUES TECTONIQUES (Voronoi sphérique, nature continentale par plaque)
+// ============================================================================
+
+// Affinité continentale d'une plaque, dans [-1, 1]. Le seuil au percentile
+// (passe d'histogramme) décide ensuite quelles plaques portent les continents :
+// plus l'océan demandé est vaste, moins il y a de plaques continentales.
+float plateAffinity(int plateId, uint seed) {
+    float r = rand(hash(uint(plateId) * 2654435761u + seed * 1013u + 5381u));
+    // Légère asymétrie : quelques plaques franchement continentales, une
+    // majorité de plaques à dominante océanique.
+    return r * 2.0 - 1.0;
+}
+
+// Poids du bruit continental dans le champ de nature de la croûte. Le reste
+// vient de l'affinité lissée des plaques.
+const float PLATE_FIELD_WEIGHT = 0.55;
+const float NOISE_FIELD_WEIGHT = 0.60;
+// Demi-largeur (unités du champ) de la transition entre plaque océanique et
+// continentale pour le choix du type de frontière : large, pour que le type
+// ne bascule pas d'une cellule à l'autre au gré du bruit.
+const float PLATE_NATURE_BAND = 0.25;
+
 struct PlateInfo {
     int plateId;
     int secondPlateId;
-    float borderDist;
+    float borderDist;        // (d2 - d1) en radians sur le point déformé
     float borderStrength;
     vec2 velocity1;
     vec2 velocity2;
-    float convergence;  // >0 = convergence, <0 = divergence
+    float convergence;       // > 0 : convergence, < 0 : divergence
+    float smoothedAffinity;  // affinité continentale lissée entre plaques
+    vec3 warpedPoint;        // point déformé (domain warping) sur la sphère unité
+    float minDist;           // distance angulaire au centre de la plaque
 };
 
-// Trouve la plaque la plus proche avec Voronoi SPHÉRIQUE + domain warping
+// Trouve la plaque la plus proche avec Voronoi SPHÉRIQUE + domain warping, et
+// lisse l'affinité continentale des plaques voisines (pondération
+// exponentielle de la distance) pour que les marges ne soient pas des
+// segments de Voronoï.
 PlateInfo findClosestPlate(vec3 unitPoint, uint seed) {
     PlateInfo info;
-    
-    // Domain warping 3D pour bordures organiques, puis retour sur la sphère
+
     vec3 pointOnSphere = normalize(unitPoint + domainWarp(pg_noise_rotate(unitPoint), seed));
-    
+
     float minDist = 1e10;
     float secondDist = 1e10;
     int closestPlate = 0;
     int secondPlate = 0;
     vec2 closestCenter = vec2(0.0);
     vec2 secondCenter = vec2(0.0);
-    
+    float dists[MAX_PLATES];
+
     for (int i = 0; i < MAX_PLATES; i++) {
         if (i >= int(params.active_plate_count)) break;
         vec2 centerUV = getPlateCenter(i, seed);
         vec3 centerOnSphere = pg_uv_to_unit_vector(centerUV);
-        
-        // Distance GÉODÉSIQUE (correcte sur la sphère)
         float dist = geodesicDistance(pointOnSphere, centerOnSphere);
-        
+        dists[i] = dist;
+
         if (dist < minDist) {
             secondDist = minDist;
             secondPlate = closestPlate;
@@ -433,22 +459,27 @@ PlateInfo findClosestPlate(vec3 unitPoint, uint seed) {
             secondCenter = centerUV;
         }
     }
-    
-    // Distance au bord (en radians, typiquement 0 à ~0.5)
+
+    // Lissage de l'affinité : échelle angulaire proportionnelle à la taille
+    // moyenne d'une plaque (indépendante de la résolution).
+    float plateScale = sqrt(4.0 * PI / float(max(params.active_plate_count, 1u)));
+    float tau = 0.22 * plateScale;
+    float wsum = 0.0;
+    float asum = 0.0;
+    for (int i = 0; i < MAX_PLATES; i++) {
+        if (i >= int(params.active_plate_count)) break;
+        float wgt = exp(-(dists[i] - minDist) / tau);
+        wsum += wgt;
+        asum += wgt * plateAffinity(i, seed);
+    }
+
     float borderDist = secondDist - minDist;
-    
-    // Le profil est exprimé en kilomètres : changer la résolution de sortie ne
-    // change donc plus la largeur des cordillères et dorsales.
     float chainWidthAngle = params.chain_width_km / max(params.planet_radius_km, 1.0);
-    float borderStrength = exp(-borderDist / max(chainWidthAngle, 0.0001));
-    borderStrength = clamp(borderStrength, 0.0, 1.0);
-    
-    // Vélocités des deux plaques
+    float borderStrength = clamp(exp(-borderDist / max(chainWidthAngle, 0.0001)), 0.0, 1.0);
+
     vec2 vel1 = getPlateVelocity(closestPlate, seed);
     vec2 vel2 = getPlateVelocity(secondPlate, seed);
-    
-    // Calcul de la convergence
-    // Direction de la frontière (du centre1 vers centre2)
+
     // Direction centre1 -> centre2 projetée dans le plan tangent local, en
     // composantes (est, nord) comme les vélocités des plaques.
     vec3 c1 = pg_uv_to_unit_vector(closestCenter);
@@ -459,11 +490,9 @@ PlateInfo findClosestPlate(vec3 unitPoint, uint seed) {
         dot(toSecond3, pg_north_at(pointOnSphere))
     );
     vec2 borderNormal = length(toSecond) > 1e-8 ? normalize(toSecond) : vec2(1.0, 0.0);
-    
-    // Vélocité relative projetée sur la normale
     vec2 relVel = vel1 - vel2;
-    float convergence = -dot(relVel, borderNormal);  // Positif = les plaques se rapprochent
-    
+    float convergence = -dot(relVel, borderNormal);  // Positif = rapprochement
+
     info.plateId = closestPlate;
     info.secondPlateId = secondPlate;
     info.borderDist = borderDist;
@@ -471,106 +500,181 @@ PlateInfo findClosestPlate(vec3 unitPoint, uint seed) {
     info.velocity1 = vel1;
     info.velocity2 = vel2;
     info.convergence = convergence;
-    
+    info.smoothedAffinity = asum / max(wsum, 1e-6);
+    info.warpedPoint = pointOnSphere;
+    info.minDist = minDist;
     return info;
 }
 
-// Calcule l'uplift tectonique basé sur le type de frontière
-float calculateTectonicUplift(PlateInfo info, bool isOceanic1, bool isOceanic2, vec3 coords, uint seed, bool localIsOceanic) {
+// Champ de nature de la croûte : > ocean_threshold = croûte continentale.
+float crustField(float affinity, float continentalNoise) {
+    return PLATE_FIELD_WEIGHT * affinity + NOISE_FIELD_WEIGHT * continentalNoise;
+}
+
+float gaussian(float x, float sigma) {
+    float t = x / max(sigma, 1e-3);
+    return exp(-0.5 * t * t);
+}
+
+// Relief tectonique aux frontières de plaques, en mètres, selon le type de
+// frontière et la vitesse relative :
+// - convergence continent-continent : chaîne de collision et plateau d'arrière-pays ;
+// - convergence océan-continent : fosse côté océan, cordillère côté continent ;
+// - convergence océan-océan : fosse sur la plaque plongeante, arc insulaire sur l'autre ;
+// - divergence continentale : rift (fossé et épaulements) ;
+// - divergence océanique : la dorsale vient de l'âge de croûte (phase crust_age).
+// La cellule appartient toujours à info.plateId (part continentale k1).
+// Vitesse de convergence (> 0) ou de divergence (< 0) entre la plaque p1 et
+// la plaque p2, projetée sur la direction p1 -> p2 dans le plan tangent.
+float pairConvergence(int p1, int p2, vec3 pointOnSphere, uint seed) {
+    vec3 c1 = pg_uv_to_unit_vector(getPlateCenter(p1, seed));
+    vec3 c2 = pg_uv_to_unit_vector(getPlateCenter(p2, seed));
+    vec3 toSecond3 = c2 - c1;
+    vec2 toSecond = vec2(
+        dot(toSecond3, pg_east_at(pointOnSphere)),
+        dot(toSecond3, pg_north_at(pointOnSphere))
+    );
+    vec2 normal = length(toSecond) > 1e-8 ? normalize(toSecond) : vec2(1.0, 0.0);
+    return -dot(getPlateVelocity(p1, seed) - getPlateVelocity(p2, seed), normal);
+}
+
+// Relief dû à la frontière entre la plaque de la cellule (p1) et la plaque
+// voisine p2, à dKm de cette frontière. Calculé pour chaque voisine, et non
+// pour la seule deuxième plaque la plus proche : changer de « deuxième
+// plaque » ne crée donc pas de marche dans le relief.
+float boundaryRelief(int p1, int p2, float dKm, float conv, float k1, float k2,
+        float ridge, float segment, float tex, uint seed) {
+    float W = max(params.chain_width_km, 1.0);
+    conv = clamp(conv, -1.6, 1.6) * params.tectonic_rate;
+    // Plaque plongeante d'une subduction océan-océan : la plus « ancienne »,
+    // ici celle de plus petit hachage.
+    bool firstSubducts = hash(uint(p1) + seed) < hash(uint(p2) + seed);
+
+    // Les types de frontière se mélangent selon la part continentale de
+    // chaque plaque (k1, k2) : pas de saut de profil quand le bruit fait
+    // basculer localement la nature d'une plaque.
+    float both = k1 * k2;
+    float oc12 = k1 * (1.0 - k2);   // plaque 1 continentale, 2 océanique
+    float oc21 = (1.0 - k1) * k2;   // l'inverse
+    float oo = (1.0 - k1) * (1.0 - k2);
+
+    float relief = 0.0;
+    // Coupures douces autour de |conv| = 0,15 (frontière transformante).
+    float convW = smoothstep(0.10, 0.25, conv);
+    float divW = smoothstep(0.10, 0.25, -conv);
+    float transW = 1.0 - convW - divW;
+    if (convW > 0.0) {
+        // Même une convergence lente bâtit une chaîne continue ; la vitesse
+        // relative règle sa hauteur.
+        float c = mix(0.45, 1.0, smoothstep(0.15, 1.1, conv)) * min(params.tectonic_rate, 1.6);
+        // Collision : chaîne axiale et vaste plateau d'arrière-pays.
+        float collision = (2000.0 + 2400.0 * tex) * gaussian(dKm, 3.0 * W)
+            + 700.0 * mix(0.7, 1.0, ridge) * gaussian(dKm, 4.5 * W);
+        // Subduction : coordonnée signée commune aux deux plaques, nulle à la
+        // frontière et positive vers la plaque chevauchante (le continent ;
+        // en océan-océan, la plaque de plus grand hachage).
+        float sCont = dKm;                       // cellule sur la plaque continentale
+        float sOcean = -dKm;                     // cellule sur la plaque plongeante
+        float cordillera = (1800.0 + 2300.0 * tex) * gaussian(dKm - 3.0 * W, 2.0 * W)
+            + 400.0 * gaussian(dKm - 3.0 * W, 3.5 * W);
+        float ocTrenchOver = -2600.0 * gaussian(sCont, 1.8 * W);
+        float ocTrenchUnder = -2600.0 * gaussian(sOcean, 1.8 * W);
+        float sOO = firstSubducts ? -dKm : dKm;
+        float ooProfile = -2900.0 * gaussian(sOO, 1.8 * W)
+            + 3100.0 * mix(0.35, 1.0, ridge) * segment * gaussian(sOO - 3.0 * W, 1.2 * W);
+        relief = c * (both * collision
+            + oc12 * (ocTrenchOver + cordillera)
+            + oc21 * ocTrenchUnder
+            + oo * ooProfile) * convW;
+    }
+    if (divW > 0.0) {
+        float dv = smoothstep(0.15, 1.1, -conv);
+        // Rift continental : fossé axial et épaulements soulevés. La dorsale
+        // océanique vient de l'âge de croûte (phase crust_age).
+        float rift = -650.0 * gaussian(dKm, 1.1 * W)
+            + 800.0 * mix(0.6, 1.0, ridge) * gaussian(dKm - 2.6 * W, 1.3 * W);
+        relief += dv * both * rift * divW;
+    }
+    // Frontière transformante : légère déformation.
+    relief += transW * 150.0 * (ridge - 0.4) * gaussian(dKm, 1.5 * W);
+    return relief;
+}
+
+// Relief tectonique vu depuis la plaque `self` (distance angulaire selfDist
+// à son centre) : maximum des soulèvements et minimum des creusements sur
+// toutes les frontières de cette plaque.
+float plateViewRelief(int self, float selfDist, vec3 warpedPoint, float kSelf,
+        float continentalNoise, float warp, float ridge, float segment, float tex, uint seed) {
+    float R = max(params.planet_radius_km, 1.0);
+    float W = max(params.chain_width_km, 1.0);
     float uplift = 0.0;
-    float convergence = info.convergence;
-    // La frontière géométrique ne fournit qu'une zone d'influence. Les anciens
-    // profils en anneau (amplitude nulle au centre puis deux épaules hautes)
-    // dessinaient exactement les faux canyons visibles dans la heightmap.
-    // L'échelle du bruit est exprimée relativement au rayon du cylindre afin
-    // de ne pas changer avec la résolution de texture.
-    float pairSign = info.plateId < info.secondPlateId ? 1.0 : -1.0;
-    float borderDistanceKm = info.borderDist * max(params.planet_radius_km, 1.0);
-    float chainWidthKm = max(params.chain_width_km, 1.0);
+    float incision = 0.0;
+    for (int j = 0; j < MAX_PLATES; j++) {
+        if (j >= int(params.active_plate_count)) break;
+        if (j == self) continue;
+        vec3 cj = pg_uv_to_unit_vector(getPlateCenter(j, seed));
+        float bd = geodesicDistance(warpedPoint, cj) - selfDist;
+        float dKm = abs(0.5 * bd * R + warp * W * 0.9);
+        if (dKm > W * 20.0) continue;
+        float conv = pairConvergence(self, j, warpedPoint, seed);
+        float kj = smoothstep(params.ocean_threshold - PLATE_NATURE_BAND, params.ocean_threshold + PLATE_NATURE_BAND,
+            crustField(plateAffinity(j, seed), continentalNoise));
+        float r = boundaryRelief(self, j, dKm, conv, kSelf, kj, ridge, segment, tex, seed);
+        uplift = max(uplift, r);
+        incision = min(incision, r);
+    }
+    return uplift + incision;
+}
+
+// Relief tectonique total. Près d'une frontière, les vues des deux plaques
+// sont mélangées (moitié-moitié sur la frontière) : les reliefs issus d'une
+// troisième plaque ne s'arrêtent pas net sur la frontière.
+float tectonicRelief(PlateInfo info, float k1, float continentalNoise, vec3 coords, uint seed) {
+    float R = max(params.planet_radius_km, 1.0);
+    float W = max(params.chain_width_km, 1.0);
     vec3 physicalCoords = coords / max(params.cylinder_radius, 1.0);
-    float boundaryWarp =
-        fbm(physicalCoords * 6.5, 4, 0.58, 2.0, seed + 42731u) * 0.72 +
-        fbm(physicalCoords * 13.0, 3, 0.55, 2.0, seed + 52733u) * 0.28;
-    float signedBorderDistanceKm = borderDistanceKm * pairSign;
-    float naturalBorderDistanceKm = abs(
-        signedBorderDistanceKm + boundaryWarp * chainWidthKm * 1.35
-    );
-    // Une assise unique, large et monotone remplace la crête étroite et les
-    // bandes en retrait. La structure montagneuse vient du bruit ridgé 3D,
-    // pas d'une courbe de distance uniforme qui pourrait devenir une muraille.
-    float normalizedBorderDistance = naturalBorderDistanceKm / chainWidthKm;
-    float broadFoothills = exp(-pow(normalizedBorderDistance / 3.8, 2.0));
-    float ridgeTexture = clamp(ridgedMultifractal(
-        physicalCoords * (11.0 * params.feature_frequency_scale),
-        5, 0.52, 2.05, seed + 64123u
+    float warp = fbm(physicalCoords * 6.5, 4, 0.58, 2.0, seed + 42731u);
+    float ridge = clamp(ridgedMultifractal(
+        physicalCoords * (8.0 * params.feature_frequency_scale), 4, 0.5, 2.0, seed + 64123u
     ), 0.0, 1.0);
-    float segmentNoise = fbm(
-        physicalCoords * 4.2, 4, 0.57, 2.0, seed + 918273u
-    );
-    float segmentation = mix(0.18, 1.0, smoothstep(-0.42, 0.38, segmentNoise));
-    float strength = broadFoothills * mix(0.12, 1.0, ridgeTexture) * segmentation;
-    if (naturalBorderDistanceKm > chainWidthKm * 6.0 || strength < 0.004) {
-        return 0.0;
-    }
-    
-    float localNoise = fbm(
-        physicalCoords * 17.0, 4, 0.6, 2.0, seed + 88888u
-    );
-    float variation = clamp(0.72 + 0.34 * localNoise, 0.46, 1.08);
-    
-    if (convergence > 0.2) {
-        // === CONVERGENCE ===
-        float conv_strength = min(convergence, 1.0);
-        
-        if (!isOceanic1 && !isOceanic2) {
-            // Continent-Continent : chaîne haute, texturée et dotée de larges
-            // piémonts, sans altitude directement alignée sur le bord.
-            uplift = strength * 2800.0 * conv_strength;
-        } else if (isOceanic1 && isOceanic2) {
-            // Aucune fosse ni couronne à deux épaules. La bathymétrie d'âge de
-            // croûte reste responsable du relief océanique à grande échelle.
-            uplift = strength * 520.0 * conv_strength;
-        } else {
-            // Sur une limite mixte, le masque local détermine le côté actuel.
-            // Le continent reçoit une cordillère large et positive dès la
-            // côte : il n'existe donc plus de chenal bas entre deux bourrelets.
-            uplift = strength * (localIsOceanic ? 180.0 : 2100.0) * conv_strength;
-        }
-    } else if (convergence < -0.2) {
-        // === DIVERGENCE ===
-        float div_strength = min(-convergence, 1.0);
-        
-        if (isOceanic1 && isOceanic2) {
-            // Dorsale médio-océanique
-            uplift = strength * 1700.0 * div_strength;
-        } else if (!isOceanic1 && !isOceanic2) {
-            // Les rifts continentaux n'incisent plus le relief tant que la
-            // génération de canyons est désactivée.
-            uplift = 0.0;
-        } else {
-            uplift = 0.0;
-        }
-    } else {
-        // === TRANSFORMANTE ===
-        // Effet minimal, légère déformation
-        uplift = strength * 80.0 * max(localNoise, 0.0);
-    }
-    
-    // Une compression même modérée renforce les massifs du même champ large.
-    // Aucun second profil décalé n'est ajouté : deux profils parallèles
-    // recréeraient précisément le chenal artificiel que l'on supprime.
-    float compression = smoothstep(0.03, 0.45, convergence);
-    if (!localIsOceanic && (!isOceanic1 || !isOceanic2)) {
-        uplift += strength * compression * 520.0;
-    }
+    // Segmentation douce le long de la chaîne : les chaînes restent continues.
+    float segment = mix(0.72, 1.0, smoothstep(-0.45, 0.35,
+        fbm(physicalCoords * 3.0, 3, 0.55, 2.0, seed + 918273u)));
+    float tex = mix(0.55, 1.2, ridge) * segment;
 
-    // Garantie explicite : aucune contribution tectonique négative ne peut
-    // creuser une cellule continentale et recréer un canyon linéaire.
-    if (!localIsOceanic) {
-        uplift = max(uplift, 0.0);
+    // Partition de l'unité sur les plaques proches : chaque plaque pèse selon
+    // sa distance à la cellule (poids 1 pour la plaque de la cellule, moitié-
+    // moitié sur une frontière). Le relief reste continu aux frontières et
+    // aux jonctions triples.
+    float total = 0.0;
+    float wsum = 0.0;
+    for (int p = 0; p < MAX_PLATES; p++) {
+        if (p >= int(params.active_plate_count)) break;
+        float distP = geodesicDistance(info.warpedPoint, pg_uv_to_unit_vector(getPlateCenter(p, seed)));
+        float dKm = 0.5 * (distP - info.minDist) * R;
+        float t = dKm / (0.8 * W);
+        float wp = max(exp(-t * t) - 0.01, 0.0);
+        if (wp <= 0.0) continue;
+        float kp = smoothstep(params.ocean_threshold - PLATE_NATURE_BAND, params.ocean_threshold + PLATE_NATURE_BAND,
+            crustField(plateAffinity(p, seed), continentalNoise));
+        total += wp * plateViewRelief(p, distP, info.warpedPoint, kp,
+            continentalNoise, warp, ridge, segment, tex, seed);
+        wsum += wp;
     }
+    return total / max(wsum, 1e-6);
+}
 
-    return uplift * variation;
+// Limite douce : linéaire jusqu'à `knee`, puis tend vers `limit`.
+float softLimit(float x, float knee, float limit) {
+    if (x <= knee) return x;
+    float span = max(limit - knee, 1.0);
+    return knee + span * tanh((x - knee) / span);
+}
+
+float softplus(float x, float k) {
+    float t = x / k;
+    if (t > 30.0) return x;
+    return k * log(1.0 + exp(max(t, -40.0)));
 }
 
 // ============================================================================
@@ -579,205 +683,119 @@ float calculateTectonicUplift(PlateInfo info, bool isOceanic1, bool isOceanic2, 
 
 void main() {
     ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
-    
-    // Bounds check
     if (pixel.x >= int(params.width) || pixel.y >= int(params.height)) {
         return;
     }
-    
-    // Point de la cellule sur la sphère unité (contrat de grille)
+
     vec3 unitPoint = pg_cell_unit_vector(pixel, params.width, params.height);
-    
-    // Coordonnées 3D sur la sphère de rayon cylinder_radius pour le bruit
     vec3 coords = pg_noise_rotate(unitPoint) * params.cylinder_radius;
-    
-    // === FRÉQUENCES BASÉES SUR CYLINDER_RADIUS (cohérence avec legacy) ===
+
     float base_freq = 2.0 * params.feature_frequency_scale / params.cylinder_radius;
     float detail_freq = 1.504 * pow(params.feature_frequency_scale, 1.15) / params.cylinder_radius;
     float tectonic_freq = 0.4 * params.feature_frequency_scale / params.cylinder_radius;
     float continental_freq = 0.8 * params.feature_frequency_scale / params.cylinder_radius;
-    
-    // === MASQUE CONTINENTAL (indépendant des plaques) ===
-    // Crée la dichotomie océan/continent de façon naturelle
-    // Seuil configurable via params.ocean_threshold
+
+    // === NATURE DE LA CROÛTE (plaques + bruit continental) ===
+    PlateInfo plateInfo = findClosestPlate(unitPoint, params.seed);
     float continentalNoise = fbm(coords * continental_freq, 6, 0.6, 2.0, params.seed + 77777u);
+    float field = crustField(plateInfo.smoothedAffinity, continentalNoise);
+
     if (params.pass_mode > 0.5) {
-        float t = (continentalNoise - NOISE_HISTOGRAM_MIN) / (NOISE_HISTOGRAM_MAX - NOISE_HISTOGRAM_MIN);
+        float t = (field - NOISE_HISTOGRAM_MIN) / (NOISE_HISTOGRAM_MAX - NOISE_HISTOGRAM_MIN);
         uint bin = uint(clamp(t * float(NOISE_HISTOGRAM_BINS), 0.0, float(NOISE_HISTOGRAM_BINS - 1u)));
         atomicAdd(noise_histogram.bins[bin], 1u);
         return;
     }
-    bool isOceanic = continentalNoise < params.ocean_threshold;
-    
-    // === SYSTÈME D'ÉLÉVATION À 5 NIVEAUX ===
-    // Basé sur la courbe hypsométrique terrestre réelle
-    // Niveau 1: Océan profond (dorsale de référence) = -2600m
-    // Niveau 2: Plateau continental (shelf) = -100m à 0m
-    // Niveau 3: Plaines côtières = 0m à 150m
-    // Niveau 4: Plaines intérieures/bassins = 50m à 300m
-    // Niveau 5: Hauts plateaux = 500m à 1000m
-    
-    float oceanElev = -2600.0;     // Dorsale médio-océanique (référence)
-    float shelfElev = -50.0;       // Plateau continental
-    float coastalElev = 50.0;      // Plaines côtières
-    float plainsElev = 150.0;      // Plaines intérieures
-    float plateauElev = 600.0;     // Hauts plateaux (rares)
-    
-    // Bruit secondaire pour varier les types de terrain continental
-    float basinNoise = fbm(coords * continental_freq * 0.5, 4, 0.5, 2.0, params.seed + 88888u);
-    
-    // Calcul des seuils de transition relatifs à ocean_threshold
-    float deep_ocean_thresh = params.ocean_threshold - 0.30;  // Océan profond
-    float shelf_thresh = params.ocean_threshold - 0.15;       // Début plateau continental
-    float coast_thresh = params.ocean_threshold + 0.05;       // Plaines côtières
-    float plains_thresh = params.ocean_threshold + 0.20;      // Plaines intérieures
-    
-    float baseElevation;
-    if (continentalNoise < deep_ocean_thresh) {
-        // Océan profond
-        baseElevation = oceanElev;
-    } else if (continentalNoise < shelf_thresh) {
-        // Transition océan → plateau continental
-        float t = smoothstep(deep_ocean_thresh, shelf_thresh, continentalNoise);
-        baseElevation = mix(oceanElev, shelfElev, t);
-    } else if (continentalNoise < coast_thresh) {
-        // Plateau continental → plaines côtières
-        float t = smoothstep(shelf_thresh, coast_thresh, continentalNoise);
-        baseElevation = mix(shelfElev, coastalElev, t);
-    } else if (continentalNoise < plains_thresh) {
-        // Plaines côtières → plaines intérieures
-        // Avec possibilité de bassins sédimentaires (zones basses)
-        float t = smoothstep(coast_thresh, plains_thresh, continentalNoise);
-        float targetElev = plainsElev;
-        // Bassins sédimentaires : zones déprimées à l'intérieur des continents
-        if (basinNoise < -0.2) {
-            targetElev = mix(0.0, 100.0, (basinNoise + 0.5) / 0.3);  // Bassin: 0-100m
-        }
-        baseElevation = mix(coastalElev, targetElev, t);
-    } else {
-        // Intérieur continental continu. L'ancienne branche conservait une
-        // valeur exactement égale à 150 m sur basinNoise [-0.1, 0.3], ce qui
-        // produisait de vastes plateaux parfaitement stagnants. Une courbe
-        // lissée garde des bassins et quelques hauts plateaux sans marche.
-        float basin01 = basinNoise * 0.5 + 0.5;
-        float interiorShape = smoothstep(0.22, 0.82, basin01);
-        baseElevation = mix(45.0, plateauElev, interiorShape);
 
-        // Empêcher la transition côte/intérieur d'introduire une cassure.
-        float inlandBlend = smoothstep(plains_thresh, plains_thresh + 0.18, continentalNoise);
-        baseElevation = mix(plainsElev, baseElevation, inlandBlend);
-    }
-    
-    // === BRUIT PRINCIPAL (Relief général) ===
-    // Amplitude réduite et biais minimal pour élévation médiane réaliste (~840m)
+    bool continental = field >= params.ocean_threshold;
+    // Nature de chaque plaque à la frontière, avec le bruit local : une plaque
+    // peut porter à la fois un continent et un domaine océanique.
+    // Même formule des deux côtés de la frontière, pour que les deux plaques
+    // s'accordent sur le type de frontière (profils continus).
+    float k1 = smoothstep(params.ocean_threshold - PLATE_NATURE_BAND, params.ocean_threshold + PLATE_NATURE_BAND,
+        crustField(plateAffinity(plateInfo.plateId, params.seed), continentalNoise));
+
     float noise1 = fbm(coords * base_freq, 8, 0.75, 2.0, params.seed);
     float noise2 = fbm(coords * base_freq, 8, 0.75, 2.0, params.seed + 10000u);
-    
-    // Relief de bruit : amplitude 2400m avec biais modéré (+200m)
-    // Plage résultante: [-2200, +2800m], centrée sur ~300m
-    // Combiné avec baseElevation (~150m) → médiane continentale ~850m (réaliste)
-    float noiseElevation = noise1 * 1500.0 + 200.0 + clamp(noise2, 0.0, 1.0) * params.elevation_modifier * 0.4;
-    
-    // === PLAQUES TECTONIQUES (Voronoi sphérique) ===
-    PlateInfo plateInfo = findClosestPlate(unitPoint, params.seed);
-    
-    // Déterminer si chaque côté de la frontière est océanique
-    // Utiliser le bruit continental aux centres des plaques pour cohérence
-    vec2 center1 = getPlateCenter(plateInfo.plateId, params.seed);
-    vec2 center2 = getPlateCenter(plateInfo.secondPlateId, params.seed);
-    vec3 coords1 = pg_noise_rotate(pg_uv_to_unit_vector(center1)) * params.cylinder_radius;
-    vec3 coords2 = pg_noise_rotate(pg_uv_to_unit_vector(center2)) * params.cylinder_radius;
-    // Utiliser MÊME seuil params.ocean_threshold pour cohérence avec isLocallyOceanic
-    bool isOceanic1 = fbm(coords1 * continental_freq, 6, 0.6, 2.0, params.seed + 77777u) < params.ocean_threshold;
-    bool isOceanic2 = fbm(coords2 * continental_freq, 6, 0.6, 2.0, params.seed + 77777u) < params.ocean_threshold;
-    
-    // === UPLIFT TECTONIQUE AUX FRONTIÈRES ===
-    // Le masque local protège explicitement le terrain continental de toute
-    // incision négative assimilable à un canyon.
-    float tectonicUplift = calculateTectonicUplift(plateInfo, isOceanic1, isOceanic2, coords, params.seed, isOceanic);
-    
-    // Les jonctions triples sont déjà incluses dans la superposition des
-    // assises tectoniques continues. L'ancien masque binaire 3+ plaques
-    // ajoutait ici un plateau uniforme aux contours Voronoï anguleux : ce sont
-    // les petites taches claires isolées visibles dans la heightmap.
-    
-    // Plafonner l'uplift total (réalisme géologique)
-    tectonicUplift = clamp(tectonicUplift, -5000.0, 4000.0);
-    
-    // Rugosité intracontinentale diffuse. L'ancien isoband
-    // `0.38 < abs(noise) < 0.62` dessinait de longues courbes artificielles
-    // ressemblant à des canyons ou à des digues, sans rapport tectonique.
-    float interiorNoise = fbmSimplex(coords * tectonic_freq, 6, 0.55, 2.0, params.seed + 20000u);
-    float continentalInterior = isOceanic ? 0.0 : (1.0 - plateInfo.borderStrength);
-    float interiorRelief = interiorNoise * 140.0 * continentalInterior;
-    
-    // === ÉLÉVATION FINALE ===
-    float elevation = baseElevation + noiseElevation + tectonicUplift + interiorRelief;
-    
-    // === CORRECTION ARCHIPEL : Remonter zones continentales légèrement submergées ===
-    // Appliqué uniquement aux zones continentales proches du niveau de la mer
-    // Évite l'effet archipel sans élever globalement la topographie
-    if (!isOceanic && elevation > -300.0 && elevation < 0.0) {
-        // Boost progressif : plus on est profond (proche de -300m), plus on booste
-        float submersionDepth = -elevation;  // 0 à 300m
-        float boostFactor = smoothstep(0.0, 300.0, submersionDepth);
-        // Boost max +200m pour les zones à -300m, décroissant vers 0m
-        elevation += boostFactor * 200.0;
+    float basinNoise = fbm(coords * continental_freq * 0.5, 4, 0.5, 2.0, params.seed + 88888u);
+
+    float tectonic = tectonicRelief(plateInfo, k1, continentalNoise, coords, params.seed);
+    tectonic *= 1.0 + clamp(params.elevation_modifier, 0.0, 10000.0) / 4000.0;
+
+    float elevation;
+    if (continental) {
+        // === CROÛTE CONTINENTALE : toujours émergée avant ajustement ===
+        // Rampe côtière en unités du champ : plaines littorales, puis
+        // intérieur avec bassins sédimentaires et hauts plateaux.
+        float df = field - params.ocean_threshold;
+        float coastRamp = smoothstep(0.0, 0.10, df);
+        float inland = smoothstep(0.03, 0.35, df);
+        float basin01 = basinNoise * 0.5 + 0.5;
+        float interior = mix(60.0, 330.0, inland)
+            + 650.0 * inland * smoothstep(0.35, 0.85, basin01)
+            - 140.0 * inland * (1.0 - smoothstep(0.10, 0.40, basin01));
+        float roughness = noise1 * 520.0 * coastRamp;
+        float extra = clamp(noise2, 0.0, 1.0) * params.elevation_modifier * 0.45 * coastRamp;
+        float interiorNoise = fbmSimplex(coords * tectonic_freq, 6, 0.55, 2.0, params.seed + 20000u);
+        float interiorRelief = interiorNoise * 160.0 * (1.0 - plateInfo.borderStrength) * coastRamp;
+        float raw = interior * coastRamp + roughness + extra + interiorRelief + max(tectonic, -600.0);
+        // Altitude strictement positive : la côte est fixée par le champ.
+        // Les terres les plus basses sont littorales : si le remappage du
+        // ratio océan doit immerger quelques cellules, ce sont des rivages et
+        // non des cuvettes intérieures.
+        elevation = 2.0 + 40.0 * coastRamp + softplus(raw, 25.0 + 60.0 * coastRamp);
+    } else {
+        // === CROÛTE OCÉANIQUE ET MARGE IMMERGÉE ===
+        // Plateau continental (rang océanique le plus haut), talus, puis
+        // plaine abyssale de référence (profondeur de dorsale) que la phase
+        // crust_age approfondit selon l'âge de la croûte.
+        float ridgeDepth = -2600.0;
+        float shelfNoise = fbm(coords * base_freq * 2.0, 4, 0.5, 2.0, params.seed + 31337u);
+        if (field >= params.shelf_threshold) {
+            float t = (params.ocean_threshold - field) / max(params.ocean_threshold - params.shelf_threshold, 1e-5);
+            float shelf = 8.0 + 150.0 * pow(clamp(t, 0.0, 1.0), 1.4) - shelfNoise * 25.0;
+            // Limites douces (pas de valeur répétée) : entre -3 et -200 m.
+            elevation = -(3.0 + softplus(shelf - 3.0, 6.0));
+            elevation = -softLimit(-elevation, 170.0, 200.0);
+        } else if (field >= params.slope_threshold) {
+            float t = (params.shelf_threshold - field) / max(params.shelf_threshold - params.slope_threshold, 1e-5);
+            elevation = mix(-170.0, ridgeDepth, pow(clamp(t, 0.0, 1.0), 0.8));
+        } else {
+            elevation = ridgeDepth + noise1 * 180.0;
+        }
+        // Les fosses creusent ; les arcs insulaires peuvent émerger.
+        elevation += tectonic;
     }
-    
-    // === DÉTAILS ADDITIONNELS (limités pour préserver les plaines) ===
-    // Seuil augmenté à 2500m et amplitude réduite à 500m
-    // Évite la rétroaction positive qui créait des montagnes partout
-    if (elevation > 2500.0) {
-        float detail = clamp(fbm(coords * detail_freq, 6, 0.85, 3.0, params.seed + 40000u), 0.0, 1.0);
-        // Détails proportionnels à l'altitude (plus haut = plus de détails)
-        float detailFactor = smoothstep(2500.0, 5000.0, elevation);
-        elevation += detail * 500.0 * detailFactor;
-    } else if (elevation <= -2000.0) {
-        float detail = clamp(fbm(coords * detail_freq, 6, 0.85, 3.0, params.seed + 40000u), -1.0, 0.0);
-        // Détails limités dans les abysses - ajout relief océanique
-        float detailFactor = smoothstep(-2000.0, -4000.0, elevation);
-        elevation += detail * 400.0 * detailFactor;
+
+    // Détail des hauts reliefs (crêtes), proportionnel à l'altitude.
+    if (elevation > 2000.0) {
+        float detail = clamp(fbm(coords * detail_freq, 4, 0.5, 2.0, params.seed + 40000u), 0.0, 1.0);
+        elevation += detail * 400.0 * smoothstep(2000.0, 5000.0, elevation);
     }
-    
-    // === CLAMPING GLOBAL ET COMPRESSION DOUCE ===
-    // Éviter les extrêmes irréalistes
-    elevation = clamp(elevation, -7500.0, 8500.0);
-    // Compression douce uniquement au-dessus de 6000 m.
-    if (elevation > 6000.0) {
-        elevation = 6000.0 + (elevation - 6000.0) * 0.4;
-    }
-    
-    // === CALCUL DES COMPOSANTS GeoTexture ===
+
+    // === BORNES LIÉES À LA GRAVITÉ ===
+    // Le plus haut relief soutenable varie comme 1/g (Everest sur Terre,
+    // Olympus Mons sur Mars) ; même règle pour les fosses.
+    elevation = softLimit(elevation, 0.6 * params.max_elevation_m, params.max_elevation_m);
+    elevation = -softLimit(-elevation, 0.6 * params.max_depth_m, params.max_depth_m);
+
     float height = elevation;
-    
-    // Bedrock : résistance basée sur altitude + bruit + proximité frontière
-    float bedrock_noise = fbm(coords * 0.01, 4, 0.5, 2.0, params.seed + 50000u) * 0.3;
+    // Échelle physique (sphère unité) : indépendante de la résolution de la grille.
+    float bedrock_noise = fbm(pg_noise_rotate(unitPoint) * 1.2, 4, 0.5, 2.0, params.seed + 50000u) * 0.3;
     float bedrock = clamp(0.5 + height / 10000.0 + bedrock_noise + plateInfo.borderStrength * 0.2, 0.0, 1.0);
-    
-    // Sediment : zéro au départ (sera rempli par l'érosion)
     float sediment = 0.0;
-    
-    // Water height : colonne d'eau si sous le niveau de la mer
     float water_height = max(0.0, params.sea_level - height);
-    
-    // === ÉCRITURE SORTIES ===
-    vec4 geo_data = vec4(height, bedrock, sediment, water_height);
-    imageStore(geo_texture, pixel, geo_data);
-    
-    // PlatesTexture : plate_id, velocity_x, velocity_y, signed boundary signal.
-    // Le canal A vaut zéro à l'intérieur des plaques et tend vers -1/+1 au
-    // coeur d'une limite divergente/convergente. L'ancienne valeur catégorielle
-    // remplissait des régions entières et transformait ces régions en seeds JFA.
+    imageStore(geo_texture, pixel, vec4(height, bedrock, sediment, water_height));
+
+    // PlatesTexture : plate_id, velocity_x, velocity_y, signal de frontière
+    // signé (-1 divergent, +1 convergent, 0 à l'intérieur des plaques).
     float convergenceType = 0.0;
     if (plateInfo.convergence > 0.2) convergenceType = 1.0;
     else if (plateInfo.convergence < -0.2) convergenceType = -1.0;
-    
-    vec4 plate_data = vec4(
-        float(plateInfo.plateId), 
-        plateInfo.velocity1.x, 
-        plateInfo.velocity1.y, 
+    imageStore(plates_texture, pixel, vec4(
+        float(plateInfo.plateId),
+        plateInfo.velocity1.x,
+        plateInfo.velocity1.y,
         convergenceType * plateInfo.borderStrength
-    );
-    imageStore(plates_texture, pixel, plate_data);
+    ));
 }
