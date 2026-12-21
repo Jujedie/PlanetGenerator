@@ -247,8 +247,6 @@ func export_maps(gpu : PGGPUContext, output_dir: String, generation_params: Dict
 		export_shader_specs.append(["res://addons/planet_generator/runtime/shaders/compute/export/export_topology.glsl", "export_topology"])
 	if bool(_export_stage_plan.get("plates", true)):
 		export_shader_specs.append(["res://addons/planet_generator/runtime/shaders/compute/export/export_plates.glsl", "export_plates"])
-	if bool(_export_stage_plan.get("climate", true)):
-		export_shader_specs.append(["res://addons/planet_generator/runtime/shaders/compute/export/export_coastline.glsl", "export_coastline"])
 	if bool(_export_stage_plan.get("final_map", true)):
 		export_shader_specs.append(["res://addons/planet_generator/runtime/shaders/compute/export/export_final_map.glsl", "export_final_map"])
 	if bool(_export_stage_plan.get("administration", true)):
@@ -2660,52 +2658,6 @@ func _export_plates_map(plates_data: PackedByteArray, output_dir: String,
 			result["plaques_bordures_map"] = path_borders
 	return result
 
-## Cartes climatiques qui reçoivent un trait de côte à l'export.
-const COASTLINE_CLIMATE_MAPS := ["temperature_colored", "precipitation_colored"]
-
-
-## Ajoute le trait de côte (export_coastline.glsl) à une carte RGBA8 du GPU.
-## Renvoie `fallback` tel quel si le shader, le masque d'eau ou la planète
-## (sans eau) ne s'y prêtent pas.
-func _apply_coastline_gpu(gpu: PGGPUContext, tex_id: String, width: int,
-		height: int, fallback: PackedByteArray) -> PackedByteArray:
-	if (
-		int(params.get("planet_type", 0)) in [3, 5]
-		or not gpu.pipelines.has("export_coastline")
-		or not gpu.textures.has("water_mask")
-		or not gpu.textures["water_mask"].is_valid()
-		or not gpu.textures.has(tex_id)
-	):
-		return fallback
-	var rd := gpu.rd
-	var output := _create_export_rgba8_texture(gpu, width, height)
-	if not output.is_valid():
-		return fallback
-	var uniform_set := rd.uniform_set_create([
-		gpu.create_texture_uniform(0, gpu.textures["water_mask"]),
-		gpu.create_texture_uniform(1, gpu.textures[tex_id]),
-		gpu.create_texture_uniform(2, output),
-	], gpu.shaders["export_coastline"], 0)
-	if not uniform_set.is_valid():
-		gpu.release_rid(output)
-		return fallback
-	var push := PackedByteArray()
-	push.resize(16)
-	push.encode_u32(0, width)
-	push.encode_u32(4, height)
-	var compute_list := rd.compute_list_begin()
-	rd.compute_list_bind_compute_pipeline(compute_list, gpu.pipelines["export_coastline"])
-	rd.compute_list_bind_uniform_set(compute_list, uniform_set, 0)
-	rd.compute_list_set_push_constant(compute_list, push, push.size())
-	rd.compute_list_dispatch(compute_list, ceili(width / 16.0), ceili(height / 16.0), 1)
-	rd.compute_list_end()
-	gpu.submit_gpu_work()
-	var data := _read_texture_rid(gpu, output, "coastline_" + tex_id)
-	gpu.release_rid(uniform_set)
-	gpu.release_rid(output)
-	return data if data.size() == width * height * 4 else fallback
-
-
 func _export_climate_maps_without_clouds(gpu: PGGPUContext, output_dir: String) -> Dictionary:
 	print("[Exporter] Exporting climate maps without clouds (temp + precip)...")
 	
@@ -2748,8 +2700,6 @@ func _export_climate_maps_without_clouds(gpu: PGGPUContext, output_dir: String) 
 				": expected ", expected_size, ", got ", data.size())
 			continue
 		
-		if tex_id in COASTLINE_CLIMATE_MAPS:
-			data = _apply_coastline_gpu(gpu, str(tex_id), width, height, data)
 		var img = Image.create_from_data(width, height, false, Image.FORMAT_RGBA8, data)
 		
 		if not img:
@@ -2835,8 +2785,6 @@ func _export_climate_maps_optimized(gpu: PGGPUContext, output_dir: String) -> Di
 			continue
 		
 		# Créer l'image directement à partir des données (pas de boucle!)
-		if tex_id in COASTLINE_CLIMATE_MAPS:
-			data = _apply_coastline_gpu(gpu, str(tex_id), width, height, data)
 		var img = Image.create_from_data(width, height, false, Image.FORMAT_RGBA8, data)
 		
 		if not img:
