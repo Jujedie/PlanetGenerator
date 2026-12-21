@@ -100,7 +100,8 @@ func _run() -> void:
 				and int(first_export_metrics.get(
 					"peak_simultaneous_rgba32f_maps", 0
 				)) <= 1
-				and int(first_export_metrics.get("rgba32f_map_readbacks", 0)) >= 2
+				# Lot L4: topography, plates and cartography read geo/plates on
+				# the GPU, so a Standard export may download no RGBA32F map at all.
 				and float(first_export_metrics.get("png_compression_ms", 0.0)) > 0.0
 				and float(first_export_metrics.get("cpu_conversion_ms", 0.0)) > 0.0
 			)
@@ -148,7 +149,8 @@ func _run() -> void:
 					< int(first_export_metrics.get("readback_count", 0))
 				and int(minimal_export_metrics.get("png_jobs", 0))
 					== PGExportCatalog.MINIMAL_KEYS.size()
-				and int(minimal_export_metrics.get("gpu_export_shaders_loaded", 0)) == 1
+				# final_map + cartography (GPU cartographic renderer, lot L4).
+				and int(minimal_export_metrics.get("gpu_export_shaders_loaded", 0)) == 2
 			)
 			minimal_retained_quality = _retained_exports_match(
 				exported, minimal_exported

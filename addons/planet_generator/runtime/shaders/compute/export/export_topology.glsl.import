@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://cki85yaesr0mb"
+path="res://.godot/imported/export_topology.glsl-63d7c8386e4dd62fd3b20d1e7f96f642.res"
+
+[deps]
+
+source_file="res://addons/planet_generator/runtime/shaders/compute/export/export_topology.glsl"
+dest_files=["res://.godot/imported/export_topology.glsl-63d7c8386e4dd62fd3b20d1e7f96f642.res"]
+
+[params]
+

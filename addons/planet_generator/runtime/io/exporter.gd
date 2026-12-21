@@ -228,6 +228,9 @@ func export_maps(gpu : PGGPUContext, output_dir: String, generation_params: Dict
 	var export_shader_specs := []
 	if bool(_export_stage_plan.get("topography", true)):
 		export_shader_specs.append(["res://addons/planet_generator/runtime/shaders/compute/export/export_topography.glsl", "export_topography"])
+		export_shader_specs.append(["res://addons/planet_generator/runtime/shaders/compute/export/export_topology.glsl", "export_topology"])
+	if bool(_export_stage_plan.get("plates", true)):
+		export_shader_specs.append(["res://addons/planet_generator/runtime/shaders/compute/export/export_plates.glsl", "export_plates"])
 	if bool(_export_stage_plan.get("final_map", true)):
 		export_shader_specs.append(["res://addons/planet_generator/runtime/shaders/compute/export/export_final_map.glsl", "export_final_map"])
 	if bool(_export_stage_plan.get("administration", true)):
@@ -236,6 +239,8 @@ func export_maps(gpu : PGGPUContext, output_dir: String, generation_params: Dict
 		export_shader_specs.append(["res://addons/planet_generator/runtime/shaders/compute/export/export_admin_hierarchy.glsl", "export_admin_hierarchy"])
 	if bool(_export_stage_plan.get("resources", true)):
 		export_shader_specs.append(["res://addons/planet_generator/runtime/shaders/compute/export/export_resource_map.glsl", "export_resource_map"])
+	if bool(params.get("export_cartographic_map", true)) and bool(_export_stage_plan.get("cartography", true)):
+		export_shader_specs.append([PGCartographicRenderer.GPU_SHADER_PATH, PGCartographicRenderer.GPU_SHADER_NAME])
 	var export_shader_failures: Array[String] = []
 	var export_shader_loaded := 0
 	for shader_spec in export_shader_specs:
@@ -284,33 +289,32 @@ func export_maps(gpu : PGGPUContext, output_dir: String, generation_params: Dict
 	# presets. Avoid a 16-byte-per-pixel readback when neither plate map survives.
 	var stage_started := Time.get_ticks_usec()
 	if bool(_export_stage_plan.get("plates", true)):
-		var plates_data := _read_texture(gpu, "plates")
-		if plates_data.size() != expected_size:
-			push_error("[Exporter] ❌ Plates data size mismatch: expected ", expected_size,
-				", got ", plates_data.size())
-			return {}
-		var plates_result = _export_plates_map(plates_data, output_dir, width, height)
+		var gpu_plates := _export_plates_map_gpu(gpu, output_dir, width, height)
+		var plates_result: Dictionary = gpu_plates.get("files", {})
+		if not bool(gpu_plates.get("ok", false)):
+			var plates_data := _read_texture(gpu, "plates")
+			if plates_data.size() != expected_size:
+				push_error("[Exporter] ❌ Plates data size mismatch: expected ", expected_size,
+					", got ", plates_data.size())
+				return {}
+			plates_result = _export_plates_map(plates_data, output_dir, width, height)
+			plates_data = PackedByteArray()
 		for key in plates_result.keys():
 			exported_files[key] = plates_result[key]
-		plates_data = PackedByteArray()
 		_record_stage("plates", stage_started)
 	if _abort_export_if_cancelled(export_started_usec):
 		return exported_files
 
-	# Geo is used by topography, cartography and a legacy saltwater recovery
-	# fallback, so its single readback remains cached until hierarchy export.
+	# Topography renders from the geo texture on the GPU. Geo is read back only
+	# by CPU fallbacks and consumers that really need it (cached when read).
 	if bool(_export_stage_plan.get("topography", true)):
-		var geo_data := _read_texture(gpu, "geo")
-		if geo_data.size() != expected_size:
-			push_error("[Exporter] ❌ Geo data size mismatch: expected ", expected_size,
-				", got ", geo_data.size())
-			return {}
 		stage_started = Time.get_ticks_usec()
-		var topo_result = _export_topographie_maps(gpu, geo_data, output_dir, width, height)
+		var topo_result = _export_topographie_maps(gpu, output_dir, width, height)
+		if topo_result.has("_error"):
+			return {}
 		for key in topo_result.keys():
 			exported_files[key] = topo_result[key]
 		_record_stage("topography", stage_started)
-		geo_data = PackedByteArray()
 	elif planet_type in [PGPlanetData.TYPE_NO_ATMOS, PGPlanetData.TYPE_STERILE] and bool(
 		_export_stage_plan.get("water", false)
 	):
@@ -514,10 +518,18 @@ func _resolve_png_worker_count(generation_parameters: Dictionary) -> int:
 	))
 	if requested > 0:
 		return clampi(requested, 1, mini(processor_count, 12))
-	# PNG compression is CPU heavy and each in-flight image retains a full RGBA8
-	# map. Half the logical cores, capped at 8, gives good overlap without turning
-	# large exports into an unbounded RAM spike.
-	return clampi(ceili(float(processor_count) * 0.5), 1, 8)
+	# PNG compression is CPU heavy and dominates the export once every map is
+	# rendered on the GPU: the main thread mostly waits for a free PNG slot.
+	# Use all logical cores but one (the main thread keeps converting), capped
+	# at 8. Each in-flight image retains a full RGBA8 map, so very large rasters
+	# (over 16 Mcells, i.e. 64 MiB per image) are capped at 4 jobs.
+	var limit := 8
+	var dimensions = generation_parameters.get(
+		"global_dimensions", generation_parameters.get("resolution", Vector2i.ZERO)
+	)
+	if dimensions is Vector2i and dimensions.x * dimensions.y > 16 * 1024 * 1024:
+		limit = 4
+	return clampi(processor_count - 1, 1, limit)
 
 
 func _output_requested(output_dir: String, key: String, filename: String) -> bool:
@@ -1925,46 +1937,57 @@ func _destroy_resource_export_renderer(gpu: PGGPUContext, renderer: Dictionary) 
 ## @param width: Largeur de l'image
 ## @param height: Hauteur de l'image
 ## @return Dictionary: Chemins des fichiers exportés
-func _export_topographie_maps(gpu: PGGPUContext, geo_data: PackedByteArray,
-		output_dir: String, width: int, height: int) -> Dictionary:
+func _export_topographie_maps(gpu: PGGPUContext, output_dir: String,
+		width: int, height: int) -> Dictionary:
 	print("[Exporter] 🏔️ Exporting topographic maps (GPU palette conversion)...")
 	var result: Dictionary = {}
 	var pixel_count := width * height
-	var geo_values := geo_data.to_float32_array()
-	if geo_values.size() < pixel_count * 4:
-		push_error("[Exporter] ❌ Invalid RGBA32F geo payload for topography")
-		return result
-
-	# Topology still needs scalar elevations on the CPU. Extraction is now a
-	# contiguous packed-array pass instead of Image.get_pixel() calls.
-	var relative_elevations := PackedFloat32Array()
-	relative_elevations.resize(pixel_count)
 	var sea_level := float(params.get("sea_level", 0.0))
-	var minimum_relative_elevation := INF
-	var maximum_relative_elevation := -INF
-	for pixel_index in range(pixel_count):
-		var relative_elevation := geo_values[pixel_index * 4] - sea_level
-		relative_elevations[pixel_index] = relative_elevation
-		minimum_relative_elevation = minf(minimum_relative_elevation, relative_elevation)
-		maximum_relative_elevation = maxf(maximum_relative_elevation, relative_elevation)
-	_waterless_elevation_range = Vector2(
-		minimum_relative_elevation, maximum_relative_elevation
-	)
+	var geo_values := PackedFloat32Array()
+	var topology_overlay: Image = null
+	var gpu_topology := _render_topology_gpu(gpu, width, height)
+	if not gpu_topology.is_empty():
+		topology_overlay = gpu_topology["overlay"]
+		_waterless_elevation_range = gpu_topology["range"]
+		last_metrics["topology_renderer"] = "gpu"
+	else:
+		push_warning("[Exporter] ⚠️ GPU topology unavailable; using CPU fallback")
+		last_metrics["topology_renderer"] = "cpu"
+		geo_values = _read_geo_values(gpu, pixel_count)
+		if geo_values.is_empty():
+			return {"_error": true}
+		# Topology needs scalar elevations on the CPU in this fallback.
+		var relative_elevations := PackedFloat32Array()
+		relative_elevations.resize(pixel_count)
+		var minimum_relative_elevation := INF
+		var maximum_relative_elevation := -INF
+		for pixel_index in range(pixel_count):
+			var relative_elevation := geo_values[pixel_index * 4] - sea_level
+			relative_elevations[pixel_index] = relative_elevation
+			minimum_relative_elevation = minf(minimum_relative_elevation, relative_elevation)
+			maximum_relative_elevation = maxf(maximum_relative_elevation, relative_elevation)
+		_waterless_elevation_range = Vector2(
+			minimum_relative_elevation, maximum_relative_elevation
+		)
+		topology_overlay = _build_topology_overlay(relative_elevations, width, height)
 
 	var images := _render_topography_gpu(
-		gpu, width, height, minimum_relative_elevation, maximum_relative_elevation
+		gpu, width, height, _waterless_elevation_range.x, _waterless_elevation_range.y
 	)
 	var expected_images := 3 if int(params.get("planet_type", 0)) in [3, 5] else 2
 	if images.size() != expected_images:
 		push_warning("[Exporter] ⚠️ GPU topography conversion unavailable; using packed CPU fallback")
+		if geo_values.is_empty():
+			geo_values = _read_geo_values(gpu, pixel_count)
+			if geo_values.is_empty():
+				return {"_error": true}
 		images = _build_topography_cpu_fallback(
 			geo_values, width, height, sea_level,
-			minimum_relative_elevation, maximum_relative_elevation
+			_waterless_elevation_range.x, _waterless_elevation_range.y
 		)
 	if images.size() < expected_images:
 		return result
 
-	var topology_overlay := _build_topology_overlay(relative_elevations, width, height)
 	var paths := [
 		output_dir.path_join("topographie_map.png"),
 		output_dir.path_join("topographie_map_grey.png"),
@@ -1987,6 +2010,108 @@ func _export_topographie_maps(gpu: PGGPUContext, geo_data: PackedByteArray,
 			result[keys[i]] = paths[i]
 		else:
 			push_error("[Exporter] ❌ Failed to queue %s: %d" % [paths[i], err])
+	return result
+
+
+func _read_geo_values(gpu: PGGPUContext, pixel_count: int) -> PackedFloat32Array:
+	var geo_data := _read_texture(gpu, "geo")
+	if geo_data.size() != pixel_count * 16:
+		push_error("[Exporter] ❌ Geo data size mismatch: expected ", pixel_count * 16,
+			", got ", geo_data.size())
+		return PackedFloat32Array()
+	return geo_data.to_float32_array()
+
+
+## Smoothing radius (pixels) and contour intervals (m) of topology_map.png,
+## shared by the GPU pass and the CPU fallback.
+func _topology_settings(width: int) -> Dictionary:
+	var planet_radius_km := maxf(float(params.get("planet_radius", 150.0)), 1.0)
+	var km_per_pixel := TAU * planet_radius_km / float(maxi(width, 1))
+	var smoothing_km := maxf(float(params.get("topology_smoothing_km", 12.0)), 0.0)
+	var minor_interval := maxf(
+		float(params.get("topology_contour_interval_m", 250.0)), 25.0
+	)
+	return {
+		"radius_px": clampi(int(round(smoothing_km / maxf(km_per_pixel, 0.001))), 1, 64),
+		"minor_interval": minor_interval,
+		"major_interval": maxf(
+			float(params.get("topology_major_interval_m", 1000.0)), minor_interval
+		),
+	}
+
+
+static func _ordered_key_to_float(key: int) -> float:
+	var bits := key ^ 0x80000000 if (key & 0x80000000) != 0 else (~key) & 0xFFFFFFFF
+	var bytes := PackedByteArray()
+	bytes.resize(4)
+	bytes.encode_u32(0, bits)
+	return bytes.decode_float(0)
+
+
+## Builds topology_map.png and the relative elevation range on the GPU
+## (export_topology.glsl). Returns {} when the shader is unavailable.
+func _render_topology_gpu(gpu: PGGPUContext, width: int, height: int) -> Dictionary:
+	if (
+		not gpu.pipelines.has("export_topology")
+		or not gpu.shaders.has("export_topology")
+		or not gpu.textures.has("geo")
+	):
+		return {}
+	var rd := gpu.rd
+	var shader: RID = gpu.shaders["export_topology"]
+	var settings := _topology_settings(width)
+	var pixel_count := width * height
+	var range_init := PackedByteArray()
+	range_init.resize(8)
+	range_init.encode_u32(0, 0xFFFFFFFF)
+	range_init.encode_u32(4, 0)
+	var horizontal := rd.storage_buffer_create(pixel_count * 4)
+	var smoothed := rd.storage_buffer_create(pixel_count * 4)
+	var range_buffer := rd.storage_buffer_create(8, range_init)
+	var overlay := _create_export_rgba8_texture(gpu, width, height)
+	var uniform_set := RID()
+	if horizontal.is_valid() and smoothed.is_valid() and range_buffer.is_valid() and overlay.is_valid():
+		uniform_set = rd.uniform_set_create([
+			gpu.create_texture_uniform(0, gpu.textures["geo"]),
+			_storage_buffer_uniform(1, horizontal),
+			_storage_buffer_uniform(2, smoothed),
+			gpu.create_texture_uniform(3, overlay),
+			_storage_buffer_uniform(4, range_buffer),
+		], shader, 0)
+	var result := {}
+	if uniform_set.is_valid():
+		for mode in range(3):
+			var push := PackedByteArray()
+			push.resize(32)
+			push.encode_u32(0, width)
+			push.encode_u32(4, height)
+			push.encode_s32(8, int(settings["radius_px"]))
+			push.encode_u32(12, mode)
+			push.encode_float(16, float(params.get("sea_level", 0.0)))
+			push.encode_float(20, float(settings["minor_interval"]))
+			push.encode_float(24, float(settings["major_interval"]))
+			push.encode_u32(28, 0)
+			var compute_list := rd.compute_list_begin()
+			rd.compute_list_bind_compute_pipeline(compute_list, gpu.pipelines["export_topology"])
+			rd.compute_list_bind_uniform_set(compute_list, uniform_set, 0)
+			rd.compute_list_set_push_constant(compute_list, push, push.size())
+			rd.compute_list_dispatch(compute_list, ceili(width / 16.0), ceili(height / 16.0), 1)
+			rd.compute_list_end()
+		gpu.submit_gpu_work()
+		var overlay_data := _read_texture_rid(gpu, overlay, "topology")
+		var range_data := rd.buffer_get_data(range_buffer, 0, 8)
+		if overlay_data.size() == pixel_count * 4 and range_data.size() == 8:
+			result = {
+				"overlay": Image.create_from_data(width, height, false, Image.FORMAT_RGBA8, overlay_data),
+				"range": Vector2(
+					_ordered_key_to_float(range_data.decode_u32(0)),
+					_ordered_key_to_float(range_data.decode_u32(4))
+				),
+			}
+	# Uniform set first: freeing a referenced resource invalidates it.
+	gpu.release_rid(uniform_set)
+	for rid in [horizontal, smoothed, range_buffer, overlay]:
+		gpu.release_rid(rid)
 	return result
 
 
@@ -2042,21 +2167,12 @@ func _build_topography_cpu_fallback(geo_values: PackedFloat32Array, width: int,
 ## détail ne change pas simplement parce que la résolution d'export augmente.
 func _build_topology_overlay(relative_elevations: PackedFloat32Array,
 		width: int, height: int) -> Image:
-	var planet_radius_km := maxf(float(params.get("planet_radius", 150.0)), 1.0)
-	var km_per_pixel := TAU * planet_radius_km / float(maxi(width, 1))
-	var smoothing_km := maxf(float(params.get("topology_smoothing_km", 12.0)), 0.0)
-	var smoothing_radius_px := clampi(
-		int(round(smoothing_km / maxf(km_per_pixel, 0.001))), 1, 64
-	)
+	var settings := _topology_settings(width)
 	var elevations := _smooth_topology_elevations(
-		relative_elevations, width, height, smoothing_radius_px
+		relative_elevations, width, height, int(settings["radius_px"])
 	)
-	var minor_interval := maxf(
-		float(params.get("topology_contour_interval_m", 250.0)), 25.0
-	)
-	var major_interval := maxf(
-		float(params.get("topology_major_interval_m", 1000.0)), minor_interval
-	)
+	var minor_interval := float(settings["minor_interval"])
+	var major_interval := float(settings["major_interval"])
 	var pixels := PackedByteArray()
 	pixels.resize(width * height * 4)
 
@@ -2144,6 +2260,71 @@ func _smooth_topology_elevations(source: PackedFloat32Array, width: int,
 			]
 
 	return smoothed
+
+## GPU version of _export_plates_map (export_plates.glsl): reads the plates
+## texture directly instead of a 16-byte-per-cell readback and GDScript loop.
+## Returns {"ok": false} when the shader is unavailable (caller falls back to
+## the CPU), otherwise {"ok": true, "files": {key: path}}.
+func _export_plates_map_gpu(gpu: PGGPUContext, output_dir: String,
+		width: int, height: int) -> Dictionary:
+	if (
+		not gpu.pipelines.has("export_plates")
+		or not gpu.shaders.has("export_plates")
+		or not gpu.textures.has("plates")
+		or not gpu.textures["plates"].is_valid()
+	):
+		return {"ok": false}
+	print("[Exporter] 🌍 Exporting tectonic plates map (GPU)...")
+	var path_plates := output_dir.path_join("plaques_map.png")
+	var path_borders := output_dir.path_join("plaques_bordures_map.png")
+	var want_plates := PGExportCatalog.should_keep("plaques_map", params, path_plates)
+	var want_borders := PGExportCatalog.should_keep(
+		"plaques_bordures_map", params, path_borders
+	)
+	if not want_plates and not want_borders:
+		return {"ok": true, "files": {}}
+	var rd := gpu.rd
+	var colored := _create_export_rgba8_texture(gpu, width, height)
+	var borders := _create_export_rgba8_texture(gpu, width, height)
+	var uniform_set := RID()
+	if colored.is_valid() and borders.is_valid():
+		uniform_set = rd.uniform_set_create([
+			gpu.create_texture_uniform(0, gpu.textures["plates"]),
+			gpu.create_texture_uniform(1, colored),
+			gpu.create_texture_uniform(2, borders),
+		], gpu.shaders["export_plates"], 0)
+	var ok := false
+	var files: Dictionary = {}
+	if uniform_set.is_valid():
+		var push := PackedByteArray()
+		push.resize(16)
+		push.encode_u32(0, width)
+		push.encode_u32(4, height)
+		var compute_list := rd.compute_list_begin()
+		rd.compute_list_bind_compute_pipeline(compute_list, gpu.pipelines["export_plates"])
+		rd.compute_list_bind_uniform_set(compute_list, uniform_set, 0)
+		rd.compute_list_set_push_constant(compute_list, push, push.size())
+		rd.compute_list_dispatch(compute_list, ceili(width / 16.0), ceili(height / 16.0), 1)
+		rd.compute_list_end()
+		gpu.submit_gpu_work()
+		ok = true
+		for entry in [[want_plates, colored, path_plates, "plaques_map"],
+				[want_borders, borders, path_borders, "plaques_bordures_map"]]:
+			if not bool(entry[0]):
+				continue
+			var data := _read_texture_rid(gpu, entry[1], str(entry[3]))
+			if data.size() != width * height * 4:
+				ok = false
+				break
+			var image := Image.create_from_data(width, height, false, Image.FORMAT_RGBA8, data)
+			if _save_png(image, str(entry[2])) == OK:
+				files[str(entry[3])] = str(entry[2])
+	# Uniform set first: freeing a referenced resource invalidates it.
+	gpu.release_rid(uniform_set)
+	gpu.release_rid(colored)
+	gpu.release_rid(borders)
+	return {"ok": ok, "files": files}
+
 
 ## Exporte la carte des plaques tectoniques avec couleurs distinctes par plaque
 ##
@@ -3270,40 +3451,32 @@ func _export_cartographic_map(gpu: PGGPUContext, output_dir: String) -> Dictiona
 		if not gpu.textures.has(texture_name) or not gpu.textures[texture_name].is_valid():
 			push_warning("[Exporter] ⚠️ cartographic_map.png skipped: missing texture '%s'" % texture_name)
 			return {}
+	if not gpu.textures.has("biome_id") or not gpu.textures["biome_id"].is_valid():
+		push_warning("[Exporter] ⚠️ biome_id unavailable: cartographic map will render without biome modulation")
 	var format = gpu.rd.texture_get_format(gpu.textures["geo"])
 	var dimensions := Vector2i(format.width, format.height)
-	var pixel_count := dimensions.x * dimensions.y
-	var geo_data := _read_texture(gpu, "geo")
-	var water_data := _read_texture(gpu, "water_mask")
-	var biome_data := PackedByteArray()
-	if gpu.textures.has("biome_id") and gpu.textures["biome_id"].is_valid():
-		biome_data = _read_texture(gpu, "biome_id")
-	else:
-		push_warning("[Exporter] ⚠️ biome_id unavailable: cartographic map will render without biome modulation")
-	if geo_data.size() != pixel_count * 16:
-		push_warning("[Exporter] ⚠️ cartographic_map.png skipped: invalid geo payload (%d/%d bytes)" % [geo_data.size(), pixel_count * 16])
-		return {}
-	if water_data.size() != pixel_count:
-		push_warning("[Exporter] ⚠️ cartographic_map.png skipped: invalid water payload (%d/%d bytes)" % [water_data.size(), pixel_count])
-		return {}
 	var palette_path := str(params.get("cartography_palette_path", PGCartographicPalette.DEFAULT_PATH))
 	var palette := PGCartographicPalette.load_palette(palette_path)
-	var rendered := PGCartographicRenderer.render_full_map(
-		geo_data, water_data, biome_data, dimensions,
-		float(params.get("planet_radius", 150.0)),
-		float(params.get("sea_level", 0.0)), palette, {
-			"view": str(params.get("cartography_view", PGCartographicRenderer.VIEW_PLANET)),
-			"markers": params.get("cartography_markers", []),
-			"waterless_surface": int(params.get("planet_type", 0)) in [
-				PGPlanetData.TYPE_NO_ATMOS, PGPlanetData.TYPE_STERILE,
-			],
-			"waterless_min_elevation": _waterless_elevation_range.x,
-			"waterless_max_elevation": _waterless_elevation_range.y,
-		}
-	)
-	geo_data = PackedByteArray()
-	water_data = PackedByteArray()
-	biome_data = PackedByteArray()
+	var radius_km := float(params.get("planet_radius", 150.0))
+	var sea_level := float(params.get("sea_level", 0.0))
+	var render_options := {
+		"view": str(params.get("cartography_view", PGCartographicRenderer.VIEW_PLANET)),
+		"markers": params.get("cartography_markers", []),
+		"waterless_surface": int(params.get("planet_type", 0)) in [
+			PGPlanetData.TYPE_NO_ATMOS, PGPlanetData.TYPE_STERILE,
+		],
+		"waterless_min_elevation": _waterless_elevation_range.x,
+		"waterless_max_elevation": _waterless_elevation_range.y,
+	}
+	var rendered := {}
+	if not bool(params.get("cartography_force_cpu", false)):
+		rendered = PGCartographicRenderer.render_full_map_gpu(
+			gpu, radius_km, sea_level, palette, render_options
+		)
+	last_metrics["cartography_renderer"] = "gpu" if not rendered.is_empty() else "cpu"
+	if rendered.is_empty():
+		rendered = _render_cartographic_map_cpu(gpu, dimensions, radius_km, sea_level,
+			palette, render_options)
 	if rendered.is_empty():
 		return {}
 	var image: Image = rendered["image"]
@@ -3312,8 +3485,32 @@ func _export_cartographic_map(gpu: PGGPUContext, output_dir: String) -> Dictiona
 	if save_error != OK:
 		push_error("[Exporter] ❌ Failed to save cartographic_map.png: %s" % save_error)
 		return {}
-	print("  ✅ Saved: ", path, " (", dimensions.x, "x", dimensions.y, ", palette=", palette.name, ")")
+	print("  ✅ Saved: ", path, " (", dimensions.x, "x", dimensions.y, ", palette=", palette.name,
+		", renderer=", last_metrics["cartography_renderer"], ")")
 	return {"cartographic": path}
+
+
+## CPU reference path, used when the GPU shader is unavailable or when
+## cartography_force_cpu is set (comparison tests).
+func _render_cartographic_map_cpu(gpu: PGGPUContext, dimensions: Vector2i,
+		radius_km: float, sea_level: float, palette: PGCartographicPalette,
+		render_options: Dictionary) -> Dictionary:
+	var pixel_count := dimensions.x * dimensions.y
+	var geo_data := _read_texture(gpu, "geo")
+	var water_data := _read_texture(gpu, "water_mask")
+	var biome_data := PackedByteArray()
+	if gpu.textures.has("biome_id") and gpu.textures["biome_id"].is_valid():
+		biome_data = _read_texture(gpu, "biome_id")
+	if geo_data.size() != pixel_count * 16:
+		push_warning("[Exporter] ⚠️ cartographic_map.png skipped: invalid geo payload (%d/%d bytes)" % [geo_data.size(), pixel_count * 16])
+		return {}
+	if water_data.size() != pixel_count:
+		push_warning("[Exporter] ⚠️ cartographic_map.png skipped: invalid water payload (%d/%d bytes)" % [water_data.size(), pixel_count])
+		return {}
+	return PGCartographicRenderer.render_full_map(
+		geo_data, water_data, biome_data, dimensions, radius_km, sea_level,
+		palette, render_options
+	)
 
 
 func _export_grid_overlay(gpu: PGGPUContext, output_dir: String) -> Dictionary:

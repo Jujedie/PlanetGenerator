@@ -12,6 +12,12 @@ const INVALID_ID: int = 0xFFFFFFFF
 const CARDINAL := [
 	Vector2i(-1, 0), Vector2i(1, 0), Vector2i(0, -1), Vector2i(0, 1),
 ]
+## Sampled mode (Minimal/Standard exports, see PGExportCatalog.integrity_mode):
+## per-pixel checks read only a fixed set of rows, and department topology is
+## flood-filled only from cells on those rows (each touched department is
+## still explored completely). The row set depends only on the raster height,
+## so a given planet always yields the same report.
+const SAMPLED_ROW_COUNT := 24
 const ADMIN_EXPORT_KEYS := [
 	"region_colored", "ocean_region_colored",
 	"land_region", "land_country", "land_continent",
@@ -46,23 +52,69 @@ static func run(gpu: PGGPUContext, generation_params: Dictionary,
 			reused_layers.append(layer_name)
 	metrics["preloaded_layers"] = reused_layers
 
+	var planet_type := int(generation_params.get("planet_type", 0))
+	var mode := PGExportCatalog.integrity_mode(generation_params)
+	var rows := sample_rows(height) if mode == PGExportCatalog.INTEGRITY_SAMPLED else PackedInt32Array()
+	metrics["mode"] = mode
+	metrics["sampled_rows"] = rows.size() if not rows.is_empty() else height
+	var timings: Dictionary = {}
+	var t := Time.get_ticks_usec()
 	_check_raw_sizes(checks, water, land_ids, sea_ids, flow_direction, river_flux, pixel_count)
 	_check_land_water_coverage(checks, metrics, water, land_ids, sea_ids, width, height,
-		int(generation_params.get("planet_type", 0)))
+		planet_type, rows)
+	t = _lap(timings, "coverage", t)
 	_check_department_topology(checks, metrics, "land", land_ids, water, width, height,
-		float(generation_params.get("nb_cases_regions", 50.0)), false)
+		float(generation_params.get("nb_cases_regions", 50.0)), false, rows)
+	t = _lap(timings, "land_topology", t)
 	_check_department_topology(checks, metrics, "sea", sea_ids, water, width, height,
-		float(generation_params.get("nb_cases_ocean_regions", 100.0)), true)
+		float(generation_params.get("nb_cases_ocean_regions", 100.0)), true, rows)
+	t = _lap(timings, "sea_topology", t)
 	_check_hydrology(checks, metrics, water, flow_direction, river_flux, pixel_count,
-		int(generation_params.get("planet_type", 0)))
+		planet_type, rows, width)
+	t = _lap(timings, "hydrology", t)
 	_check_exports(checks, metrics, exported_files, width, height,
-		int(generation_params.get("planet_type", 0)), sea_ids.size() == pixel_count * 4,
-		generation_params)
-	_check_river_export_consistency(checks, metrics, exported_files,
-		int(generation_params.get("planet_type", 0)), generation_params)
-	_check_administrative_colors(checks, metrics, exported_files)
+		planet_type, sea_ids.size() == pixel_count * 4, generation_params)
+	t = _lap(timings, "exports", t)
+	_check_river_export_consistency(checks, metrics, exported_files, planet_type,
+		generation_params, rows)
+	t = _lap(timings, "river_exports", t)
+	_check_administrative_colors(checks, metrics, exported_files, rows)
+	t = _lap(timings, "administrative_colors", t)
+	metrics["check_ms"] = timings
 
 	return _finish(checks, metrics, started)
+
+
+## Deterministic sampled rows: both polar rows plus SAMPLED_ROW_COUNT rows
+## evenly spaced in between. Returns every row when the raster is small.
+static func sample_rows(height: int) -> PackedInt32Array:
+	var rows := PackedInt32Array()
+	if height <= SAMPLED_ROW_COUNT + 2:
+		for y in range(height):
+			rows.append(y)
+		return rows
+	var seen: Dictionary = {}
+	for y in [0, height - 1]:
+		seen[y] = true
+		rows.append(y)
+	for i in range(SAMPLED_ROW_COUNT):
+		var y := clampi(int(floor((float(i) + 0.5) * float(height) / float(SAMPLED_ROW_COUNT))), 0, height - 1)
+		if not seen.has(y):
+			seen[y] = true
+			rows.append(y)
+	rows.sort()
+	return rows
+
+
+## Rows to scan: the sampled rows, or every row when rows is empty.
+static func _row_list(rows: PackedInt32Array, height: int) -> Array:
+	return range(height) if rows.is_empty() else Array(rows)
+
+
+static func _lap(timings: Dictionary, name: String, started_usec: int) -> int:
+	var now := Time.get_ticks_usec()
+	timings[name] = float(now - started_usec) / 1000.0
+	return now
 
 
 static func save_report(output_dir: String, report: Dictionary) -> String:
@@ -165,7 +217,8 @@ static func _check_optional_size(checks: Array[Dictionary], check_id: String,
 
 static func _check_land_water_coverage(checks: Array[Dictionary], metrics: Dictionary,
 		water: PackedByteArray, land_ids: PackedByteArray, sea_ids: PackedByteArray,
-		width: int, height: int, planet_type: int) -> void:
+		width: int, height: int, planet_type: int,
+		rows: PackedInt32Array = PackedInt32Array()) -> void:
 	var pixels := width * height
 	if water.size() != pixels:
 		_add(checks, "surface.coverage", "SKIP", "water_mask unavailable; coverage cannot be verified.")
@@ -178,24 +231,25 @@ static func _check_land_water_coverage(checks: Array[Dictionary], metrics: Dicti
 	var land_on_water := 0
 	var sea_missing := 0
 	var sea_on_land := 0
-	for index in range(pixels):
-		var is_water := water[index] > 0
-		if is_water:
-			water_pixels += 1
-		else:
-			land_pixels += 1
-		if has_land_ids:
-			var land_id := int(land_ids.decode_u32(index * 4))
-			if is_water and land_id != INVALID_ID:
-				land_on_water += 1
-			elif not is_water and land_id == INVALID_ID:
-				land_missing += 1
-		if has_sea_ids:
-			var sea_id := int(sea_ids.decode_u32(index * 4))
-			if not is_water and sea_id != INVALID_ID:
-				sea_on_land += 1
-			elif is_water and sea_id == INVALID_ID:
-				sea_missing += 1
+	for y in _row_list(rows, height):
+		for index in range(int(y) * width, int(y) * width + width):
+			var is_water := water[index] > 0
+			if is_water:
+				water_pixels += 1
+			else:
+				land_pixels += 1
+			if has_land_ids:
+				var land_id := int(land_ids.decode_u32(index * 4))
+				if is_water and land_id != INVALID_ID:
+					land_on_water += 1
+				elif not is_water and land_id == INVALID_ID:
+					land_missing += 1
+			if has_sea_ids:
+				var sea_id := int(sea_ids.decode_u32(index * 4))
+				if not is_water and sea_id != INVALID_ID:
+					sea_on_land += 1
+				elif is_water and sea_id == INVALID_ID:
+					sea_missing += 1
 	metrics["surface"] = {
 		"land_pixels": land_pixels,
 		"water_pixels": water_pixels,
@@ -203,6 +257,7 @@ static func _check_land_water_coverage(checks: Array[Dictionary], metrics: Dicti
 		"land_id_on_water": land_on_water,
 		"water_unassigned": sea_missing,
 		"sea_id_on_land": sea_on_land,
+		"sampled": not rows.is_empty(),
 	}
 	if has_land_ids:
 		var land_ok := land_missing == 0 and land_on_water == 0
@@ -230,7 +285,8 @@ static func _check_land_water_coverage(checks: Array[Dictionary], metrics: Dicti
 
 static func _check_department_topology(checks: Array[Dictionary], metrics: Dictionary,
 		domain_name: String, ids: PackedByteArray, water: PackedByteArray,
-		width: int, height: int, target_cells: float, maritime: bool) -> void:
+		width: int, height: int, target_cells: float, maritime: bool,
+		start_rows: PackedInt32Array = PackedInt32Array()) -> void:
 	var pixels := width * height
 	if ids.size() != pixels * 4 or water.size() != pixels:
 		_add(checks, "administration.%s_topology" % domain_name, "SKIP", "Required raw layers are unavailable.")
@@ -241,52 +297,31 @@ static func _check_department_topology(checks: Array[Dictionary], metrics: Dicti
 	var component_count_by_id: Dictionary = {}
 	var area_by_id: Dictionary = {}
 	var neighbor_ids: Dictionary = {}
-	var seam_contacts := 0
-	for start in range(pixels):
-		if visited[start] != 0:
-			continue
-		var in_domain := (water[start] > 0) if maritime else (water[start] == 0)
-		if not in_domain:
-			visited[start] = 1
-			continue
-		var raw_id := int(ids.decode_u32(start * 4))
-		if raw_id == INVALID_ID:
-			visited[start] = 1
-			continue
-		component_count_by_id[raw_id] = int(component_count_by_id.get(raw_id, 0)) + 1
-		var queue: Array[int] = [start]
-		visited[start] = 1
-		var head := 0
-		var area := 0
-		while head < queue.size():
-			var current := queue[head]
-			head += 1
-			area += 1
-			var x := current % width
-			var y := current / width
-			for delta in CARDINAL:
-				var ny = y + delta.y
-				if ny < 0 or ny >= height:
+	var flood_state := {"seam_contacts": 0}
+	for row in _row_list(start_rows, height):
+		for start in range(int(row) * width, int(row) * width + width):
+			_flood_department(start, ids, water, width, height, maritime, visited,
+				component_count_by_id, area_by_id, neighbor_ids, flood_state)
+	if not start_rows.is_empty():
+		# Sampled mode: an undersized department is judged against its
+		# neighbours' areas, so explore any neighbour the row sample missed.
+		var target_for_neighbors := maxf(target_cells, 1.0)
+		var min_cells_for_neighbors := maxi(2, int(ceil(target_for_neighbors * 0.45)))
+		var pending: Array = area_by_id.keys()
+		while not pending.is_empty():
+			var raw_id = pending.pop_back()
+			if int(area_by_id[raw_id]) >= min_cells_for_neighbors:
+				continue
+			var neighbors: Dictionary = neighbor_ids.get(raw_id, {})
+			for neighbor_id in neighbors.keys():
+				if area_by_id.has(neighbor_id):
 					continue
-				var raw_nx = x + delta.x
-				var nx := posmod(raw_nx, width)
-				if raw_nx != nx:
-					seam_contacts += 1
-				var neighbor = ny * width + nx
-				var neighbor_domain := (water[neighbor] > 0) if maritime else (water[neighbor] == 0)
-				if not neighbor_domain:
-					continue
-				var neighbor_id := int(ids.decode_u32(neighbor * 4))
-				if neighbor_id != raw_id:
-					if neighbor_id != INVALID_ID:
-						if not neighbor_ids.has(raw_id):
-							neighbor_ids[raw_id] = {}
-						neighbor_ids[raw_id][neighbor_id] = true
-					continue
-				if visited[neighbor] == 0:
-					visited[neighbor] = 1
-					queue.append(neighbor)
-		area_by_id[raw_id] = int(area_by_id.get(raw_id, 0)) + area
+				_flood_department(int(neighbors[neighbor_id]), ids, water, width, height,
+					maritime, visited, component_count_by_id, area_by_id, neighbor_ids,
+					flood_state)
+				if area_by_id.has(neighbor_id):
+					pending.append(neighbor_id)
+	var seam_contacts := int(flood_state["seam_contacts"])
 
 	var disconnected: Array = []
 	for raw_id in component_count_by_id:
@@ -346,6 +381,7 @@ static func _check_department_topology(checks: Array[Dictionary], metrics: Dicti
 			"ids_with_multiple_components": disconnected.size(),
 			"sample_ids": disconnected.slice(0, mini(8, disconnected.size())),
 			"seam_neighbor_checks": seam_contacts,
+			"sampled": not start_rows.is_empty(),
 		})
 	var size_ok := undersized_mergeable == 0
 	_add(checks, "administration.%s_sizes" % domain_name,
@@ -367,12 +403,93 @@ static func _check_department_topology(checks: Array[Dictionary], metrics: Dicti
 		"undersized_locally_consistent": undersized_locally_consistent,
 		"undersized_blocked_by_maximum": undersized_blocked_by_maximum,
 		"oversized_soft_limit": oversized,
+		"sampled": not start_rows.is_empty(),
 	}
+
+
+## Flood-fills the wrap-aware department component containing start (if it is
+## an unvisited in-domain cell with a valid ID). neighbor_ids[id][other_id]
+## keeps one cell of each adjacent department, used to explore it later.
+static func _flood_department(start: int, ids: PackedByteArray, water: PackedByteArray,
+		width: int, height: int, maritime: bool, visited: PackedByteArray,
+		component_count_by_id: Dictionary, area_by_id: Dictionary,
+		neighbor_ids: Dictionary, state: Dictionary) -> void:
+	if visited[start] != 0:
+		return
+	var in_domain := (water[start] > 0) if maritime else (water[start] == 0)
+	if not in_domain:
+		visited[start] = 1
+		return
+	var raw_id := int(ids.decode_u32(start * 4))
+	if raw_id == INVALID_ID:
+		visited[start] = 1
+		return
+	component_count_by_id[raw_id] = int(component_count_by_id.get(raw_id, 0)) + 1
+	var queue: Array[int] = [start]
+	visited[start] = 1
+	var head := 0
+	var area := 0
+	var seam_contacts := 0
+	while head < queue.size():
+		var current := queue[head]
+		head += 1
+		area += 1
+		var x := current % width
+		var y := current / width
+		for delta in CARDINAL:
+			var ny = y + delta.y
+			if ny < 0 or ny >= height:
+				continue
+			var raw_nx = x + delta.x
+			var nx := posmod(raw_nx, width)
+			if raw_nx != nx:
+				seam_contacts += 1
+			var neighbor = ny * width + nx
+			var neighbor_domain := (water[neighbor] > 0) if maritime else (water[neighbor] == 0)
+			if not neighbor_domain:
+				continue
+			var neighbor_id := int(ids.decode_u32(neighbor * 4))
+			if neighbor_id != raw_id:
+				if neighbor_id != INVALID_ID:
+					if not neighbor_ids.has(raw_id):
+						neighbor_ids[raw_id] = {}
+					if not neighbor_ids[raw_id].has(neighbor_id):
+						neighbor_ids[raw_id][neighbor_id] = neighbor
+				continue
+			if visited[neighbor] == 0:
+				visited[neighbor] = 1
+				queue.append(neighbor)
+	area_by_id[raw_id] = int(area_by_id.get(raw_id, 0)) + area
+	state["seam_contacts"] = int(state["seam_contacts"]) + seam_contacts
 
 
 static func _check_hydrology(checks: Array[Dictionary], metrics: Dictionary,
 		water: PackedByteArray, flow: PackedByteArray, flux: PackedByteArray,
-		pixel_count: int, planet_type: int) -> void:
+		pixel_count: int, planet_type: int,
+		rows: PackedInt32Array = PackedInt32Array(), width: int = 0) -> void:
+	if not rows.is_empty() and width > 0 and pixel_count % width == 0:
+		# Sampled mode: restrict every layer to the sampled rows, then apply the
+		# unchanged rules to these compact arrays.
+		var sampled_water := PackedByteArray()
+		var sampled_flow := PackedByteArray()
+		var sampled_flux := PackedByteArray()
+		for y in rows:
+			var start := int(y) * width
+			if water.size() == pixel_count:
+				sampled_water.append_array(water.slice(start, start + width))
+			if flow.size() == pixel_count:
+				sampled_flow.append_array(flow.slice(start, start + width))
+			if flux.size() == pixel_count * 4:
+				sampled_flux.append_array(flux.slice(start * 4, (start + width) * 4))
+		_check_hydrology(checks, metrics,
+			sampled_water if water.size() == pixel_count else water,
+			sampled_flow if flow.size() == pixel_count else flow,
+			sampled_flux if flux.size() == pixel_count * 4 else flux,
+			rows.size() * width, planet_type)
+		for key in ["hydrology", "disabled_hydrology"]:
+			if metrics.has(key):
+				metrics[key]["sampled"] = true
+		return
 	if planet_type in [3, 5]:
 		var invalid_water := 0
 		var invalid_direction := 0
@@ -528,7 +645,8 @@ static func _png_header_dimensions(path: String) -> Vector2i:
 
 
 static func _check_river_export_consistency(checks: Array[Dictionary], metrics: Dictionary,
-		exported_files: Dictionary, planet_type: int, generation_params: Dictionary) -> void:
+		exported_files: Dictionary, planet_type: int, generation_params: Dictionary,
+		rows: PackedInt32Array = PackedInt32Array()) -> void:
 	if planet_type in [3, 5, 6]:
 		_add(checks, "hydrology.river_export_consistency", "SKIP",
 			"This planet type has no exported surface river network.")
@@ -564,7 +682,10 @@ static func _check_river_export_consistency(checks: Array[Dictionary], metrics: 
 	var type_pixels := 0
 	var only_river := 0
 	var only_type := 0
-	for y in range(river.get_height()):
+	var river_rows: Array = range(river.get_height()) if rows.is_empty() else Array(rows)
+	for y in river_rows:
+		if y >= river.get_height():
+			continue
 		for x in range(river.get_width()):
 			var in_river := river.get_pixel(x, y).a > 0.0
 			var in_type := river_type.get_pixel(x, y).a > 0.0
@@ -582,6 +703,7 @@ static func _check_river_export_consistency(checks: Array[Dictionary], metrics: 
 		"river_type_pixels": type_pixels,
 		"only_in_river_map": only_river,
 		"only_in_river_type_map": only_type,
+		"sampled": not rows.is_empty(),
 	}
 	_add(checks, "hydrology.river_export_consistency", "PASS" if ok else "FAIL",
 		"river_type_map classifies exactly the same river pixels as river_map." if ok else "river_type_map and river_map disagree on river presence.",
@@ -589,7 +711,7 @@ static func _check_river_export_consistency(checks: Array[Dictionary], metrics: 
 
 
 static func _check_administrative_colors(checks: Array[Dictionary], metrics: Dictionary,
-		exported_files: Dictionary) -> void:
+		exported_files: Dictionary, rows: PackedInt32Array = PackedInt32Array()) -> void:
 	var color_owner: Dictionary = {}
 	var collisions: Array[Dictionary] = []
 	var entity_colors := 0
@@ -603,7 +725,10 @@ static func _check_administrative_colors(checks: Array[Dictionary], metrics: Dic
 		if image.load(path) != OK:
 			continue
 		var local_colors: Dictionary = {}
-		for y in range(image.get_height()):
+		var color_rows: Array = range(image.get_height()) if rows.is_empty() else Array(rows)
+		for y in color_rows:
+			if y >= image.get_height():
+				continue
 			for x in range(image.get_width()):
 				var color := image.get_pixel(x, y)
 				if color.a < 0.5:
@@ -620,6 +745,7 @@ static func _check_administrative_colors(checks: Array[Dictionary], metrics: Dic
 		"unique_namespace_colors": color_owner.size(),
 		"level_color_instances": entity_colors,
 		"cross_level_collisions": collisions.size(),
+		"sampled": not rows.is_empty(),
 	}
 	var ok := collisions.is_empty()
 	_add(checks, "administration.unique_colors", "PASS" if ok else "FAIL",
