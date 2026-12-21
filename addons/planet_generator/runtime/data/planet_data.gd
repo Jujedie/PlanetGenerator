@@ -398,66 +398,41 @@ static func find_biome_by_map_color(color: Color, planet_type: int, river_filter
 	return null
 
 # Définition des couleurs pour les élévations
+## Teintes hypsométriques de topographie_map.png (lot « cartes embellies »).
+## Bathymétrie : bleus de plus en plus sombres avec la profondeur, plateau
+## continental clair sans virer au blanc. Terres : teintes d'atlas classiques
+## (vert des plaines, jaune-ocre des plateaux, bruns des montagnes, gris clair
+## puis blanc des hauts sommets). Chaque palier a une teinte propre et la
+## luminosité varie de façon monotone par tronçon, ce qui garde la carte
+## lisible et permet au visualiseur de retrouver l'altitude d'un pixel même
+## après l'ombrage du relief appliqué à l'export.
 static var COULEURS_ELEVATIONS = {
-	-ALTITUDE_MAX: Color.hex(0x4c7b9eFF),
-	-20000: Color.hex(0x5081a6FF),
-	-8000: Color.hex(0x5c99c4FF),
-	-6000: Color.hex(0x5f9dc8FF),
-	-4000: Color.hex(0x62a0cbFF),
-	-3000: Color.hex(0x64a3cdFF),
-	-2000: Color.hex(0x67a5d0FF),
-	-1750: Color.hex(0x6facd5FF),
-	-1500: Color.hex(0x6caad3FF),
-	-1250: Color.hex(0x6facd5FF),
-	-1000: Color.hex(0x76b2d8FF),
-	-750: Color.hex(0x7bb5daFF),
-	-500: Color.hex(0x87bddfFF),
-	-450: Color.hex(0x90c3e2FF),
-	-400: Color.hex(0x99c8e5FF),
-	-350: Color.hex(0xa2cde8FF),
-	-300: Color.hex(0xaad2ebFF),
-	-250: Color.hex(0xb1d7edFF),
-	-200: Color.hex(0xb7daefFF),
-	-150: Color.hex(0xbdddf0FF),
-	-100: Color.hex(0xc3e0f2FF),
-	-50: Color.hex(0xc8e3f4FF),
-	-20: Color.hex(0xcee7f5FF),
+	-ALTITUDE_MAX: Color.hex(0x0b1b3aFF),
+	-12000: Color.hex(0x102446FF),
+	-8000: Color.hex(0x15305eFF),
+	-6000: Color.hex(0x1c3f72FF),
+	-4500: Color.hex(0x244f84FF),
+	-3000: Color.hex(0x2e6196FF),
+	-1500: Color.hex(0x3a76a8FF),
+	-600: Color.hex(0x4d8cb8FF),
+	-200: Color.hex(0x66a3c7FF),
+	-60: Color.hex(0x82b8d3FF),
+	-1: Color.hex(0x9cc8dcFF),
 
-	0: Color.hex(0xd5eaf6FF),
-
-	20: Color.hex(0x95b1abFF),
-	50: Color.hex(0x90ada6FF),
-	100: Color.hex(0x8aa8a2FF),
-	150: Color.hex(0x85a59eFF),
-	200: Color.hex(0x89aaa6FF),
-	250: Color.hex(0x92b1aaFF),
-	300: Color.hex(0x90a9a0FF),
-	350: Color.hex(0x9db6afFF),
-	400: Color.hex(0xa1bcaaFF),
-	450: Color.hex(0x8e9f98FF),
-	500: Color.hex(0x87968cFF),
-	550: Color.hex(0xc2c5b3FF),
-	600: Color.hex(0xd1c9b5FF),
-	650: Color.hex(0xc3b9a9FF),
-	700: Color.hex(0xcbc0afFF),
-	750: Color.hex(0xb6aea1FF),
-	800: Color.hex(0xaba598FF),
-	850: Color.hex(0x9f9e94FF),
-	900: Color.hex(0xae9e8eFF),
-	950: Color.hex(0x918476FF),
-	1000: Color.hex(0x989284FF),
-	1500: Color.hex(0xcdd0caFF),
-	1750: Color.hex(0xa7aea3FF),
-	2000: Color.hex(0xbbc9c4FF),
-	3000: Color.hex(0xa8b6afFF),
-	4000: Color.hex(0xedeef5FF),
-	6000: Color.hex(0xf3f4f9FF),
-	8000: Color.hex(0xf7f8fcFF),
-	12000: Color.hex(0xfafbffFF),
-	16000: Color.hex(0xfcfdffFF),
-	20000: Color.hex(0xfdffffFF),
-	24000: Color.hex(0xfeffffFF),
-	ALTITUDE_MAX: Color.hex(0xffffffFF) 
+	0: Color.hex(0x6a9a63FF),
+	150: Color.hex(0x7fa76aFF),
+	400: Color.hex(0x9db57aFF),
+	800: Color.hex(0xc0c38cFF),
+	1200: Color.hex(0xd6c99aFF),
+	1700: Color.hex(0xd2b283FF),
+	2300: Color.hex(0xbf966cFF),
+	3000: Color.hex(0xa67f5eFF),
+	3800: Color.hex(0x927566FF),
+	4600: Color.hex(0xa09689FF),
+	5500: Color.hex(0xc6c1bbFF),
+	6800: Color.hex(0xe9e8e5FF),
+	9000: Color.hex(0xfafafaFF),
+	ALTITUDE_MAX: Color.hex(0xffffffFF)
 }
 
 static var COULEURS_ELEVATIONS_GREY = {

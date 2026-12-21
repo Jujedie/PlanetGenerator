@@ -1037,6 +1037,25 @@ func _viewer_plate_boundary_name(color: Color) -> String:
 	return tr("MAP_VIEWER_PLATE_TRANSFORM")
 
 
+## Distance entre un pixel de topographie_map et une teinte de la palette,
+## en tolérant l'ombrage du relief appliqué à l'export (assombrissement
+## multiplicatif jusqu'à -70 %, éclaircissement vers le blanc jusqu'à 60 %).
+func _viewer_shaded_color_distance_sq(pixel: Color, palette_color: Color) -> float:
+	var c := Vector3(pixel.r, pixel.g, pixel.b)
+	var p := Vector3(palette_color.r, palette_color.g, palette_color.b)
+	var best := c.distance_squared_to(p)
+	var pp := p.length_squared()
+	if pp > 0.000001:
+		var k := clampf(c.dot(p) / pp, 0.3, 1.0)
+		best = minf(best, c.distance_squared_to(p * k))
+	var towards_white := Vector3.ONE - p
+	var ww := towards_white.length_squared()
+	if ww > 0.000001:
+		var t := clampf((c - p).dot(towards_white) / ww, 0.0, 0.6)
+		best = minf(best, c.distance_squared_to(p + towards_white * t))
+	return best
+
+
 func _viewer_estimate_elevation(color: Color) -> float:
 	var cache_key: String = "elev:" + color.to_html(false)
 	if _viewer_scalar_decode_cache.has(cache_key):
@@ -1046,13 +1065,13 @@ func _viewer_estimate_elevation(color: Color) -> float:
 	# Coarse 100 m search followed by 1 m refinement reproduces the exported
 	# elevation palette closely while keeping first-click cost bounded.
 	for elevation in range(-PGPlanetData.ALTITUDE_MAX, PGPlanetData.ALTITUDE_MAX + 1, 100):
-		var distance: float = _viewer_color_distance_sq(color, PGPlanetData.getElevationColor(elevation, false))
+		var distance: float = _viewer_shaded_color_distance_sq(color, PGPlanetData.getElevationColor(elevation, false))
 		if distance < best_distance:
 			best_distance = distance
 			best_value = float(elevation)
 	var coarse: int = int(best_value)
 	for elevation in range(maxi(-PGPlanetData.ALTITUDE_MAX, coarse - 120), mini(PGPlanetData.ALTITUDE_MAX, coarse + 120) + 1):
-		var distance: float = _viewer_color_distance_sq(color, PGPlanetData.getElevationColor(elevation, false))
+		var distance: float = _viewer_shaded_color_distance_sq(color, PGPlanetData.getElevationColor(elevation, false))
 		if distance < best_distance:
 			best_distance = distance
 			best_value = float(elevation)

@@ -562,47 +562,227 @@ static func _build_sea_from_info_and_eligible(info: Array, eligible: Array,
 	return [dept_to_region, dept_to_basin, dept_to_ocean]
 
 
-const ADMIN_COLOR_CAPACITY: int = 0xFFFFFF  # all non-zero RGB triplets
-const _ADMIN_COLOR_MULTIPLIER: int = 0x9E3779
-const _ADMIN_COLOR_OFFSET: int = 0x34567B
+## Familles de palettes administratives : les cartes terrestres et maritimes
+## puisent dans deux ensembles de teintes disjoints (tons doux variés sans bleu
+## pour les terres, bleus/cyans/violets pour les mers).
+const ADMIN_FAMILY_LAND := 0
+const ADMIN_FAMILY_SEA := 1
+
+## Une couleur = une entité dans tout l'export (les PNG administratifs servent
+## de cartes d'identifiants). L'espace RGB est découpé en 32^3 « cases » (5 bits
+## de poids fort par canal) de 512 couleurs chacune (3 bits de poids faible).
+## Une entité reçoit le centre d'une case (teinte visible) et un décalage de
+## poids faible (invisible, ≤ 7/255) qui la distingue des autres entités de la
+## même case. Les cases des deux familles sont disjointes ; au-delà de leur
+## capacité, les ordinaux passent sur les cases restantes (hors gamme douce).
+const _ADMIN_CELL_BITS := 3
+const _ADMIN_CELL_SLOTS := 512  # (1 << _ADMIN_CELL_BITS) ^ 3
+## Nombre de candidats examinés pour éloigner la teinte des voisins déjà colorés.
+const _ADMIN_NEIGHBOUR_WINDOW := 12
+
+static var _admin_family_cells: Array = []  # [land PackedInt32Array, sea ...]
+static var _admin_family_labs: Array = []  # OKLab des centres, même ordre
+static var _admin_overflow_cells := PackedInt32Array()
+
+## Capacité totale d'ordinaux distincts (toutes cases hors noir).
+const ADMIN_COLOR_CAPACITY: int = (32 * 32 * 32 - 1) * _ADMIN_CELL_SLOTS
+
+
+static func _srgb_to_linear(c: float) -> float:
+	return c / 12.92 if c <= 0.04045 else pow((c + 0.055) / 1.055, 2.4)
+
+
+static func _oklab(r: float, g: float, b: float) -> Vector3:
+	var lr := _srgb_to_linear(r)
+	var lg := _srgb_to_linear(g)
+	var lb := _srgb_to_linear(b)
+	var l := pow(0.4122214708 * lr + 0.5363325363 * lg + 0.0514459929 * lb, 1.0 / 3.0)
+	var m := pow(0.2119034982 * lr + 0.6806995451 * lg + 0.1073969566 * lb, 1.0 / 3.0)
+	var s := pow(0.0883024619 * lr + 0.2817188376 * lg + 0.6299787005 * lb, 1.0 / 3.0)
+	return Vector3(
+		0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
+		1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+		0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s
+	)
+
+
+static func _admin_cell_center(cell: int) -> Color:
+	return Color8(
+		((cell >> 10) & 31) * 8 + 4, ((cell >> 5) & 31) * 8 + 4, (cell & 31) * 8 + 4
+	)
+
+
+## Construit (une fois) les cases de chaque famille, triées par teinte puis
+## parcourues avec un pas « angle d'or » : deux ordinaux consécutifs tombent
+## sur des teintes éloignées d'environ 137°.
+static func _ensure_admin_palette() -> void:
+	if not _admin_family_cells.is_empty():
+		return
+	var land: Array = []
+	var sea: Array = []
+	var overflow := PackedInt32Array()
+	for cell in range(1, 32 * 32 * 32):
+		var c := _admin_cell_center(cell)
+		var lab := _oklab(c.r, c.g, c.b)
+		var chroma := Vector2(lab.y, lab.z).length()
+		var hue := fposmod(rad_to_deg(atan2(lab.z, lab.y)), 360.0)
+		if (lab.x >= 0.74 and lab.x <= 0.90 and chroma >= 0.05 and chroma <= 0.115
+				and (hue < 195.0 or hue > 265.0)):
+			land.append([hue, lab.x, cell])
+		elif (lab.x >= 0.66 and lab.x <= 0.88 and chroma >= 0.035 and chroma <= 0.095
+				and hue >= 185.0 and hue <= 290.0):
+			sea.append([hue, lab.x, cell])
+		else:
+			overflow.append(cell)
+	_admin_overflow_cells = overflow
+	for family in [land, sea]:
+		family.sort_custom(func(a, b): return a[0] < b[0] or (a[0] == b[0] and a[1] < b[1]))
+		var count: int = family.size()
+		var stride := maxi(roundi(float(count) * 0.381966), 1)
+		while _gcd(stride, count) != 1:
+			stride += 1
+		var cells := PackedInt32Array()
+		var labs := PackedVector3Array()
+		cells.resize(count)
+		labs.resize(count)
+		for index in range(count):
+			var cell: int = family[(index * stride) % count][2]
+			cells[index] = cell
+			var c := _admin_cell_center(cell)
+			labs[index] = _oklab(c.r, c.g, c.b)
+		_admin_family_cells.append(cells)
+		_admin_family_labs.append(labs)
+
+
+static func _gcd(a: int, b: int) -> int:
+	while b != 0:
+		var t := a % b
+		a = b
+		b = t
+	return a
+
+
+static func _admin_cell_and_slot(ordinal: int, family: int) -> Vector2i:
+	_ensure_admin_palette()
+	var cells: PackedInt32Array = _admin_family_cells[clampi(family, 0, 1)]
+	if ordinal < cells.size() * _ADMIN_CELL_SLOTS:
+		return Vector2i(cells[ordinal % cells.size()], ordinal / cells.size())
+	var overflow_count := _admin_overflow_cells.size()
+	return Vector2i(
+		_admin_overflow_cells[ordinal % overflow_count], ordinal / overflow_count
+	)
 
 
 ## Returns an injective RGBA8 administrative colour for a palette ordinal.
 ##
-## The previous HSV palette produced distinct floating-point colours, but PNG
-## export quantizes them to 8 bits per channel. At sufficiently high entity
-## counts two HSV values could therefore collapse to the same RGB triplet. The
-## mapping below is an affine permutation of the 16,777,215 non-zero RGB codes:
-## gcd(0x9E3779, 0xFFFFFF) == 1, so every ordinal in the supported range maps
-## to exactly one byte-exact colour. RGB(0,0,0) is reserved for no-data.
-static func administrative_color_for_ordinal(ordinal: int) -> Color:
+## Two distinct ordinals never share a byte-exact colour, whatever their family:
+## inside a family, ordinal -> (case, emplacement) is a bijection; the families'
+## cases are disjoint; overflow ordinals use the remaining cases with the same
+## bijection on the global ordinal. RGB(0,0,0) (case 0) is reserved for no-data.
+static func administrative_color_for_ordinal(ordinal: int,
+		family: int = ADMIN_FAMILY_LAND) -> Color:
 	if ordinal < 0 or ordinal >= ADMIN_COLOR_CAPACITY:
 		push_error(
 			"Administrative palette exhausted: %d entities exceeds the RGBA8 unique-colour capacity"
 			% (ordinal + 1)
 		)
 		return Color8(255, 0, 255, 255)
-	var code := int((ordinal * _ADMIN_COLOR_MULTIPLIER + _ADMIN_COLOR_OFFSET) % ADMIN_COLOR_CAPACITY) + 1
-	var r := (code >> 16) & 0xFF
-	var g := (code >> 8) & 0xFF
-	var b := code & 0xFF
+	var cell_slot := _admin_cell_and_slot(ordinal, family)
+	var cell := cell_slot.x
+	var slot := cell_slot.y
+	# Décalage centré (4 = milieu de la case pour l'emplacement 0).
+	var r := ((cell >> 10) & 31) * 8 + ((slot + 4) & 7)
+	var g := ((cell >> 5) & 31) * 8 + (((slot >> 3) + 4) & 7)
+	var b := (cell & 31) * 8 + (((slot >> 6) + 4) & 7)
 	return Color8(r, g, b, 255)
+
+
+static func _admin_ordinal_lab(ordinal: int, family: int) -> Vector3:
+	_ensure_admin_palette()
+	var cells: PackedInt32Array = _admin_family_cells[clampi(family, 0, 1)]
+	if ordinal < cells.size() * _ADMIN_CELL_SLOTS:
+		var labs: PackedVector3Array = _admin_family_labs[clampi(family, 0, 1)]
+		return labs[ordinal % cells.size()]
+	var c := administrative_color_for_ordinal(ordinal, family)
+	return _oklab(c.r, c.g, c.b)
 
 
 ## Assigns deterministic, byte-exact unique colours to every supplied entity.
 ## first_ordinal lets the exporter reserve disjoint palette ranges for departments
 ## and every subsequent hierarchy level, guaranteeing uniqueness across all
-## administrative PNGs produced by one export.
-static func assign_colors(group_ids: Array, first_ordinal: int = 0) -> Dictionary:
+## administrative PNGs produced by one export. The entities only permute the
+## ordinals of their own range [first_ordinal, first_ordinal + count), so the
+## shared namespace is unchanged.
+##
+## adjacency (optionnel) : {id: {voisin: true}}. Chaque entité choisit, parmi
+## les _ADMIN_NEIGHBOUR_WINDOW prochains ordinaux libres, la teinte la plus
+## éloignée (OKLab) de celles de ses voisins déjà colorés.
+static func assign_colors(group_ids: Array, first_ordinal: int = 0,
+		family: int = ADMIN_FAMILY_LAND, adjacency: Dictionary = {}) -> Dictionary:
 	var out: Dictionary = {}
-	var ordered := group_ids.duplicate()
+	var ordered: Array = []
+	var seen: Dictionary = {}
+	for gid in group_ids:
+		if not seen.has(gid):
+			seen[gid] = true
+			ordered.append(gid)
 	ordered.sort()
-	var ordinal := first_ordinal
-	for gid in ordered:
-		if out.has(gid):
+	var count := ordered.size()
+	if adjacency.is_empty():
+		for index in range(count):
+			out[ordered[index]] = administrative_color_for_ordinal(first_ordinal + index, family)
+		return out
+	var pool := PackedInt32Array()
+	pool.resize(count)
+	for index in range(count):
+		pool[index] = first_ordinal + index
+	var chosen_lab: Dictionary = {}
+	for head in range(count):
+		var gid = ordered[head]
+		var neighbour_labs: Array = []
+		var neighbours: Dictionary = adjacency.get(gid, {})
+		for neighbour in neighbours:
+			if chosen_lab.has(neighbour):
+				neighbour_labs.append(chosen_lab[neighbour])
+		var best := head
+		if not neighbour_labs.is_empty():
+			var best_score := -1.0
+			for candidate in range(head, mini(head + _ADMIN_NEIGHBOUR_WINDOW, count)):
+				var lab := _admin_ordinal_lab(pool[candidate], family)
+				var score := INF
+				for other in neighbour_labs:
+					score = minf(score, lab.distance_squared_to(other))
+				if score > best_score:
+					best_score = score
+					best = candidate
+		var ordinal := pool[best]
+		pool[best] = pool[head]
+		pool[head] = ordinal
+		out[gid] = administrative_color_for_ordinal(ordinal, family)
+		chosen_lab[gid] = _admin_ordinal_lab(ordinal, family)
+	return out
+
+
+## Adjacence entre groupes d'un niveau, déduite de l'adjacence des unités
+## (départements) et de la table unité -> groupe de ce niveau.
+static func group_adjacency(unit_adjacency: Dictionary, unit_to_group: Dictionary) -> Dictionary:
+	var out: Dictionary = {}
+	for unit in unit_adjacency:
+		if not unit_to_group.has(unit):
 			continue
-		out[gid] = administrative_color_for_ordinal(ordinal)
-		ordinal += 1
+		var group = unit_to_group[unit]
+		for other in unit_adjacency[unit]:
+			if not unit_to_group.has(other):
+				continue
+			var other_group = unit_to_group[other]
+			if other_group == group:
+				continue
+			if not out.has(group):
+				out[group] = {}
+			(out[group] as Dictionary)[other_group] = true
+			if not out.has(other_group):
+				out[other_group] = {}
+			(out[other_group] as Dictionary)[group] = true
 	return out
 
 
