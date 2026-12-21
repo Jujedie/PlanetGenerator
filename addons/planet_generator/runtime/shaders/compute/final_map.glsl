@@ -468,7 +468,12 @@ const float RIPARIAN_HUMIDITY = 0.42;
 // Corridor ripicole : forêts-galeries et plaines irriguées le long des cours
 // d'eau établis (le Nil en plein désert). Largeur croissante avec le débit,
 // de ~1 km pour une rivière à ~3,5 km de part et d'autre d'un grand fleuve.
-float riparianCorridor(ivec2 pos, int w, int h) {
+// Le corridor ne s'étend que sur la plaine inondable (cellules à moins de
+// quelques dizaines de mètres au-dessus du lit) et sa portée varie avec le
+// bruit `jitter` : il épouse la vallée au lieu de tracer un liseré de largeur
+// constante, qui se lisait comme un contour dessiné.
+float riparianCorridor(ivec2 pos, int w, int h, float jitter) {
+    float here = elevationAt(pos, w, h);
     float threshold = max(params.river_threshold, 1e-3);
     float lo = log(threshold * 0.35);
     float hi = log(threshold * 25.0);
@@ -484,9 +489,11 @@ float riparianCorridor(ivec2 pos, int w, int h) {
                 continue;
             }
             float strength = smoothstep(lo, hi, log(flux));
-            float reach = mix(1.1, 3.6, strength);
-            float falloff = 1.0 - smoothstep(reach * 0.45, reach, d);
-            corridor = max(corridor, mix(0.25, 0.85, strength) * falloff);
+            float reach = mix(1.1, 3.6, strength) * clamp(0.75 + jitter * 0.35, 0.35, 1.3);
+            float falloff = 1.0 - smoothstep(reach * 0.25, reach, d);
+            float bed = imageLoad(geo_texture, wrappedPosition(pos + ivec2(ox, oy), w, h)).r;
+            float floodplain = 1.0 - smoothstep(6.0, mix(30.0, 80.0, strength), here - bed);
+            corridor = max(corridor, mix(0.20, 0.75, strength) * falloff * floodplain);
         }
     }
     return corridor;
@@ -1009,7 +1016,7 @@ void main() {
 
         if (params.atmosphere_type == 0u) {
             // Forêts-galeries et vallées irriguées le long des fleuves.
-            float riparian = riparianCorridor(pos, w, h);
+            float riparian = riparianCorridor(pos, w, h, variability.z);
             display_humidity = mix(
                 display_humidity,
                 max(display_humidity, RIPARIAN_HUMIDITY),
