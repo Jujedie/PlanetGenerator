@@ -1098,9 +1098,11 @@ func _refresh_parameter_label(key: String) -> void:
 	if kind in ["text", "option", "spinbox"]:
 		label.text = tr(tr_key)
 		return
-	var value := float(get_value(key))
+	# Fractions (0-1) are stored as such but shown as real percentages.
+	var scale := PARAMETER_SCHEMA.display_scale(key)
+	var value := float(get_value(key)) * scale
 	var unit := str(definition.get("unit", ""))
-	var formatted_value := _format_number(value, float(definition.get("step", 1.0))) + unit
+	var formatted_value := _format_number(value, float(definition.get("step", 1.0)) * scale) + unit
 	var translated := tr(tr_key)
 	label.text = translated.format({"val": formatted_value})
 

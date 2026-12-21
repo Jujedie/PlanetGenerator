@@ -12,7 +12,8 @@ const REQUIRED_STABILITY_RUNS := 50
 const SUPPORTED_PLANET_TYPES := [0, 1, 2, 3, 4, 5, 6]
 const CANCELLATION_PHASES := [
 	"base_elevation",
-	"erosion",
+	# "erosion" n'existe plus dans le pipeline monolithique (lot L3).
+	"crust_age",
 	"final_climate",
 	"water",
 	"biomes",
