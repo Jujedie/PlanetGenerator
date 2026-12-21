@@ -55,6 +55,7 @@ layout(set = 1, binding = 0, std140) uniform FinalMapParams {
     float max_elevation;        // Élévation maximale pour normalisation
     float water_relief_factor;  // Facteur de réduction du relief sur l'eau (défaut: 0.2)
     float planet_radius_km;     // Rayon réel (km) ; 0 = déduit de la grille (cellules de 1 km²)
+    uint render_seed;           // Graine du bruit d'écotones (reproductible)
 } params;
 
 // === SET 2: BIOMES SSBO (VEGETATION COLORS) ===
@@ -314,6 +315,183 @@ float landColorDither(ivec2 pos) {
     return (float(value & 1023u) / 1023.0 - 0.5) * (1.75 / 255.0);
 }
 
+// ============================================================================
+// CONTEXTE DE SURFACE À PLEINE RÉSOLUTION (correctif « effet arcade »)
+// ============================================================================
+// Diagnostic du 2026-12-21 : 84 % de la couleur des terres venait de l'indice
+// de pluie G, un champ lisse calculé sur une grille grossière, encore filtré
+// ici sur ~9 cellules. Les isohyètes devenaient des taches rondes vert/sable.
+// La couleur ne lit plus que la valeur locale de G, puis la module par ce que
+// la carte connaît à 1 km : drainage (débit des rivières), indice topographique
+// d'humidité, exposition des versants, et une hétérogénéité fractale des sols
+// qui dentelle les écotones comme sur une image satellite. Ces modulations ne
+// touchent que le rendu, jamais la donnée climatique.
+
+// --- Bruit de gradient 3D sur la sphère (sans couture ni pôle étiré) ---------
+
+uvec3 pgHash3(uvec3 v) {
+    v = v * 1664525u + 1013904223u;
+    v.x += v.y * v.z;
+    v.y += v.z * v.x;
+    v.z += v.x * v.y;
+    v ^= v >> 16u;
+    v.x += v.y * v.z;
+    v.y += v.z * v.x;
+    v.z += v.x * v.y;
+    return v;
+}
+
+vec3 pgGradient(ivec3 cell, uint seed) {
+    uvec3 h = pgHash3(uvec3(cell) ^ uvec3(seed, seed * 0x9E3779B9u, seed * 0x85EBCA6Bu));
+    return vec3(h >> 8u) * (2.0 / 16777215.0) - 1.0;
+}
+
+// Bruit de gradient (Perlin) à interpolation quintique, valeurs ~[-1, 1].
+float pgGradientNoise(vec3 p, uint seed) {
+    ivec3 i = ivec3(floor(p));
+    vec3 f = p - vec3(i);
+    vec3 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+    float n000 = dot(pgGradient(i + ivec3(0, 0, 0), seed), f - vec3(0, 0, 0));
+    float n100 = dot(pgGradient(i + ivec3(1, 0, 0), seed), f - vec3(1, 0, 0));
+    float n010 = dot(pgGradient(i + ivec3(0, 1, 0), seed), f - vec3(0, 1, 0));
+    float n110 = dot(pgGradient(i + ivec3(1, 1, 0), seed), f - vec3(1, 1, 0));
+    float n001 = dot(pgGradient(i + ivec3(0, 0, 1), seed), f - vec3(0, 0, 1));
+    float n101 = dot(pgGradient(i + ivec3(1, 0, 1), seed), f - vec3(1, 0, 1));
+    float n011 = dot(pgGradient(i + ivec3(0, 1, 1), seed), f - vec3(0, 1, 1));
+    float n111 = dot(pgGradient(i + ivec3(1, 1, 1), seed), f - vec3(1, 1, 1));
+    float nx00 = mix(n000, n100, u.x);
+    float nx10 = mix(n010, n110, u.x);
+    float nx01 = mix(n001, n101, u.x);
+    float nx11 = mix(n011, n111, u.x);
+    return mix(mix(nx00, nx10, u.y), mix(nx01, nx11, u.y), u.z) * 1.6;
+}
+
+// Rotation entre octaves : évite que les réseaux successifs s'alignent.
+const mat3 PG_OCTAVE_ROTATION = mat3(
+    0.00, 0.80, 0.60,
+    -0.80, 0.36, -0.48,
+    -0.60, -0.48, 0.64
+);
+
+// fBm en km : `wavelength_km` est la longueur d'onde de la première octave.
+// Résultat d'écart-type ~1 (mesuré : 0.16-0.19 avant normalisation).
+// Gain 0.58 : dimension fractale proche de celle des limites de végétation
+// observées (contours très dentelés, pas de lignes lisses).
+float pgFbmKm(vec3 p_km, float wavelength_km, int octaves, uint seed) {
+    vec3 p = p_km / wavelength_km;
+    float amplitude = 1.0;
+    float total = 0.0;
+    float norm = 0.0;
+    for (int i = 0; i < octaves; ++i) {
+        total += pgGradientNoise(p, seed + uint(i) * 0x632BE5ABu) * amplitude;
+        norm += amplitude;
+        amplitude *= 0.58;
+        p = PG_OCTAVE_ROTATION * p * 2.03;
+    }
+    return total / (norm * 0.17);
+}
+
+// Point de la cellule sur la sphère réelle, en km.
+vec3 surfacePointKm(ivec2 pos, int w, int h) {
+    return pg_cell_sphere_point(pos, uint(w), uint(h), planetRadiusKm(w, h));
+}
+
+// Variabilité sous-maille du rendu, en unités physiques :
+//   x = écart d'humidité (indice G) : sols, micro-climats, feux, cultures...
+//   y = écart de température (°C) : limites de forêt et de neige dentelées.
+//   z = mouchetage fin de la canopée (-1..1).
+//   w = province géologique des sols (-1..1), à l'échelle de centaines de km.
+// Une déformation de domaine (~25 km) donne aux contours une forme lobée
+// plutôt que l'aspect « nuage » d'un bruit simple.
+vec4 surfaceVariability(ivec2 pos, int w, int h) {
+    vec3 p = surfacePointKm(pos, w, h);
+    uint seed = params.render_seed * 0x27D4EB2Du + 0x165667B1u;
+    vec3 warp = vec3(
+        pgFbmKm(p, 260.0, 3, seed + 11u),
+        pgFbmKm(p + vec3(91.7, 13.3, 47.1), 260.0, 3, seed + 23u),
+        pgFbmKm(p + vec3(27.9, 71.3, 5.9), 260.0, 3, seed + 37u)
+    );
+    vec3 q = p + warp * 28.0;
+    float ecotone = pgFbmKm(q, 140.0, 7, seed + 101u);
+    float thermal = pgFbmKm(q + vec3(311.0, 17.0, 93.0), 90.0, 5, seed + 211u);
+    float mottle = pgFbmKm(p, 6.0, 3, seed + 307u);
+    float geology = pgFbmKm(q, 520.0, 3, seed + 401u);
+    return vec4(
+        ecotone * 0.065,                  // écart-type 0.065 d'indice G
+        thermal * 1.0,                    // écart-type 1 °C
+        clamp(mottle, -2.0, 2.0),
+        clamp(geology * 0.6, -1.0, 1.0)
+    );
+}
+
+// Indice topographique d'humidité TWI = ln(a / tan β) (Beven & Kirkby 1979).
+// river_flux vaut précipitation (m/an) × surface drainée (km²) : la surface
+// amont se déduit en divisant par la pluie locale. Fonds de vallée et
+// plaines alluviales concentrent l'eau ; crêtes et versants raides la perdent.
+// Le débit est moyenné en log sur 3x3 cellules : sur un versant régulier,
+// l'écoulement D8 forme des filets parallèles d'une cellule qui, lus tels
+// quels, hachureraient les pentes de diagonales.
+float drainageLogFlux(ivec2 pos, int w, int h) {
+    float total = 0.0;
+    float weight_sum = 0.0;
+    for (int oy = -1; oy <= 1; ++oy) {
+        for (int ox = -1; ox <= 1; ++ox) {
+            float weight = (ox == 0 && oy == 0) ? 4.0 : ((ox == 0 || oy == 0) ? 2.0 : 1.0);
+            float f = imageLoad(river_flux, wrappedPosition(pos + ivec2(ox, oy), w, h)).r;
+            total += log(max(f, 1e-4)) * weight;
+            weight_sum += weight;
+        }
+    }
+    return total / weight_sum;
+}
+
+float topographicWetnessIndex(float log_flux, float humidity_g, float slope_mm, vec2 cell_m) {
+    float g = clamp(humidity_g, 0.0, 0.95);
+    float precipitation_m = g / (1.0 - g);
+    float cell_area_km2 = cell_m.x * cell_m.y * 1e-6;
+    float upstream_cells = max(exp(log_flux) / max(precipitation_m * cell_area_km2, 0.03), 1.0);
+    float contour_km = max(0.5 * (cell_m.x + cell_m.y) * 0.001, 0.05);
+    float specific_area_m = upstream_cells * cell_area_km2 / contour_km * 1000.0;
+    return log(specific_area_m / max(slope_mm, 0.002));
+}
+
+// Bornes de l'indice TWI (ln m), calées sur la carte d'audit (2507×1254) :
+// 5e centile des terres 9.1 (crêtes, versants drainés), médiane 11.2,
+// 95e centile 15.9 (plaines alluviales, fonds de vallée).
+const float TWI_DRY = 8.8;
+const float TWI_WET = 14.5;
+// smoothstep(TWI_DRY, TWI_WET) vaut ~0.4 à la médiane : modulation centrée.
+const float TWI_MEDIAN_RAMP = 0.40;
+// Indice G minimal le long d'un grand fleuve (~700 mm/an équivalents).
+const float RIPARIAN_HUMIDITY = 0.42;
+
+// Corridor ripicole : forêts-galeries et plaines irriguées le long des cours
+// d'eau établis (le Nil en plein désert). Largeur croissante avec le débit,
+// de ~1 km pour une rivière à ~3,5 km de part et d'autre d'un grand fleuve.
+float riparianCorridor(ivec2 pos, int w, int h) {
+    float threshold = max(params.river_threshold, 1e-3);
+    float lo = log(threshold * 0.35);
+    float hi = log(threshold * 25.0);
+    float corridor = 0.0;
+    for (int oy = -4; oy <= 4; ++oy) {
+        for (int ox = -4; ox <= 4; ++ox) {
+            float d = length(vec2(ox, oy));
+            if (d > 4.3) {
+                continue;
+            }
+            float flux = imageLoad(river_flux, wrappedPosition(pos + ivec2(ox, oy), w, h)).r;
+            if (flux <= threshold * 0.35) {
+                continue;
+            }
+            float strength = smoothstep(lo, hi, log(flux));
+            float reach = mix(1.1, 3.6, strength);
+            float falloff = 1.0 - smoothstep(reach * 0.45, reach, d);
+            corridor = max(corridor, mix(0.25, 0.85, strength) * falloff);
+        }
+    }
+    return corridor;
+}
+
 // Palette rocheuse satellite : terres basses sourdes, reliefs bruns/gris et
 // sommets minéraux. Elle reste volontairement moins claire qu'une hypsométrie
 // scolaire afin de se fondre sous la végétation et l'ombrage.
@@ -348,23 +526,18 @@ vec3 smoothedBiomeMaterial(
     int h,
     vec3 fallback,
     float fallback_vegetation_capacity,
-    float fallback_humidity,
-    out float vegetation_capacity,
-    out float smoothed_land_humidity
+    out float vegetation_capacity
 ) {
-    // Écotones : voisinage 7x7 de cellules (environ 3 km de rayon avec des
-    // cellules de 1 km², davantage sur une grille grossière). Le pas reste
-    // d'une cellule : il n'est plus indexé sur la largeur de l'image.
-    int sample_step = 1;
-    int humidity_sample_step = sample_step * 3;
+    // Teinte écologique moyenne sur un voisinage 5x5 de cellules (~2 km) :
+    // elle ne porte que 7 % de la couleur et adoucit seulement le pas
+    // catégoriel d'un pixel. L'humidité n'est plus filtrée ici : l'ancien
+    // filtre (pas de 3 cellules, ~9 km) transformait les isohyètes en taches.
     vec3 accumulated = vec3(0.0);
     float accumulated_capacity = 0.0;
-    float accumulated_humidity = 0.0;
     float total_weight = 0.0;
-    float humidity_weight = 0.0;
-    for (int oy = -3; oy <= 3; ++oy) {
-        for (int ox = -3; ox <= 3; ++ox) {
-            ivec2 sample_pos = wrappedPosition(pos + ivec2(ox, oy) * sample_step, w, h);
+    for (int oy = -2; oy <= 2; ++oy) {
+        for (int ox = -2; ox <= 2; ++ox) {
+            ivec2 sample_pos = wrappedPosition(pos + ivec2(ox, oy), w, h);
             if (imageLoad(water_colored, sample_pos).a > 0.0) {
                 continue;
             }
@@ -377,52 +550,28 @@ vec3 smoothedBiomeMaterial(
             accumulated += biomes[sample_id].color.rgb * weight;
             accumulated_capacity += biomeVegetationCapacity(biomes[sample_id]) * weight;
             total_weight += weight;
-
-            // L'humidité visuelle demande un rayon géographique plus large que
-            // les écotones : les petites ondulations du bruit de précipitation
-            // ne doivent pas traverser les seuils de végétation sous forme de
-            // lignes. Le masque terre/mer est réévalué au point éloigné pour
-            // conserver un littoral net.
-            ivec2 humidity_pos = wrappedPosition(
-                pos + ivec2(ox, oy) * humidity_sample_step,
-                w,
-                h
-            );
-            if (imageLoad(water_colored, humidity_pos).a <= 0.0) {
-                accumulated_humidity += imageLoad(climate_texture, humidity_pos).g * weight;
-                humidity_weight += weight;
-            }
         }
     }
     if (total_weight > 0.0) {
         vegetation_capacity = accumulated_capacity / total_weight;
-        float filtered_humidity = fallback_humidity;
-        if (humidity_weight > 0.0) {
-            filtered_humidity = accumulated_humidity / humidity_weight;
-        }
-        // Conserver une petite part du signal local pour les ombres
-        // pluviométriques réelles tout en supprimant les rubans périodiques.
-        smoothed_land_humidity = clamp(
-            mix(fallback_humidity, filtered_humidity, 0.94),
-            0.0,
-            1.0
-        );
         return accumulated / total_weight;
     }
     vegetation_capacity = fallback_vegetation_capacity;
-    smoothed_land_humidity = clamp(fallback_humidity, 0.0, 1.0);
     return fallback;
 }
 
 // Surface terrestre pilotée par des valeurs physiques continues. Le biome
 // n'apporte plus qu'une faible nuance, ce qui transforme ses frontières nettes
 // en écotones. L'altitude expose progressivement la roche puis la neige.
+// `soil_context` : x = mouchetage de la canopée (-1..1), y = province
+// géologique des sols (-1..1), z = planéité (1 = plaine, 0 = versant raide).
 vec3 terranClimateSurface(
     vec3 biome_material,
     float temperature,
     float humidity,
     float relative_height,
-    float biome_vegetation_capacity
+    float biome_vegetation_capacity,
+    vec3 soil_context
 ) {
     const float BIOME_TINT_STRENGTH = 0.07;
     float moisture = clamp(humidity, 0.0, 1.0);
@@ -447,8 +596,12 @@ vec3 terranClimateSurface(
     // clair, toundra brun-gris (lot L13).
     const vec3 COOL_SOIL = vec3(0.30, 0.28, 0.21);
     const vec3 WARM_SOIL = vec3(0.47, 0.36, 0.23);
-    const vec3 ARID_SOIL = vec3(0.64, 0.53, 0.36);
-    const vec3 DESERT_SAND = vec3(0.82, 0.67, 0.46);
+    // Provinces géologiques : regs ferrugineux rougeâtres d'un côté, sols
+    // calcaires ou sableux pâles de l'autre (Sahara, Australie, Arabie ne
+    // sont jamais d'un seul aplat beige).
+    float geology = soil_context.y;
+    vec3 ARID_SOIL = vec3(0.64, 0.53, 0.36) + geology * vec3(0.045, 0.012, -0.025);
+    vec3 DESERT_SAND = vec3(0.82, 0.67, 0.46) + geology * vec3(0.030, -0.020, -0.045);
     // Sol froid (toundra, désert polaire) : graviers gris-brun gélifractés.
     // Un sol beige ou sableux exige de la chaleur : le froid sec ne produit
     // pas de sable clair (îles arctiques, vallées sèches antarctiques).
@@ -457,8 +610,11 @@ vec3 terranClimateSurface(
     vec3 soil = mix(COOL_SOIL, WARM_SOIL, heat);
     soil = mix(soil, ARID_SOIL, smoothstep(0.12, 0.70, aridity) * soil_warmth);
     soil = mix(soil, POLAR_BARREN, (1.0 - soil_warmth) * smoothstep(0.20, 0.70, aridity) * 0.85);
+    // Le sable clair s'accumule dans les bassins plats (ergs) ; les versants
+    // et plateaux disséqués restent des regs et hamadas plus sombres.
     float hot_desert = smoothstep(0.80, 0.99, aridity)
-        * smoothstep(8.0, 31.0, sea_level_temperature);
+        * smoothstep(8.0, 31.0, sea_level_temperature)
+        * mix(0.45, 1.0, soil_context.z);
     soil = mix(soil, DESERT_SAND, hot_desert * 0.82);
 
     // Végétation : taïga vert sombre légèrement bleuté, prairies tempérées
@@ -502,6 +658,9 @@ vec3 terranClimateSurface(
     );
     ecological_capacity = max(ecological_capacity, ephemeral_greenup);
     vegetation_cover *= ecological_capacity;
+    // Mouchetage de la canopée (clairières, brûlis, peuplements) : une forêt
+    // vue d'orbite n'est jamais d'un vert uniforme.
+    vegetation_cover = clamp(vegetation_cover * (1.0 + soil_context.x * 0.12), 0.0, 1.0);
 
     vec3 surface = mix(soil, vegetation_color, vegetation_cover * 0.90);
     surface = mix(surface, biome_material, BIOME_TINT_STRENGTH);
@@ -544,13 +703,22 @@ vec3 terranWaterHypsometry(float depth, vec3 source_water) {
     // continental (50-200 m) est déjà d'un bleu sourd, l'océan ouvert presque
     // noir-bleu. L'ancienne rampe 80-1200 m peignait tout le plateau en
     // turquoise clair et noyait les côtes.
-    const vec3 SHALLOW = vec3(0.100, 0.310, 0.380);
-    const vec3 SHELF = vec3(0.045, 0.155, 0.270);
-    const vec3 MID = vec3(0.025, 0.085, 0.200);
+    //
+    // Correctif « effet arcade » : la couleur suit les paliers réels de la
+    // bathymétrie au lieu d'une rampe 150-1500 m qui étalait un halo flou
+    // autour des côtes. Le plateau (< ~140 m, profondeur du dernier maximum
+    // glaciaire) garde une teinte homogène, la rupture de pente (140-400 m)
+    // marque une limite nette, puis le talus et la plaine abyssale
+    // s'assombrissent.
+    const vec3 SHALLOW = vec3(0.100, 0.300, 0.360);
+    const vec3 SHELF = vec3(0.042, 0.140, 0.250);
+    const vec3 SLOPE = vec3(0.026, 0.084, 0.192);
+    const vec3 MID = vec3(0.020, 0.064, 0.168);
     const vec3 DEEP = vec3(0.012, 0.040, 0.125);
-    vec3 color = mix(SHALLOW, SHELF, smoothstep(10.0, 150.0, depth));
-    color = mix(color, MID, smoothstep(150.0, 1500.0, depth));
-    color = mix(color, DEEP, smoothstep(1500.0, 5000.0, depth));
+    vec3 color = mix(SHALLOW, SHELF, smoothstep(4.0, 70.0, depth));
+    color = mix(color, SLOPE, smoothstep(140.0, 400.0, depth));
+    color = mix(color, MID, smoothstep(400.0, 2000.0, depth));
+    color = mix(color, DEEP, smoothstep(2000.0, 5000.0, depth));
     return mix(color, source_water, 0.03);
 }
 
@@ -560,7 +728,8 @@ vec3 planetaryLandSurface(
     float humidity,
     float relative_height,
     float biome_vegetation_capacity,
-    uint atmosphere_type
+    uint atmosphere_type,
+    vec3 soil_context
 ) {
     if (atmosphere_type == 0u) {
         return terranClimateSurface(
@@ -568,7 +737,8 @@ vec3 planetaryLandSurface(
             temperature,
             humidity,
             relative_height,
-            biome_vegetation_capacity
+            biome_vegetation_capacity,
+            soil_context
         );
     }
 
@@ -802,7 +972,56 @@ void main() {
     bool has_surface_ice = ice.a > 0.025;
     bool is_river = (river_bid != 0xFFFFFFFFu) &&
         (flux >= params.river_threshold);
+    // === STEP 0: Contexte local à pleine résolution ===
+    // Humidité et température « vues » par la surface : valeur locale du
+    // climat (aucun filtre spatial), modulée par le drainage, l'exposition et
+    // l'hétérogénéité des sols. Voir surfaceVariability().
     float display_humidity = climate.g;
+    float display_temperature = climate.r;
+    vec3 soil_context = vec3(0.0, 0.0, 1.0);
+    if (!is_water) {
+        vec2 cell_m = cellSizeM(pos, w, h);
+        vec2 gradient = surfaceGradient(pos, w, h);
+        float slope = length(gradient);
+        vec4 variability = surfaceVariability(pos, w, h);
+
+        // Drainage : jusqu'à +0.066 d'indice G dans les fonds de vallée et
+        // plaines alluviales, -0.044 sur les crêtes et versants raides.
+        float twi = topographicWetnessIndex(drainageLogFlux(pos, w, h), climate.g, slope, cell_m);
+        float drainage = (smoothstep(TWI_DRY, TWI_WET, twi) - TWI_MEDIAN_RAMP) * 0.11;
+
+        // Exposition : aux latitudes moyennes, l'adret (versant tourné vers
+        // l'équateur) est plus chaud et plus sec que l'ubac. Le repère image
+        // a +y vers le sud.
+        float latitude = pg_cell_latitude(pos, uint(w), uint(h));
+        vec2 equatorward = vec2(0.0, latitude >= 0.0 ? 1.0 : -1.0);
+        vec2 downhill = slope > 1e-6 ? -gradient / slope : vec2(0.0);
+        float sun_facing = dot(downhill, equatorward)
+            * smoothstep(0.02, 0.20, slope)
+            * smoothstep(0.12, 0.55, abs(latitude));
+
+        display_humidity = clamp(
+            climate.g + variability.x + drainage - sun_facing * 0.05,
+            0.0,
+            1.0
+        );
+        display_temperature = climate.r + variability.y + sun_facing * 1.5;
+
+        if (params.atmosphere_type == 0u) {
+            // Forêts-galeries et vallées irriguées le long des fleuves.
+            float riparian = riparianCorridor(pos, w, h);
+            display_humidity = mix(
+                display_humidity,
+                max(display_humidity, RIPARIAN_HUMIDITY),
+                riparian
+            );
+        }
+        soil_context = vec3(
+            variability.z,
+            variability.w,
+            1.0 - smoothstep(0.012, 0.08, slope)
+        );
+    }
     
     // === STEP 1: Base physique + modulation écologique ===
     vec3 color = biome.rgb;
@@ -830,10 +1049,8 @@ void main() {
             // Le biome local est celui du plan d'eau : reprendre la couleur
             // moyenne des terres voisines (smoothedBiomeMaterial ignore l'eau).
             float unused_capacity = 0.0;
-            float unused_humidity = 0.0;
             vegetation_color = smoothedBiomeMaterial(
-                pos, w, h, vegetation_color, 0.5, climate.g,
-                unused_capacity, unused_humidity
+                pos, w, h, vegetation_color, 0.5, unused_capacity
             );
         }
         float local_vegetation_capacity = biomeVegetationCapacity(biomes[biome_index]);
@@ -844,9 +1061,7 @@ void main() {
             h,
             vegetation_color,
             local_vegetation_capacity,
-            climate.g,
-            smoothed_vegetation_capacity,
-            display_humidity
+            smoothed_vegetation_capacity
         );
         // Les cartes rocheuses ont besoin de conserver une partie du matériau
         // local. Le lissage 7x7 seul effaçait les petites coulées, cratères et
@@ -859,11 +1074,12 @@ void main() {
         land_material = mix(land_material, vegetation_color, local_material_weight);
         color = planetaryLandSurface(
             land_material,
-            climate.r,
+            display_temperature,
             display_humidity,
             max(relative_height, 0.0),
             smoothed_vegetation_capacity,
-            params.atmosphere_type
+            params.atmosphere_type,
+            soil_context
         );
     } else if (params.atmosphere_type == 0u) {
         // Conserver exactement le fallback historique du type par défaut.
@@ -877,11 +1093,12 @@ void main() {
         // disponible : pas de retour au rendu plat par couleur brute.
         color = planetaryLandSurface(
             biome.rgb,
-            climate.r,
+            display_temperature,
             display_humidity,
             max(relative_height, 0.0),
             1.0,
-            params.atmosphere_type
+            params.atmosphere_type,
+            soil_context
         );
     }
 
@@ -973,8 +1190,12 @@ void main() {
     // === STEP 3: Rivers use the same surface palette as freshwater lakes ===
     // Une rivière n'est plus mélangée au terrain. À profondeur nulle, elle suit
     // exactement la même palette planétaire et le même relief atténué qu'un lac.
+    // Une cellule fait 1 km : une rivière n'en couvre qu'une fraction, un
+    // grand fleuve presque toute. La couverture croît avec le débit, de 30 %
+    // au seuil d'affichage à 100 % à 40 fois ce seuil : les petites rivières
+    // deviennent des filets discrets, pas un réseau de traits noirs.
     if (is_river) {
-        color = planetaryWaterSurface(
+        vec3 river_color = planetaryWaterSurface(
             FRESHWATER_DISPLAY_DEPTH_M,
             freshwaterSourceColor(params.atmosphere_type),
             params.atmosphere_type
@@ -982,7 +1203,14 @@ void main() {
         float river_relief_light = (shading - 0.5) * 2.0
             * params.relief_strength * params.water_relief_factor
             * bathymetricReliefScale(max(-relative_height, 0.0));
-        color = clamp(color + vec3(river_relief_light), vec3(0.0), vec3(1.0));
+        river_color = clamp(river_color + vec3(river_relief_light), vec3(0.0), vec3(1.0));
+        float threshold = max(params.river_threshold, 1e-3);
+        float river_cover = mix(
+            0.30,
+            1.0,
+            smoothstep(log(threshold), log(threshold * 40.0), log(max(flux, threshold)))
+        );
+        color = mix(color, river_color, river_cover);
     }
     
     // === STEP 4: Land snow/frost from continuous physical conditions ===
@@ -994,7 +1222,7 @@ void main() {
     // bleu marine dans la glace (la banquise d'ice_caps ne couvre que la mer).
     if (!is_water || is_fresh_lake) {
         float land_ice = landCryosphereCoverage(
-            climate.r,
+            display_temperature,
             display_humidity,
             max(relative_height, 0.0),
             params.atmosphere_type
