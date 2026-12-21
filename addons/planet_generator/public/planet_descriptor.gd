@@ -23,7 +23,8 @@ const FORMAT_VERSION := 1
 ## volontaire de ce que produit une même graine avec les mêmes paramètres
 ## (relief, climat, hydrologie, palettes de la carte finale, etc.).
 ## Historique : 1 = version 4.0.0 (première version avec descripteurs, après les lots L1 à L13 et le rendu).
-const OUTPUT_REVISION := 1
+## 2 = version 4.0.1 (fonds marins : début de talus plus doux sous le plateau).
+const OUTPUT_REVISION := 2
 
 ## Clés du template qui n'influencent pas les sorties : exclues de l'identifiant.
 const NON_IDENTITY_KEYS := ["planet_name", "export_worker_count"]

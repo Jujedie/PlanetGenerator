@@ -2,6 +2,11 @@
 
 All notable changes to Planet Generator (standalone application and Godot add-on, which share one code base under `addons/planet_generator/`). The add-on keeps a more detailed, lot-by-lot history in [`addons/planet_generator/docs/CHANGELOG_ADDON.md`](addons/planet_generator/docs/CHANGELOG_ADDON.md).
 
+## 4.0.1 — Shallow-water rendering fix
+
+- **No more light patches in shallow water.** On the final map, the turquoise flat that covered the continental shelf and ended in a hard edge is gone: the sea colour now follows a smoothed depth, with softer, greyer coastal tints. On `topographie_map`, the lightest bathymetric tiers were tightened so they no longer stand out as flat patches (the viewer still decodes altitude from the exact pixel).
+- **Softer continental slope.** The start of the slope below the shelf is gentler, so the shelf edge goes through intermediate depths. The share of ocean shallower than 200 m is unchanged (7.0 %). A given seed gives a slightly different sea floor than 4.0.0 (`PGPlanetDescriptor.OUTPUT_REVISION` = 2).
+
 ## 4.0.0 — Realistic planets, fixed 1 km² cells, on-demand worlds
 
 This release rebuilds most of the generation pipeline on physical grounds and makes it faster. **The same seed and parameters no longer give the same planet as 3.1.0**: relief, climate, hydrology, resources, region maps and the final map all changed on purpose.  Regenerate existing planets to benefit from the new model. The add-on public API stays at version 2 and is only extended (nothing is removed from `PlanetGeneratorService`, `PlanetGenerationTemplate`, `PlanetGenerationSpec`, `PlanetGenerationJob` or `PlanetGenerationResult`).
