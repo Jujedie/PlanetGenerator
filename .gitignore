@@ -13,3 +13,9 @@ data/img/temp/
 /m8_regression_report.json
 /release_candidate_report.json
 /test_report.json
+
+# Extension native compilée (native/SConstruct) : jamais versionnée
+/addons/planet_generator/bin/
+/native/**/*.os
+/native/**/*.o
+/native/.sconsign*.dblite

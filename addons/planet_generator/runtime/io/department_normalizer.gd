@@ -22,6 +22,9 @@ static func build_surface_mask(
 ) -> Dictionary:
 	# Build the authoritative administrative mask and count active cells in one
 	# pass. This avoids a second full-map count in both land and maritime phases.
+	var native := PGNative.admin()
+	if native != null:
+		return native.build_surface_mask(water_data, w, h, select_water)
 	var pixel_count := w * h
 	var result := PackedByteArray()
 	if water_data.size() != pixel_count:
@@ -53,6 +56,15 @@ static func normalize(region_data: PackedByteArray,
 		discard_isolated_undersized: bool = false,
 		enforce_global_minimum: bool = false,
 		assume_complete_gpu_map: bool = false) -> Dictionary:
+	# Chemin natif (native/src/department_normalizer.cpp) : résultat identique à
+	# l'octet, hors durées timing_*.
+	var native := PGNative.admin()
+	if native != null:
+		return native.normalize(
+			region_data, land_mask, w, h, target_cells, minimum_ratio,
+			maximum_ratio, discard_isolated_undersized, enforce_global_minimum,
+			assume_complete_gpu_map
+		)
 	var pixel_count := w * h
 	if region_data.size() != pixel_count * 4 or land_mask.size() != pixel_count:
 		return {}
@@ -977,11 +989,14 @@ static func _select_merge_target(root: int, neighbors: Dictionary,
 		if not allow_overflow and combined > maximum_cells:
 			continue
 		var contact := int(neighbors[raw_candidate])
-		var vertical_span := maxi(max_ys[root], max_ys[candidate]) - mini(
-			min_ys[root], min_ys[candidate]
-		) + 1
+		# Étendue nord-sud physique, en côtés de cellule de 1 km² : sur la grille
+		# équivalente de Lambert, une ligne s'allonge vers les pôles.
+		var vertical_span := _row_span_cells(
+			mini(min_ys[root], min_ys[candidate]),
+			maxi(max_ys[root], max_ys[candidate]), w, h
+		)
 		var equivalent_diameter := maxf(2.0 * sqrt(float(combined) / PI), 1.0)
-		var shape_score := float(vertical_span) / equivalent_diameter
+		var shape_score := vertical_span / equivalent_diameter
 		shape_score += _centroid_distance(
 			root, candidate, areas, sum_ys, sum_cosines, sum_sines, w, h
 		) / maxf(sqrt(float(combined)), 1.0)
@@ -1005,6 +1020,9 @@ static func _select_merge_target(root: int, neighbors: Dictionary,
 	return best
 
 
+## Distance entre centroïdes, en côtés de cellule (une cellule = 1 km², donc
+## indépendante du rayon). Grille équivalente de Lambert de
+## PGPlanetGridContract : ligne 0 au nord, Y linéaire en sin(latitude).
 static func _centroid_distance(a: int, b: int,
 		areas: PackedInt32Array, sum_ys: PackedFloat64Array,
 		sum_cosines: PackedFloat64Array, sum_sines: PackedFloat64Array,
@@ -1013,12 +1031,31 @@ static func _centroid_distance(a: int, b: int,
 	var angle_b := atan2(sum_sines[b], sum_cosines[b])
 	var delta_angle := absf(angle_a - angle_b)
 	delta_angle = minf(delta_angle, TAU - delta_angle)
-	var dx := delta_angle * float(w) / TAU
 	var y_a := sum_ys[a] / float(maxi(areas[a], 1))
 	var y_b := sum_ys[b] / float(maxi(areas[b], 1))
-	var latitude := ((0.5 * (y_a + y_b) + 0.5) / float(maxi(h, 1)) - 0.5) * PI
-	dx *= maxf(cos(latitude), 0.05)
-	return Vector2(dx, y_a - y_b).length()
+	var latitude_a := _row_latitude(y_a, h)
+	var latitude_b := _row_latitude(y_b, h)
+	var dx := delta_angle * maxf(cos((latitude_a + latitude_b) * 0.5), 0.05)
+	var dy := latitude_a - latitude_b
+	var cell_angle := _cell_angle(w, h)
+	return Vector2(dx / cell_angle, dy / cell_angle).length()
+
+
+## Latitude (radians) du centre d'une ligne fractionnaire y.
+static func _row_latitude(y: float, h: int) -> float:
+	return asin(clampf(1.0 - 2.0 * (y + 0.5) / float(maxi(h, 1)), -1.0, 1.0))
+
+
+## Côté angulaire (radians) d'une cellule carrée de même aire qu'une cellule.
+static func _cell_angle(w: int, h: int) -> float:
+	return sqrt(4.0 * PI / float(maxi(w * h, 1)))
+
+
+## Étendue nord-sud des lignes min_y..max_y (bords inclus), en côtés de cellule.
+static func _row_span_cells(min_y: int, max_y: int, w: int, h: int) -> float:
+	var top := asin(clampf(1.0 - 2.0 * float(min_y) / float(maxi(h, 1)), -1.0, 1.0))
+	var bottom := asin(clampf(1.0 - 2.0 * float(max_y + 1) / float(maxi(h, 1)), -1.0, 1.0))
+	return (top - bottom) / _cell_angle(w, h)
 
 
 static func _merge_root(source: int, target: int,

@@ -1,0 +1,43 @@
+#!/usr/bin/env python
+# Compilation de l'extension native de Planet Generator.
+#
+#   cd native
+#   scons                                  # Linux x86_64, target=template_release
+#   scons platform=windows                 # Windows x86_64 (MSVC, ou MinGW avec use_mingw=yes)
+#
+# La bibliothèque et planet_generator_native.gdextension sont copiées dans
+# addons/planet_generator/bin/. Sans elles, l'add-on reste en GDScript.
+import os
+
+if "target" not in ARGUMENTS:
+    ARGUMENTS["target"] = "template_release"
+
+godot_cpp = ARGUMENTS.get("godot_cpp", os.environ.get("GODOT_CPP_PATH", "godot-cpp"))
+if not os.path.isfile(os.path.join(godot_cpp, "SConstruct")):
+    raise SystemExit(
+        "godot-cpp introuvable dans '%s' : lancez `git submodule update --init native/godot-cpp`" % godot_cpp
+    )
+
+env = SConscript(os.path.join(godot_cpp, "SConstruct"), {"api_version": "4.5"})
+
+env.Append(CPPPATH=["src/"])
+if env.get("is_msvc", False):
+    # /fp:precise (défaut MSVC) interdit déjà les contractions en FMA.
+    env.Append(CXXFLAGS=["/fp:precise"])
+else:
+    # Pas de FMA implicite : les sommes doivent rester celles du GDScript.
+    env.Append(CCFLAGS=["-ffp-contract=off"])
+
+sources = Glob("src/*.cpp")
+out_dir = os.path.join("..", "addons", "planet_generator", "bin")
+platform = env["platform"]
+arch = env["arch"]
+prefix = "" if platform == "windows" else "lib"
+library_path = os.path.join(out_dir, "%spgnative.%s.%s%s" % (prefix, platform, arch, env["SHLIBSUFFIX"]))
+library = env.SharedLibrary(library_path, source=sources, SHLIBPREFIX="")
+manifest = env.InstallAs(
+    os.path.join(out_dir, "planet_generator_native.gdextension"), "planet_generator_native.gdextension"
+)
+
+env.NoCache(library)
+Default(library, manifest)

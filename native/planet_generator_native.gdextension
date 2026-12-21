@@ -1,0 +1,12 @@
+; Copié par `scons` dans addons/planet_generator/bin/ avec la bibliothèque.
+; Absent (bibliothèque non compilée) : le générateur reste en GDScript.
+[configuration]
+
+entry_symbol = "pg_native_library_init"
+compatibility_minimum = "4.5"
+reloadable = false
+
+[libraries]
+
+linux.x86_64 = "res://addons/planet_generator/bin/libpgnative.linux.x86_64.so"
+windows.x86_64 = "res://addons/planet_generator/bin/pgnative.windows.x86_64.dll"
