@@ -29,7 +29,7 @@ layout(set = 0, binding = 6, std430) buffer Histogram {
     uint bins[];
 } histogram;
 
-layout(set = 1, binding = 0, std140) uniform Params {
+layout(push_constant, std430) uniform Params {
     uint sample_w; uint sample_h; uint fine_w; uint fine_h;
     int origin_x; int origin_y; uint macro_w; uint macro_h;
     uint factor; uint seed; uint mode; uint hist_bins;

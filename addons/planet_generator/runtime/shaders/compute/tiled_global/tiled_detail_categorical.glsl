@@ -33,7 +33,7 @@ layout(set = 0, binding = 12, r32ui) uniform writeonly uimage2D out_plate;
 layout(set = 0, binding = 13, rgba8ui) uniform writeonly uimage2D out_resources;
 layout(set = 0, binding = 14, rgba8) uniform writeonly image2D out_color;
 
-layout(set = 1, binding = 0, std140) uniform Params {
+layout(push_constant, std430) uniform Params {
     uint sample_w; uint sample_h; uint fine_w; uint fine_h;
     int origin_x; int origin_y; uint macro_w; uint macro_h;
     uint factor; uint seed; uint core_w; uint core_h;

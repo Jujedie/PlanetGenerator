@@ -1,0 +1,116 @@
+name: Performance
+
+# Référence de performance suivie (lot L14) : génère une planète terrestre en
+# 752×376, 2048×1024 et 4096×2048 sous Vulkan logiciel (Mesa lavapipe) et
+# compare le rapport à tools/perf/perf_baseline.json.
+#
+# - mesures structurelles (compute lists, synchronisations, lectures) : toute
+#   augmentation fait échouer le job ;
+# - temps : échec au-delà de 2,5 × la référence (bruit des runners partagés).
+#
+# Le rapport JSON est publié comme artefact et le tableau comparatif dans le
+# résumé du job. Pour réinitialiser la référence après une amélioration
+# vérifiée : python3 tools/perf/check_perf.py perf_report.json --update
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "addons/planet_generator/runtime/**"
+      - "tools/perf/**"
+      - ".github/workflows/perf.yml"
+  pull_request:
+    paths:
+      - "addons/planet_generator/runtime/**"
+      - "tools/perf/**"
+      - ".github/workflows/perf.yml"
+  workflow_dispatch:
+    inputs:
+      sizes:
+        description: "Tailles à mesurer (LxH séparées par des virgules)"
+        default: "752x376,2048x1024,4096x2048"
+
+concurrency:
+  group: perf-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GODOT_VERSION: "4.7"
+  GODOT_RELEASE: "4.7-stable"
+
+jobs:
+  perf:
+    name: Performance (Vulkan logiciel)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - name: Paquets système (Mesa lavapipe, Xvfb)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends mesa-vulkan-drivers xvfb xauth unzip
+
+      - name: Cache Godot
+        id: cache-godot
+        uses: actions/cache@v4
+        with:
+          path: ~/godot
+          key: godot-${{ env.GODOT_RELEASE }}-linux-x86_64
+
+      - name: Télécharger Godot
+        if: steps.cache-godot.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/godot
+          curl -fsSL --retry 4 -o /tmp/godot.zip \
+            "https://github.com/godotengine/godot/releases/download/${GODOT_RELEASE}/Godot_v${GODOT_RELEASE}_linux.x86_64.zip"
+          unzip -q /tmp/godot.zip -d ~/godot
+          chmod +x ~/godot/Godot_v${GODOT_RELEASE}_linux.x86_64
+
+      - name: Variables
+        run: echo "GODOT_BIN=$HOME/godot/Godot_v${GODOT_RELEASE}_linux.x86_64" >> "$GITHUB_ENV"
+
+      # Sans l'extension native, l'érosion et la hydrologie tournent en
+      # GDScript et masquent les phases GPU : on mesure le chemin de production.
+      - name: Cache SCons (godot-cpp)
+        uses: actions/cache@v4
+        with:
+          path: ~/.scons_cache
+          key: scons-linux-${{ hashFiles('.gitmodules', 'native/SConstruct', 'native/src/**') }}
+          restore-keys: scons-linux-
+
+      - name: Compiler l'extension native (Linux x86_64)
+        run: |
+          python3 -m pip install --quiet scons
+          cd native
+          SCONS_CACHE="$HOME/.scons_cache" scons -j"$(nproc)" platform=linux arch=x86_64
+
+      - name: Import du projet (deux passes)
+        run: |
+          tools/ci/godot_xvfb.sh --audio-driver Dummy --path . --import > import_1.log 2>&1 || true
+          tools/ci/godot_xvfb.sh --audio-driver Dummy --path . --import > import_2.log 2>&1
+
+      - name: Banc de performance
+        env:
+          PG_PERF_OUTPUT: ${{ github.workspace }}/perf_report.json
+          PG_PERF_SIZES: ${{ github.event.inputs.sizes || (github.event_name == 'pull_request' && '752x376,2048x1024' || '752x376,2048x1024,4096x2048') }}
+          PG_PERF_RUNS: "1"
+        run: tools/ci/godot_xvfb.sh --audio-driver Dummy --path . res://tools/perf/perf_bench.tscn
+
+      - name: Comparer à la référence
+        run: |
+          python3 tools/perf/check_perf.py perf_report.json --markdown perf_summary.md | tee perf_check.log
+          cat perf_summary.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Rapport
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: perf-report
+          path: |
+            perf_report.json
+            perf_summary.md
+            perf_check.log
+          if-no-files-found: ignore

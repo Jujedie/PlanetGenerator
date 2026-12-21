@@ -44,29 +44,22 @@ func _dispatch_ice_caps(w: int, h: int, groups_x: int, groups_y: int, seed_val: 
 		push_warning("[Orchestrator] ⚠️ ice_caps shader non disponible")
 		return
 	
-	# Création lazy de l'uniform set (water_colored doit exister)
-	if not ctx.gpu.uniform_sets.has("ice_caps_textures") or not ctx.gpu.uniform_sets["ice_caps_textures"].is_valid():
-		if not ctx.gpu.textures.has("water_colored") or not ctx.gpu.textures["water_colored"].is_valid():
-			push_error("[Orchestrator] ❌ water_colored texture indisponible pour ice_caps")
-			return
-		print("  • Création lazy uniform set: ice_caps")
-		var uniforms_ice = [
-			ctx.gpu.create_texture_uniform(0, ctx.gpu.textures["geo"]),
-			ctx.gpu.create_texture_uniform(1, ctx.gpu.textures["climate"]),
-			ctx.gpu.create_texture_uniform(2, ctx.gpu.textures["ice_caps"]),
-			ctx.gpu.create_texture_uniform(3, ctx.gpu.textures["water_colored"]),
-		]
-		ctx.gpu.uniform_sets["ice_caps_textures"] = ctx.rd.uniform_set_create(uniforms_ice, ctx.gpu.shaders["ice_caps"], 0)
-		if not ctx.gpu.uniform_sets["ice_caps_textures"].is_valid():
-			push_error("[Orchestrator] ❌ Failed to create ice_caps textures uniform set")
-			return
-		print("    ✅ ice_caps textures uniform set créé")
+	# Uniform set créé à la demande (water_colored n'existe qu'après la phase eau).
+	if not ctx.gpu.textures.has("water_colored") or not ctx.gpu.textures["water_colored"].is_valid():
+		push_error("[Orchestrator] ❌ water_colored texture indisponible pour ice_caps")
+		return
+	var texture_set := ctx.gpu.get_image_set("ice_caps_textures", "ice_caps", {
+		0: "geo", 1: "climate", 2: "ice_caps", 3: "water_colored",
+	})
+	if not texture_set.is_valid():
+		push_error("[Orchestrator] ❌ Failed to create ice_caps textures uniform set")
+		return
 	
 	print("  • Banquise (probabilité: ", ice_probability, ")")
 	
 	# Bloc push_constant (32 octets) : seed, width, height, ice_probability,
 	# atmosphere_type, sea_level, planet_radius_km, padding.
-	ctx.gpu.dispatch("ice_caps", ctx.gpu.uniform_sets["ice_caps_textures"],
+	ctx.gpu.dispatch("ice_caps", texture_set,
 		PGGPUContext.pack_push_constants([
 			seed_val, w, h, ice_probability, atmosphere_type, sea_level,
 			planet_radius_km, 0,

@@ -1668,36 +1668,46 @@ func get_or_create_uniform_set(key: String, shader_name: String,
 	return created
 
 
-## Uniform set d'images mis en cache pour la durée du contexte.
-## `bindings` associe un numéro de binding à un nom de texture (clé de
-## `textures`) ou à un RID. Le set est recréé si l'une des textures a changé
-## de RID depuis la création (échange ping-pong, texture recréée), ce qui évite
-## de réutiliser un set périmé sans rien libérer à chaque dispatch.
-func get_image_set(key: String, shader_name: String, bindings: Dictionary,
+## Uniform set mis en cache pour la durée du contexte, recréé si l'une des
+## ressources liées a changé de RID depuis la création (échange ping-pong,
+## texture ou buffer recréé). Évite de recréer un set à chaque dispatch sans
+## jamais réutiliser un set périmé.
+func get_cached_set(key: String, shader_name: String, uniforms: Array[RDUniform],
 		set_index: int = 0) -> RID:
 	if not rd:
 		return RID()
+	var signature := PackedInt64Array()
+	for uniform in uniforms:
+		signature.append(uniform.binding)
+		for bound_rid in uniform.get_ids():
+			if not bound_rid.is_valid():
+				PGLog.error("Uniform set '%s' : ressource invalide (binding %d)" % [key, uniform.binding], LOG_TAG)
+				return RID()
+			signature.append(bound_rid.get_id())
+	if _set_signatures.get(key, PackedInt64Array()) != signature:
+		_forget_cached_set(key)
+	var created := get_or_create_uniform_set(key, shader_name, uniforms, set_index)
+	if created.is_valid():
+		_set_signatures[key] = signature
+	return created
+
+
+## Uniform set d'images mis en cache (voir get_cached_set()). `bindings`
+## associe un numéro de binding à un nom de texture (clé de `textures`) ou à
+## un RID.
+func get_image_set(key: String, shader_name: String, bindings: Dictionary,
+		set_index: int = 0) -> RID:
 	var binding_ids: Array = bindings.keys()
 	binding_ids.sort()
-	var rids: Array[RID] = []
-	var signature := PackedInt64Array()
+	var uniforms: Array[RDUniform] = []
 	for binding_id in binding_ids:
 		var entry: Variant = bindings[binding_id]
 		var texture_rid: RID = textures.get(entry, RID()) if entry is String or entry is StringName else entry
 		if not texture_rid.is_valid():
 			PGLog.error("Uniform set '%s' : texture '%s' indisponible" % [key, str(entry)], LOG_TAG)
 			return RID()
-		rids.append(texture_rid)
-		signature.append(texture_rid.get_id())
-	if _set_signatures.get(key, PackedInt64Array()) != signature:
-		_forget_cached_set(key)
-	var uniforms: Array[RDUniform] = []
-	for index in range(binding_ids.size()):
-		uniforms.append(image_uniform(int(binding_ids[index]), rids[index]))
-	var created := get_or_create_uniform_set(key, shader_name, uniforms, set_index)
-	if created.is_valid():
-		_set_signatures[key] = signature
-	return created
+		uniforms.append(image_uniform(int(binding_id), texture_rid))
+	return get_cached_set(key, shader_name, uniforms, set_index)
 
 
 ## Oublie (et libère) un uniform set mis en cache.
@@ -1717,14 +1727,8 @@ func get_storage_set(key: String, shader_name: String, buffer_rid: RID,
 		set_index: int = 0, binding: int = 0) -> RID:
 	if not rd or not buffer_rid.is_valid():
 		return RID()
-	var signature := PackedInt64Array([buffer_rid.get_id()])
-	if _set_signatures.get(key, PackedInt64Array()) != signature:
-		_forget_cached_set(key)
 	var uniforms: Array[RDUniform] = [storage_buffer_uniform(binding, buffer_rid)]
-	var created := get_or_create_uniform_set(key, shader_name, uniforms, set_index)
-	if created.is_valid():
-		_set_signatures[key] = signature
-	return created
+	return get_cached_set(key, shader_name, uniforms, set_index)
 
 
 ## Ouvre une compute list réutilisable pour plusieurs dispatchs.

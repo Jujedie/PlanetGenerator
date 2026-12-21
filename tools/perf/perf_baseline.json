@@ -1,0 +1,71 @@
+{
+  "adapter": "llvmpipe (LLVM 20.1.2, 256 bits)",
+  "environment": "conteneur de r\u00e9f\u00e9rence : 4 c\u0153urs, Mesa lavapipe (Vulkan logiciel), extension native, Godot 4.7",
+  "godot": "4.7-stable (official)",
+  "schema": 1,
+  "sizes": {
+    "2048x1024": {
+      "gpu_phase_ms": {
+        "base_elevation": 4307.3,
+        "biomes": 1516.9,
+        "cratering": 0.0,
+        "crust_age": 4021.0,
+        "erosion": 8.4,
+        "final_climate": 4280.8,
+        "final_map": 907.1,
+        "ice_caps": 715.1,
+        "land_regions": 6424.7,
+        "ocean_regions": 22069.2,
+        "resources": 2187.6,
+        "water": 135.9
+      },
+      "gpu_total_ms": 46574.0,
+      "queued_compute_lists": 43,
+      "readback_count": 27,
+      "simulation_ms": 49803.7,
+      "sync_count": 24
+    },
+    "4096x2048": {
+      "gpu_phase_ms": {
+        "base_elevation": 18195.8,
+        "biomes": 6016.9,
+        "cratering": 0.0,
+        "crust_age": 17861.9,
+        "erosion": 0.0,
+        "final_climate": 14277.7,
+        "final_map": 3423.7,
+        "ice_caps": 2780.1,
+        "land_regions": 23408.6,
+        "ocean_regions": 83456.9,
+        "resources": 8674.3,
+        "water": 422.0
+      },
+      "gpu_total_ms": 178517.8,
+      "queued_compute_lists": 43,
+      "readback_count": 27,
+      "simulation_ms": 193449.1,
+      "sync_count": 24
+    },
+    "752x376": {
+      "gpu_phase_ms": {
+        "base_elevation": 561.2,
+        "biomes": 208.6,
+        "cratering": 0.0,
+        "crust_age": 396.4,
+        "erosion": 1.5,
+        "final_climate": 1593.8,
+        "final_map": 128.4,
+        "ice_caps": 78.4,
+        "land_regions": 593.7,
+        "ocean_regions": 1132.8,
+        "resources": 311.1,
+        "water": 15.3
+      },
+      "gpu_total_ms": 5021.2,
+      "queued_compute_lists": 35,
+      "readback_count": 19,
+      "simulation_ms": 5438.5,
+      "sync_count": 16
+    }
+  }
+}

@@ -316,94 +316,22 @@ func _init_uniform_sets():
 	
 	print("  ✅ Toutes les textures sont valides")
 	
-	# === BASE ELEVATION SHADER (Topographie Step 0) ===
-	if gpu.shaders.has("base_elevation") and gpu.shaders["base_elevation"].is_valid():
-		print("  • Création uniform set: base_elevation")
-		
-		# Set 0 : Textures (geo_texture + plates_texture en écriture)
-		var uniforms_set0 = [
-			gpu.create_texture_uniform(0, gpu.textures["geo"]),
-			gpu.create_texture_uniform(1, gpu.textures["plates"]),
-		]
-		
-		gpu.uniform_sets["base_elevation_textures"] = rd.uniform_set_create(uniforms_set0, gpu.shaders["base_elevation"], 0)
-		if not gpu.uniform_sets["base_elevation_textures"].is_valid():
-			push_error("[Orchestrator] ❌ Failed to create base_elevation textures uniform set")
-		else:
-			print("    ✅ base_elevation textures uniform set créé (geo + plates)")
-	else:
-		push_warning("[Orchestrator] ⚠️ base_elevation shader invalide, uniform set ignoré")
-	
-	# === CRUST AGE JFA SHADER ===
-	if gpu.shaders.has("crust_age_jfa") and gpu.shaders["crust_age_jfa"].is_valid():
-		print("  • Création uniform set: crust_age_jfa")
-		
-		# Set 0 A->B : plates + geo en lecture, crust_age -> crust_age_temp
-		var uniforms_jfa_ab = [
-			gpu.create_texture_uniform(0, gpu.textures["plates"]),
-			gpu.create_texture_uniform(1, gpu.textures["crust_age"]),
-			gpu.create_texture_uniform(2, gpu.textures["crust_age_temp"]),
-			gpu.create_texture_uniform(3, gpu.textures["geo"]),
-		]
-		
-		gpu.uniform_sets["crust_age_jfa_textures"] = rd.uniform_set_create(uniforms_jfa_ab, gpu.shaders["crust_age_jfa"], 0)
-		if not gpu.uniform_sets["crust_age_jfa_textures"].is_valid():
-			push_error("[Orchestrator] ❌ Failed to create crust_age_jfa A->B uniform set")
-		else:
-			print("    ✅ crust_age_jfa A->B uniform set créé")
-
-		# Set 0 B->A : crust_age_temp -> crust_age. La passe d'initialisation
-		# utilise également ce set car elle ignore l'entrée et initialise A.
-		var uniforms_jfa_ba = [
-			gpu.create_texture_uniform(0, gpu.textures["plates"]),
-			gpu.create_texture_uniform(1, gpu.textures["crust_age_temp"]),
-			gpu.create_texture_uniform(2, gpu.textures["crust_age"]),
-			gpu.create_texture_uniform(3, gpu.textures["geo"]),
-		]
-
-		gpu.uniform_sets["crust_age_jfa_textures_swap"] = rd.uniform_set_create(uniforms_jfa_ba, gpu.shaders["crust_age_jfa"], 0)
-		if not gpu.uniform_sets["crust_age_jfa_textures_swap"].is_valid():
-			push_error("[Orchestrator] ❌ Failed to create crust_age_jfa B->A uniform set")
-		else:
-			print("    ✅ crust_age_jfa B->A uniform set créé")
-	else:
-		push_warning("[Orchestrator] ⚠️ crust_age_jfa shader invalide, uniform set ignoré")
-	
-	# === CRUST AGE FINALIZE SHADER ===
-	if gpu.shaders.has("crust_age_finalize") and gpu.shaders["crust_age_finalize"].is_valid():
-		print("  • Création uniform set: crust_age_finalize")
-		
-		# Set 0 : Textures (plates, crust_age, geo)
-		var uniforms_finalize = [
-			gpu.create_texture_uniform(0, gpu.textures["plates"]),
-			gpu.create_texture_uniform(1, gpu.textures["crust_age"]),
-			gpu.create_texture_uniform(2, gpu.textures["geo"]),
-		]
-		
-		gpu.uniform_sets["crust_age_finalize_textures"] = rd.uniform_set_create(uniforms_finalize, gpu.shaders["crust_age_finalize"], 0)
-		if not gpu.uniform_sets["crust_age_finalize_textures"].is_valid():
-			push_error("[Orchestrator] ❌ Failed to create crust_age_finalize textures uniform set")
-		else:
-			print("    ✅ crust_age_finalize textures uniform set créé")
-	else:
-		push_warning("[Orchestrator] ⚠️ crust_age_finalize shader invalide, uniform set ignoré")
-	
-	# === CRATERING SHADER (planètes sans atmosphère) ===
-	if gpu.shaders.has("cratering") and gpu.shaders["cratering"].is_valid():
-		print("  • Création uniform set: cratering")
-		
-		# Set 0 : Textures (geo en lecture/écriture)
-		var uniforms_cratering = [
-			gpu.create_texture_uniform(0, gpu.textures["geo"]),
-		]
-		
-		gpu.uniform_sets["cratering_textures"] = rd.uniform_set_create(uniforms_cratering, gpu.shaders["cratering"], 0)
-		if not gpu.uniform_sets["cratering_textures"].is_valid():
-			push_error("[Orchestrator] ❌ Failed to create cratering textures uniform set")
-		else:
-			print("    ✅ cratering textures uniform set créé")
-	else:
-		push_warning("[Orchestrator] ⚠️ cratering shader invalide, uniform set ignoré")
+	# Uniform sets de textures : créés une fois par génération, en cache dans le
+	# contexte (get_image_set), jamais recréés par dispatch. Les phases les
+	# retrouvent par leur clé dans `gpu.uniform_sets`.
+	_cache_image_set("base_elevation_textures", "base_elevation",
+		{0: "geo", 1: "plates"})
+	# crust_age_jfa A->B : plates + geo en lecture, crust_age -> crust_age_temp.
+	_cache_image_set("crust_age_jfa_textures", "crust_age_jfa",
+		{0: "plates", 1: "crust_age", 2: "crust_age_temp", 3: "geo"})
+	# B->A : crust_age_temp -> crust_age. La passe d'initialisation utilise
+	# également ce set car elle ignore l'entrée et initialise A.
+	_cache_image_set("crust_age_jfa_textures_swap", "crust_age_jfa",
+		{0: "plates", 1: "crust_age_temp", 2: "crust_age", 3: "geo"})
+	_cache_image_set("crust_age_finalize_textures", "crust_age_finalize",
+		{0: "plates", 1: "crust_age", 2: "geo"})
+	# Cratères (planètes sans atmosphère) : geo en lecture/écriture.
+	_cache_image_set("cratering_textures", "cratering", {0: "geo"})
 	
 	# Textures hydrologiques (river_flux) : la boucle d'érosion hydraulique a été
 	# retirée (lot L3), mais river_flux reste la sortie du solveur Priority-Flood.
@@ -413,60 +341,15 @@ func _init_uniform_sets():
 	# Initialiser les textures climat avant de créer les uniform sets
 	gpu.initialize_climate_textures()
 	
-	# === TEMPERATURE SHADER ===
-	if gpu.shaders.has("temperature") and gpu.shaders["temperature"].is_valid():
-		print("  • Création uniform set: temperature")
-		
-		# Set 0 : Textures (geo en lecture, climate en écriture, temperature_colored en écriture)
-		var uniforms_temperature = [
-			gpu.create_texture_uniform(0, gpu.textures["geo"]),
-			gpu.create_texture_uniform(1, gpu.textures["climate"]),
-			gpu.create_texture_uniform(2, gpu.textures["temperature_colored"]),
-		]
-		
-		gpu.uniform_sets["temperature_textures"] = rd.uniform_set_create(uniforms_temperature, gpu.shaders["temperature"], 0)
-		if not gpu.uniform_sets["temperature_textures"].is_valid():
-			push_error("[Orchestrator] ❌ Failed to create temperature textures uniform set")
-		else:
-			print("    ✅ temperature textures uniform set créé")
-	else:
-		push_warning("[Orchestrator] ⚠️ temperature shader invalide, uniform set ignoré")
-	
-	# === PRECIPITATION SHADER ===
-	if gpu.shaders.has("precipitation") and gpu.shaders["precipitation"].is_valid():
-		print("  • Création uniform set: precipitation")
-		
-		# Set 0 : Textures (climate en lecture/écriture, precipitation_colored en écriture, geo en lecture pour effet orographique)
-		var uniforms_precipitation = [
-			gpu.create_texture_uniform(0, gpu.textures["climate"]),
-			gpu.create_texture_uniform(1, gpu.textures["precipitation_colored"]),
-			gpu.create_texture_uniform(2, gpu.textures["geo"]),  # Ajouté pour effet orographique
-		]
-		
-		gpu.uniform_sets["precipitation_textures"] = rd.uniform_set_create(uniforms_precipitation, gpu.shaders["precipitation"], 0)
-		if not gpu.uniform_sets["precipitation_textures"].is_valid():
-			push_error("[Orchestrator] ❌ Failed to create precipitation textures uniform set")
-		else:
-			print("    ✅ precipitation textures uniform set créé")
-	else:
-		push_warning("[Orchestrator] ⚠️ precipitation shader invalide, uniform set ignoré")
-	
-	# === CLOUDS SHADER ===
-	if gpu.shaders.has("clouds") and gpu.shaders["clouds"].is_valid():
-		print("  • Création uniform set: clouds")
-		
-		# Set 0 : Texture clouds en écriture
-		var uniforms_clouds = [
-			gpu.create_texture_uniform(0, gpu.textures["clouds"]),
-		]
-		
-		gpu.uniform_sets["clouds_textures"] = rd.uniform_set_create(uniforms_clouds, gpu.shaders["clouds"], 0)
-		if not gpu.uniform_sets["clouds_textures"].is_valid():
-			push_error("[Orchestrator] ❌ Failed to create clouds textures uniform set")
-		else:
-			print("    ✅ clouds textures uniform set créé")
-	else:
-		push_warning("[Orchestrator] ⚠️ clouds shader invalide, uniform set ignoré")
+	# Température : geo en lecture, climat et carte colorée en écriture.
+	_cache_image_set("temperature_textures", "temperature",
+		{0: "geo", 1: "climate", 2: "temperature_colored"})
+	# Précipitations : climat en lecture/écriture, carte colorée en écriture,
+	# geo en lecture (effet orographique).
+	_cache_image_set("precipitation_textures", "precipitation",
+		{0: "climate", 1: "precipitation_colored", 2: "geo"})
+	# Nuages : texture en écriture.
+	_cache_image_set("clouds_textures", "clouds", {0: "clouds"})
 	
 	# === ICE CAPS SHADER ===
 	# NOTE: L'uniform set ice_caps est créé de façon lazy dans _dispatch_ice_caps()
@@ -962,3 +845,14 @@ func compute_gravity(radius: float, density: float) -> float:
 	var radius_m = max(radius, 0.0) * 1000.0
 	var density_kg_m3 = max(density, 0.0) * 1000.0
 	return (4.0 / 3.0) * PI * G * density_kg_m3 * radius_m
+
+
+## Crée (ou retrouve) un uniform set de textures en cache et l'enregistre dans
+## `gpu.uniform_sets` sous `key`. Un shader invalide ou indisponible est
+## ignoré : la phase concernée détecte l'absence du set et se désactive.
+func _cache_image_set(key: String, shader_name: String, bindings: Dictionary) -> void:
+	if not gpu.shaders.has(shader_name) or not gpu.shaders[shader_name].is_valid():
+		push_warning("[Orchestrator] ⚠️ %s shader invalide, uniform set ignoré" % shader_name)
+		return
+	if not gpu.get_image_set(key, shader_name, bindings).is_valid():
+		push_error("[Orchestrator] ❌ Échec de création de l'uniform set %s" % key)
