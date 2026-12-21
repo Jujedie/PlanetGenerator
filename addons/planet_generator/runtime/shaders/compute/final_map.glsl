@@ -733,9 +733,9 @@ vec3 terranWaterHypsometry(float depth, vec3 source_water) {
     // plaines noyées. Le turquoise ne subsiste plus que sur quelques mètres
     // d'eau (liseré côtier) ; ensuite chaque palier fond dans le suivant par
     // des rampes qui se recouvrent, sans bord visible entre plateau et talus.
-    const vec3 COAST = vec3(0.078, 0.178, 0.236);
-    const vec3 SHALLOW = vec3(0.060, 0.140, 0.208);
-    const vec3 SHELF = vec3(0.042, 0.106, 0.180);
+    const vec3 COAST = vec3(0.075, 0.190, 0.250);
+    const vec3 SHALLOW = vec3(0.056, 0.150, 0.222);
+    const vec3 SHELF = vec3(0.040, 0.112, 0.200);
     const vec3 SLOPE = vec3(0.026, 0.084, 0.192);
     const vec3 MID = vec3(0.020, 0.064, 0.168);
     const vec3 DEEP = vec3(0.012, 0.040, 0.125);
@@ -981,6 +981,29 @@ float bathymetricReliefScale(float depth_m) {
     return mix(1.6, 0.55, smoothstep(60.0, 3500.0, depth_m));
 }
 
+// Profondeur de la mer lissée pour la seule teinte : la couleur de l'eau
+// suit la profondeur moyenne sur quelques kilomètres, pas la valeur exacte de la
+// cellule. Sans cela, les ruptures du fond (plateau, talus, cuvettes) se
+// voyaient comme des bords nets et des taches claires sur fond sombre. La terre
+// voisine compte pour 0 m (la teinte s'éclaircit naturellement près du rivage).
+// La donnée de hauteur n'est pas modifiée.
+float smoothedSeaDepth(ivec2 pos, int w, int h, float center_depth) {
+    float sum = center_depth * 2.0;
+    float weight = 2.0;
+    for (int dy = -1; dy <= 1; ++dy) {
+        for (int dx = -1; dx <= 1; ++dx) {
+            if (dx == 0 && dy == 0) {
+                continue;
+            }
+            float d = 1.0 / float(dx * dx + dy * dy);
+            sum += max(params.sea_level - elevationAt(pos + ivec2(dx, dy) * 2, w, h), 0.0) * d;
+            sum += max(params.sea_level - elevationAt(pos + ivec2(dx, dy) * 4, w, h), 0.0) * d * 0.6;
+            weight += d * 1.6;
+        }
+    }
+    return sum / weight;
+}
+
 bool isWaterAt(ivec2 p, int w, int h) {
     return imageLoad(water_colored, wrappedPosition(p, w, h)).a > 0.0;
 }
@@ -1109,6 +1132,8 @@ void main() {
         float water_depth = max(-relative_height, 0.0);
         if (is_fresh_lake) {
             water_depth = max(water_depth, FRESHWATER_DISPLAY_DEPTH_M);
+        } else if (params.atmosphere_type == 0u) {
+            water_depth = smoothedSeaDepth(pos, w, h, water_depth);
         }
         color = planetaryWaterSurface(
             water_depth,
