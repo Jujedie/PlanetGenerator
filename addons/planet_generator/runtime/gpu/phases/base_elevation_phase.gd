@@ -189,7 +189,7 @@ func run(params: Dictionary, w: int, h: int) -> void:
 ## détail fractal de la côte) ; 0 génère le relief.
 func _dispatch_base_elevation(v: Dictionary, thresholds: Vector3, pass_mode: float,
 		histogram_set: RID, groups_x: int, groups_y: int) -> bool:
-	# Structure alignée std140 (80 bytes) :
+	# Bloc push_constant (80 octets) :
 	# - uint seed, width, height ; float elevation_modifier
 	# - float sea_level, cylinder_radius, ocean_threshold, pass_mode
 	# - float planet_radius_km ; uint active_plate_count
@@ -218,34 +218,11 @@ func _dispatch_base_elevation(v: Dictionary, thresholds: Vector3, pass_mode: flo
 	buffer_bytes.encode_float(64, float(v["tectonic_rate"]))
 	buffer_bytes.encode_float(68, float(v.get("coarse_threshold", NOISE_HISTOGRAM_MIN - 1.0)))
 	
-	var param_buffer = ctx.rd.uniform_buffer_create(buffer_bytes.size(), buffer_bytes)
-	if not param_buffer.is_valid():
-		push_error("[Orchestrator] ❌ Failed to create base_elevation param buffer")
-		return false
-	
-	var param_uniform = RDUniform.new()
-	param_uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_UNIFORM_BUFFER
-	param_uniform.binding = 0
-	param_uniform.add_id(param_buffer)
-	
-	var param_set = ctx.rd.uniform_set_create([param_uniform], ctx.gpu.shaders["base_elevation"], 1)
-	if not param_set.is_valid():
-		push_error("[Orchestrator] ❌ Failed to create base_elevation param set")
-		ctx.gpu.release_rid(param_buffer)
-		return false
-	
-	var compute_list = ctx.rd.compute_list_begin()
-	ctx.rd.compute_list_bind_compute_pipeline(compute_list, ctx.gpu.pipelines["base_elevation"])
-	ctx.rd.compute_list_bind_uniform_set(compute_list, ctx.gpu.uniform_sets["base_elevation_textures"], 0)
-	ctx.rd.compute_list_bind_uniform_set(compute_list, param_set, 1)
-	ctx.rd.compute_list_bind_uniform_set(compute_list, histogram_set, 2)
-	ctx.rd.compute_list_dispatch(compute_list, groups_x, groups_y, 1)
-	ctx.rd.compute_list_end()
-	ctx.gpu.submit_gpu_work()
-	
-	ctx.gpu.release_rid(param_set)
-	ctx.gpu.release_rid(param_buffer)
-	return true
+	# Bloc push_constant (80 octets, déjà aligné) : plus aucun buffer ni
+	# uniform set de paramètres n'est créé à chaque dispatch.
+	return ctx.gpu.dispatch("base_elevation",
+		[ctx.gpu.uniform_sets["base_elevation_textures"], RID(), histogram_set],
+		buffer_bytes, Vector3i(groups_x, groups_y, 1))
 
 
 ## Mesure l'histogramme des altitudes puis remappe le relief (fonction
@@ -299,13 +276,7 @@ func _dispatch_adjust(uniform_set: RID, mode: int, shift: float, sea_level: floa
 	push.encode_float(28, sea_level)
 	push.encode_float(32, threshold)
 	push.encode_float(36, blend_depth)
-	var compute_list := ctx.rd.compute_list_begin()
-	ctx.rd.compute_list_bind_compute_pipeline(compute_list, ctx.gpu.pipelines[_ADJUST_SHADER_NAME])
-	ctx.rd.compute_list_bind_uniform_set(compute_list, uniform_set, 0)
-	ctx.rd.compute_list_set_push_constant(compute_list, push, push.size())
-	ctx.rd.compute_list_dispatch(compute_list, groups_x, groups_y, 1)
-	ctx.rd.compute_list_end()
-	ctx.gpu.submit_gpu_work()
+	ctx.gpu.dispatch(_ADJUST_SHADER_NAME, uniform_set, push, Vector3i(groups_x, groups_y, 1))
 
 
 ## Valeur t telle que `count` éléments de l'histogramme soient strictement

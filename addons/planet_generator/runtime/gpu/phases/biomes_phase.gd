@@ -67,8 +67,11 @@ func run(params: Dictionary, w: int, h: int) -> void:
 	
 	# === PASSE 1 : CLASSIFICATION INITIALE ===
 	print("  • Classification des biomes...")
-	_dispatch_biome_classify(
-		w, h, groups_x, groups_y, seed_val, atmosphere_type, sea_level,
+	# Classification puis lissage dans une seule compute list : une barrière
+	# sépare chaque passe, qui lit le résultat de la précédente.
+	var batch := ctx.gpu.begin_compute()
+	_queue_biome_classify(
+		batch, w, h, groups_x, groups_y, seed_val, atmosphere_type, sea_level,
 		cylinder_radius, flux_humidity_boost, river_affluent_threshold, biomes_ssbo,
 		float(params.get("planet_radius", float(w) / 5.0133)),
 		minf(float(params.get("river_riviere_threshold", 1.0e20)), 1.0e20),
@@ -81,10 +84,12 @@ func run(params: Dictionary, w: int, h: int) -> void:
 		var border_noise = 0.3  # Force du bruit aux frontières
 		
 		for pass_idx in range(2):
-			_dispatch_biome_smooth(w, h, groups_x, groups_y, seed_val, pass_idx, border_noise, biomes_ssbo,
+			batch.barrier()
+			_queue_biome_smooth(batch, w, h, groups_x, groups_y, seed_val, pass_idx, border_noise, biomes_ssbo,
 				float(params.get("global_cell_area_km2", 1.0)))
 	else:
 		push_warning("[Orchestrator] ⚠️ biome_smooth shader not ready, skipping smoothing")
+	batch.end()
 	
 	# Nettoyer le SSBO
 	ctx.gpu.release_rid(biomes_ssbo)
@@ -92,9 +97,13 @@ func run(params: Dictionary, w: int, h: int) -> void:
 	print("[Orchestrator] ✅ Phase 4.1 terminée")
 
 
-## Dispatch le shader de classification des biomes
-func _dispatch_biome_classify(w: int, h: int, groups_x: int, groups_y: int, 
-		seed_val: int, atmosphere_type: int, sea_level: float, 
+## Ajoute la classification des biomes à `batch`.
+## Bloc push_constant de biome_classify (48 octets) : width, height,
+## atmosphere_type, seed, sea_level, cylinder_radius, flux_humidity_boost,
+## river_affluent_threshold, radius_km, river_riviere_threshold,
+## river_fleuve_threshold, padding.
+func _queue_biome_classify(batch: PGGPUContext.PGComputeBatch, w: int, h: int, groups_x: int, groups_y: int,
+		seed_val: int, atmosphere_type: int, sea_level: float,
 		cylinder_radius: float, flux_humidity_boost: float,
 		river_affluent_threshold: float, biomes_ssbo: RID, radius_km: float = 150.0,
 		river_riviere_threshold: float = 1.0e20, river_fleuve_threshold: float = 1.0e20) -> void:
@@ -106,79 +115,29 @@ func _dispatch_biome_classify(w: int, h: int, groups_x: int, groups_y: int,
 			push_error("[Orchestrator] ❌ Missing texture for biome_classify: ", tex_id)
 			return
 	
-	# === SET 0 : TEXTURES ===
-	var tex_uniforms: Array[RDUniform] = []
-	
-	# Binding 0: geo_texture (readonly)
-	tex_uniforms.append(ctx.gpu.create_texture_uniform(0, ctx.gpu.textures["geo"]))
-	# Binding 1: climate_texture (readonly)
-	tex_uniforms.append(ctx.gpu.create_texture_uniform(1, ctx.gpu.textures["climate"]))
-	# Binding 2: water_mask (readonly)
-	tex_uniforms.append(ctx.gpu.create_texture_uniform(2, ctx.gpu.textures["water_mask"]))
-	# Binding 3: river_flux (readonly)
-	tex_uniforms.append(ctx.gpu.create_texture_uniform(3, ctx.gpu.textures["river_flux"]))
-	# Binding 4: biome_id (writeonly)
-	tex_uniforms.append(ctx.gpu.create_texture_uniform(4, ctx.gpu.textures["biome_id"]))
-	# Binding 5: biome_colored (writeonly)
-	tex_uniforms.append(ctx.gpu.create_texture_uniform(5, ctx.gpu.textures["biome_colored"]))
-	# Binding 6: climate_physics (lot L10 : P en mm/an, amplitude saisonnière).
+	# Binding 6 : climate_physics (lot L10 : P en mm/an, amplitude saisonnière).
 	# Repli sur climate si la phase atmosphère n'a pas produit les champs
 	# physiques (les contraintes saisonnières ne s'appliquent qu'aux planètes
 	# terrestres, qui les ont toujours).
 	var physics_tex: RID = ctx.gpu.textures.get("climate_physics", ctx.gpu.textures["climate"])
-	tex_uniforms.append(ctx.gpu.create_texture_uniform(6, physics_tex))
+	var tex_set := ctx.gpu.get_image_set("biome_classify_textures", "biome_classify", {
+		0: "geo", 1: "climate", 2: "water_mask", 3: "river_flux",
+		4: "biome_id", 5: "biome_colored", 6: physics_tex,
+	})
+	var ssbo_set := ctx.gpu.get_storage_set("biome_classify_biomes", "biome_classify", biomes_ssbo, 2)
 	
-	var tex_set = ctx.rd.uniform_set_create(tex_uniforms, ctx.gpu.shaders["biome_classify"], 0)
-	
-	# === SET 1 : PARAMÈTRES UBO (48 bytes aligné std140) ===
-	var buffer_bytes = PackedByteArray()
-	buffer_bytes.resize(48)
-	buffer_bytes.encode_float(32, radius_km)           # rayon physique (km)
-	buffer_bytes.encode_float(36, river_riviere_threshold)
-	buffer_bytes.encode_float(40, river_fleuve_threshold)
-	buffer_bytes.encode_u32(0, w)                       # width
-	buffer_bytes.encode_u32(4, h)                       # height
-	buffer_bytes.encode_u32(8, atmosphere_type)        # atmosphere_type
-	buffer_bytes.encode_u32(12, seed_val)              # seed
-	buffer_bytes.encode_float(16, sea_level)           # sea_level
-	buffer_bytes.encode_float(20, cylinder_radius)     # cylinder_radius
-	buffer_bytes.encode_float(24, flux_humidity_boost) # flux_humidity_boost
-	buffer_bytes.encode_float(28, river_affluent_threshold)
-	
-	var param_buffer = ctx.rd.uniform_buffer_create(buffer_bytes.size(), buffer_bytes)
-	var param_uniform = RDUniform.new()
-	param_uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_UNIFORM_BUFFER
-	param_uniform.binding = 0
-	param_uniform.add_id(param_buffer)
-	var param_set = ctx.rd.uniform_set_create([param_uniform], ctx.gpu.shaders["biome_classify"], 1)
-	
-	# === SET 2 : SSBO BIOMES ===
-	var ssbo_uniform = RDUniform.new()
-	ssbo_uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER
-	ssbo_uniform.binding = 0
-	ssbo_uniform.add_id(biomes_ssbo)
-	var ssbo_set = ctx.rd.uniform_set_create([ssbo_uniform], ctx.gpu.shaders["biome_classify"], 2)
-	
-	# === DISPATCH ===
-	var compute_list = ctx.rd.compute_list_begin()
-	ctx.rd.compute_list_bind_compute_pipeline(compute_list, ctx.gpu.pipelines["biome_classify"])
-	ctx.rd.compute_list_bind_uniform_set(compute_list, tex_set, 0)
-	ctx.rd.compute_list_bind_uniform_set(compute_list, param_set, 1)
-	ctx.rd.compute_list_bind_uniform_set(compute_list, ssbo_set, 2)
-	ctx.rd.compute_list_dispatch(compute_list, groups_x, groups_y, 1)
-	ctx.rd.compute_list_end()
-	
-	ctx.gpu.submit_gpu_work()
-	
-	# Cleanup
-	ctx.gpu.release_rid(ssbo_set)
-	ctx.gpu.release_rid(param_set)
-	ctx.gpu.release_rid(param_buffer)
-	ctx.gpu.release_rid(tex_set)
+	batch.dispatch("biome_classify", [tex_set, RID(), ssbo_set],
+		PGGPUContext.pack_push_constants([
+			w, h, atmosphere_type, seed_val, sea_level, cylinder_radius,
+			flux_humidity_boost, river_affluent_threshold, radius_km,
+			river_riviere_threshold, river_fleuve_threshold, 0.0,
+		]), Vector3i(groups_x, groups_y, 1))
 
 
-## Dispatch le shader de lissage des biomes (ping-pong)
-func _dispatch_biome_smooth(w: int, h: int, groups_x: int, groups_y: int,
+## Ajoute une passe de lissage des biomes (ping-pong) à `batch`.
+## Bloc push_constant de biome_smooth (32 octets) : width, height, pass_index,
+## seed, border_noise, cell_area_km2, 2 × padding.
+func _queue_biome_smooth(batch: PGGPUContext.PGComputeBatch, w: int, h: int, groups_x: int, groups_y: int,
 		seed_val: int, pass_index: int, border_noise: float, biomes_ssbo: RID,
 		cell_area_km2: float = 1.0) -> void:
 	
@@ -207,61 +166,16 @@ func _dispatch_biome_smooth(w: int, h: int, groups_x: int, groups_y: int,
 			push_error("[Orchestrator] ❌ Missing texture for biome_smooth: ", tex_id)
 			return
 	
-	# === SET 0 : TEXTURES ===
-	var tex_uniforms: Array[RDUniform] = []
+	# Un set par sens du ping-pong : bindings 0/1 = entrées, 2/3 = sorties,
+	# 4 = water_mask.
+	var tex_set := ctx.gpu.get_image_set("biome_smooth_textures_%d" % (pass_index % 2),
+		"biome_smooth", {
+			0: src_id_tex, 1: src_color_tex, 2: dst_id_tex, 3: dst_color_tex,
+			4: "water_mask",
+		})
+	var ssbo_set := ctx.gpu.get_storage_set("biome_smooth_biomes", "biome_smooth", biomes_ssbo, 2)
 	
-	# Binding 0: biome_id_in (readonly)
-	tex_uniforms.append(ctx.gpu.create_texture_uniform(0, ctx.gpu.textures[src_id_tex]))
-	# Binding 1: biome_colored_in (readonly)
-	tex_uniforms.append(ctx.gpu.create_texture_uniform(1, ctx.gpu.textures[src_color_tex]))
-	# Binding 2: biome_id_out (writeonly)
-	tex_uniforms.append(ctx.gpu.create_texture_uniform(2, ctx.gpu.textures[dst_id_tex]))
-	# Binding 3: biome_colored_out (writeonly)
-	tex_uniforms.append(ctx.gpu.create_texture_uniform(3, ctx.gpu.textures[dst_color_tex]))
-	# Binding 4: water_mask (readonly)
-	tex_uniforms.append(ctx.gpu.create_texture_uniform(4, ctx.gpu.textures["water_mask"]))
-	
-	var tex_set = ctx.rd.uniform_set_create(tex_uniforms, ctx.gpu.shaders["biome_smooth"], 0)
-	
-	# === SET 1 : PARAMÈTRES UBO (32 bytes aligné std140) ===
-	var buffer_bytes = PackedByteArray()
-	buffer_bytes.resize(32)
-	buffer_bytes.encode_u32(0, w)                   # width
-	buffer_bytes.encode_u32(4, h)                   # height
-	buffer_bytes.encode_u32(8, pass_index)         # pass_index
-	buffer_bytes.encode_u32(12, seed_val)          # seed
-	buffer_bytes.encode_float(16, border_noise)    # border_noise
-	buffer_bytes.encode_float(20, cell_area_km2)   # aire d'une cellule (km²)
-	buffer_bytes.encode_float(24, 0.0)             # padding2
-	buffer_bytes.encode_float(28, 0.0)             # padding3
-	
-	var param_buffer = ctx.rd.uniform_buffer_create(buffer_bytes.size(), buffer_bytes)
-	var param_uniform = RDUniform.new()
-	param_uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_UNIFORM_BUFFER
-	param_uniform.binding = 0
-	param_uniform.add_id(param_buffer)
-	var param_set = ctx.rd.uniform_set_create([param_uniform], ctx.gpu.shaders["biome_smooth"], 1)
-	
-	# === SET 2 : SSBO BIOMES ===
-	var ssbo_uniform = RDUniform.new()
-	ssbo_uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER
-	ssbo_uniform.binding = 0
-	ssbo_uniform.add_id(biomes_ssbo)
-	var ssbo_set = ctx.rd.uniform_set_create([ssbo_uniform], ctx.gpu.shaders["biome_smooth"], 2)
-	
-	# === DISPATCH ===
-	var compute_list = ctx.rd.compute_list_begin()
-	ctx.rd.compute_list_bind_compute_pipeline(compute_list, ctx.gpu.pipelines["biome_smooth"])
-	ctx.rd.compute_list_bind_uniform_set(compute_list, tex_set, 0)
-	ctx.rd.compute_list_bind_uniform_set(compute_list, param_set, 1)
-	ctx.rd.compute_list_bind_uniform_set(compute_list, ssbo_set, 2)
-	ctx.rd.compute_list_dispatch(compute_list, groups_x, groups_y, 1)
-	ctx.rd.compute_list_end()
-	
-	ctx.gpu.submit_gpu_work()
-	
-	# Cleanup
-	ctx.gpu.release_rid(ssbo_set)
-	ctx.gpu.release_rid(param_set)
-	ctx.gpu.release_rid(param_buffer)
-	ctx.gpu.release_rid(tex_set)
+	batch.dispatch("biome_smooth", [tex_set, RID(), ssbo_set],
+		PGGPUContext.pack_push_constants([
+			w, h, pass_index, seed_val, border_noise, cell_area_km2, 0.0, 0.0,
+		]), Vector3i(groups_x, groups_y, 1))

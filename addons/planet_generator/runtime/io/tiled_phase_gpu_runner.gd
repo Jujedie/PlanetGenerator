@@ -341,17 +341,14 @@ func _dispatch_categorical(origin: Vector2i, size: Vector2i, crop: Vector2i, cor
 	ubo.encode_float(64, SHADE_STRENGTH)
 	_run("tiled_detail_categorical", uniforms, ubo, core_size)
 
-func _run(shader_name: String, uniforms: Array[RDUniform], ubo: PackedByteArray, size: Vector2i) -> void:
-	var texture_set := rd.uniform_set_create(uniforms, context.shaders[shader_name], 0)
-	var buffer := rd.uniform_buffer_create(ubo.size(), ubo)
-	var param_set := rd.uniform_set_create(
-		[PGGPUContext.uniform_buffer_uniform(0, buffer)], context.shaders[shader_name], 1
-	)
-	context.dispatch(shader_name, [texture_set, param_set], PackedByteArray(),
-		PGGPUContext.groups_for(size))
-	context.release_rid(texture_set)
-	context.release_rid(param_set)
-	context.release_rid(buffer)
+func _run(shader_name: String, uniforms: Array[RDUniform], params_block: PackedByteArray, size: Vector2i) -> void:
+	# Set d'images mis en cache (les textures de tuile sont réutilisées d'une
+	# tuile à l'autre) et paramètres en push constants : plus de buffer ni de
+	# uniform set créé puis libéré pour chaque tuile.
+	var texture_set := context.get_cached_set("tiled_" + shader_name, shader_name, uniforms, 0)
+	if not texture_set.is_valid():
+		return
+	context.dispatch(shader_name, texture_set, params_block, PGGPUContext.groups_for(size))
 
 func _read_crop(name: String, bytes_per_cell: int, offset: Vector2i, size: Vector2i) -> PackedByteArray:
 	var entry: Dictionary = _tile_textures[name]

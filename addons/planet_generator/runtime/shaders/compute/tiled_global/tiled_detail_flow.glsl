@@ -40,7 +40,7 @@ layout(set = 0, binding = 6, r8ui) uniform writeonly uimage2D out_flow;
 layout(set = 0, binding = 7, r32f) uniform writeonly image2D out_flux;
 layout(set = 0, binding = 8, r8ui) uniform writeonly uimage2D out_water;
 
-layout(set = 1, binding = 0, std140) uniform Params {
+layout(push_constant, std430) uniform Params {
     uint sample_w; uint sample_h; uint fine_w; uint fine_h;
     int origin_x; int origin_y; uint macro_w; uint macro_h;
     uint factor; uint core_w; uint core_h; uint polar_rows;

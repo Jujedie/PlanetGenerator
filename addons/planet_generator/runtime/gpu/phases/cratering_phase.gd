@@ -104,58 +104,26 @@ func run(params: Dictionary, w: int, h: int) -> void:
 	print("  Transition simple/complexe: ", snappedf(complex_transition_diameter_km, 0.1), " km de diamètre")
 	print("  Éjectas: ", ejecta_extent, "× rayon")
 
-	# std140, 48 bytes:
-	# 4 uints + 8 floats. The crater centres/sizes themselves live in a compact
-	# std430 SSBO and are generated once on CPU instead of being re-hashed for
-	# every pixel/crater pair in the shader.
-	var buffer_bytes = PackedByteArray()
-	buffer_bytes.resize(48)
-	buffer_bytes.encode_u32(0, seed_val)
-	buffer_bytes.encode_u32(4, w)
-	buffer_bytes.encode_u32(8, h)
-	buffer_bytes.encode_u32(12, num_craters)
-	buffer_bytes.encode_float(16, depth_ratio)
-	buffer_bytes.encode_float(20, rim_height_ratio)
-	buffer_bytes.encode_float(24, ejecta_extent)
-	buffer_bytes.encode_float(28, ejecta_decay)
-	buffer_bytes.encode_float(32, azimuth_variation)
-	buffer_bytes.encode_float(36, meters_per_pixel_x)
-	buffer_bytes.encode_float(40, meters_per_pixel_y)
-	buffer_bytes.encode_float(44, complex_transition_diameter_km)
-
-	var param_buffer = ctx.rd.uniform_buffer_create(buffer_bytes.size(), buffer_bytes)
-	if not param_buffer.is_valid():
-		push_error("[Orchestrator] ❌ Failed to create cratering param buffer")
+	# Bloc push_constant, 48 octets : 4 uints + 8 floats. Les centres et tailles
+	# des cratères vivent dans un SSBO std430 compact (set 1), généré une seule
+	# fois côté CPU plutôt que re-haché pour chaque couple pixel/cratère.
+	var push := PGGPUContext.pack_push_constants([
+		seed_val, w, h, num_craters,
+		depth_ratio, rim_height_ratio, ejecta_extent, ejecta_decay,
+		azimuth_variation, meters_per_pixel_x, meters_per_pixel_y,
+		complex_transition_diameter_km,
+	])
+	var crater_uniform := PGGPUContext.storage_buffer_uniform(0, crater_buffer)
+	var crater_set := ctx.rd.uniform_set_create([crater_uniform], ctx.gpu.shaders["cratering"], 1)
+	if not crater_set.is_valid():
+		push_error("[Orchestrator] ❌ Failed to create cratering crater set")
 		ctx.gpu.release_rid(crater_buffer)
 		return
 
-	var param_uniform = RDUniform.new()
-	param_uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_UNIFORM_BUFFER
-	param_uniform.binding = 0
-	param_uniform.add_id(param_buffer)
+	ctx.gpu.dispatch("cratering", [ctx.gpu.uniform_sets["cratering_textures"], crater_set],
+		push, Vector3i(groups_x, groups_y, 1))
 
-	var crater_uniform = RDUniform.new()
-	crater_uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER
-	crater_uniform.binding = 1
-	crater_uniform.add_id(crater_buffer)
-
-	var param_set = ctx.rd.uniform_set_create([param_uniform, crater_uniform], ctx.gpu.shaders["cratering"], 1)
-	if not param_set.is_valid():
-		push_error("[Orchestrator] ❌ Failed to create cratering param set")
-		ctx.gpu.release_rid(param_buffer)
-		ctx.gpu.release_rid(crater_buffer)
-		return
-
-	var compute_list = ctx.rd.compute_list_begin()
-	ctx.rd.compute_list_bind_compute_pipeline(compute_list, ctx.gpu.pipelines["cratering"])
-	ctx.rd.compute_list_bind_uniform_set(compute_list, ctx.gpu.uniform_sets["cratering_textures"], 0)
-	ctx.rd.compute_list_bind_uniform_set(compute_list, param_set, 1)
-	ctx.rd.compute_list_dispatch(compute_list, groups_x, groups_y, 1)
-	ctx.rd.compute_list_end()
-	ctx.gpu.submit_gpu_work()
-
-	ctx.gpu.release_rid(param_set)
-	ctx.gpu.release_rid(param_buffer)
+	ctx.gpu.release_rid(crater_set)
 	ctx.gpu.release_rid(crater_buffer)
 
 	print("[Orchestrator] ✅ Phase 0.6 : Cratères générés")

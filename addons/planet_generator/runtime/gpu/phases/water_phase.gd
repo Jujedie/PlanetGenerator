@@ -320,30 +320,15 @@ func _dispatch_disabled_hydrology_clear(_w: int, _h: int,
 	]:
 		if not ctx.gpu.textures.has(texture_name) or not ctx.gpu.textures[texture_name].is_valid():
 			return false
-	var uniforms: Array[RDUniform] = []
-	var texture_names := [
-		"water_mask", "flow_direction", "ocean_reachable",
-		"river_biome_id", "river_flux", "water_colored",
-	]
-	for binding_index in range(texture_names.size()):
-		uniforms.append(ctx.gpu.create_texture_uniform(
-			binding_index, ctx.gpu.textures[texture_names[binding_index]]
-		))
-	var texture_set := ctx.rd.uniform_set_create(
-		uniforms, ctx.gpu.shaders["disabled_hydrology_clear"], 0
-	)
+	var texture_set := ctx.gpu.get_image_set("disabled_hydrology_clear_textures",
+		"disabled_hydrology_clear", {
+			0: "water_mask", 1: "flow_direction", 2: "ocean_reachable",
+			3: "river_biome_id", 4: "river_flux", 5: "water_colored",
+		})
 	if not texture_set.is_valid():
 		return false
-	var compute_list := ctx.rd.compute_list_begin()
-	ctx.rd.compute_list_bind_compute_pipeline(
-		compute_list, ctx.gpu.pipelines["disabled_hydrology_clear"]
-	)
-	ctx.rd.compute_list_bind_uniform_set(compute_list, texture_set, 0)
-	ctx.rd.compute_list_dispatch(compute_list, groups_x, groups_y, 1)
-	ctx.rd.compute_list_end()
-	ctx.gpu.submit_gpu_work()
-	ctx.gpu.release_rid(texture_set)
-	return true
+	return ctx.gpu.dispatch("disabled_hydrology_clear", texture_set,
+		PackedByteArray(), Vector3i(groups_x, groups_y, 1))
 
 
 func _upload_disabled_hydrology_defaults(w: int, h: int) -> void:
@@ -365,62 +350,20 @@ func _upload_disabled_hydrology_defaults(w: int, h: int) -> void:
 	ctx.rd.texture_update(ctx.gpu.textures["river_biome_id"], 0, payload)
 
 
-## Dispatch le shader d'identification des zones d'eau
+## Dispatch le shader d'identification des zones d'eau.
+## Bloc push_constant (32 octets) : width, height, sea_level, lake_threshold,
+## atmosphere_type, 3 × padding.
 func _dispatch_water_fill(w: int, h: int, groups_x: int, groups_y: int,
 		sea_level: float, lake_threshold: float, atmosphere_type: int) -> void:
 	if not ctx.gpu.shaders.has("water_fill") or not ctx.gpu.shaders["water_fill"].is_valid():
 		push_warning("[Orchestrator] ⚠️ water_fill shader non disponible")
 		return
-	
-	# Créer les uniforms de texture
-	var tex_uniforms: Array[RDUniform] = []
-	tex_uniforms.append(ctx.gpu.create_texture_uniform(0, ctx.gpu.textures["geo"]))
-	
-	# water_mask (R8UI)
-	var mask_uniform = RDUniform.new()
-	mask_uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_IMAGE
-	mask_uniform.binding = 1
-	mask_uniform.add_id(ctx.gpu.textures["water_mask"])
-	tex_uniforms.append(mask_uniform)
-	
-	# climate_texture (RGBA32F) - pour vérification température eau liquide.
-	# Binding 2 used to be a dead RG32I JFA label texture; the exact CPU
-	# hydrology solver has owned component classification for several milestones.
-	tex_uniforms.append(ctx.gpu.create_texture_uniform(2, ctx.gpu.textures["climate"]))
-	
-	var tex_set = ctx.rd.uniform_set_create(tex_uniforms, ctx.gpu.shaders["water_fill"], 0)
-	
-	# UBO paramètres (32 bytes, std140)
-	var buffer_bytes = PackedByteArray()
-	buffer_bytes.resize(32)
-	buffer_bytes.encode_u32(0, w)
-	buffer_bytes.encode_u32(4, h)
-	buffer_bytes.encode_float(8, sea_level)
-	buffer_bytes.encode_float(12, lake_threshold)
-	buffer_bytes.encode_u32(16, atmosphere_type)
-	buffer_bytes.encode_float(20, 0.0)
-	buffer_bytes.encode_float(24, 0.0)
-	buffer_bytes.encode_float(28, 0.0)
-	
-	var param_buffer = ctx.rd.uniform_buffer_create(buffer_bytes.size(), buffer_bytes)
-	var param_uniform = RDUniform.new()
-	param_uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_UNIFORM_BUFFER
-	param_uniform.binding = 0
-	param_uniform.add_id(param_buffer)
-	var param_set = ctx.rd.uniform_set_create([param_uniform], ctx.gpu.shaders["water_fill"], 1)
-	
-	var compute_list = ctx.rd.compute_list_begin()
-	ctx.rd.compute_list_bind_compute_pipeline(compute_list, ctx.gpu.pipelines["water_fill"])
-	ctx.rd.compute_list_bind_uniform_set(compute_list, tex_set, 0)
-	ctx.rd.compute_list_bind_uniform_set(compute_list, param_set, 1)
-	ctx.rd.compute_list_dispatch(compute_list, groups_x, groups_y, 1)
-	ctx.rd.compute_list_end()
-	
-	ctx.gpu.submit_gpu_work()
-	
-	ctx.gpu.release_rid(param_set)
-	ctx.gpu.release_rid(param_buffer)
-	ctx.gpu.release_rid(tex_set)
+	# Binding 2 : climat (vérification de la température de l'eau liquide).
+	var tex_set := ctx.gpu.get_image_set("water_fill_textures", "water_fill",
+		{0: "geo", 1: "water_mask", 2: "climate"})
+	ctx.gpu.dispatch("water_fill", tex_set, PGGPUContext.pack_push_constants([
+		w, h, sea_level, lake_threshold, atmosphere_type, 0.0, 0.0, 0.0,
+	]), Vector3i(groups_x, groups_y, 1))
 
 
 func _dispatch_hydrology_water_color(w: int, h: int, groups_x: int,
@@ -428,208 +371,60 @@ func _dispatch_hydrology_water_color(w: int, h: int, groups_x: int,
 	if not ctx.gpu.shaders.has("hydrology_water_color") or not ctx.gpu.shaders["hydrology_water_color"].is_valid():
 		push_warning("[Orchestrator] ⚠️ hydrology_water_color shader non disponible")
 		return
-	var tex_uniforms: Array[RDUniform] = []
-	var mask_uniform := RDUniform.new()
-	mask_uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_IMAGE
-	mask_uniform.binding = 0
-	mask_uniform.add_id(ctx.gpu.textures["water_mask"])
-	tex_uniforms.append(mask_uniform)
-	var color_uniform := RDUniform.new()
-	color_uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_IMAGE
-	color_uniform.binding = 1
-	color_uniform.add_id(ctx.gpu.textures["water_colored"])
-	tex_uniforms.append(color_uniform)
-	var tex_set := ctx.rd.uniform_set_create(tex_uniforms, ctx.gpu.shaders["hydrology_water_color"], 0)
-	var push := PackedByteArray()
-	push.resize(16)
-	push.encode_u32(0, w)
-	push.encode_u32(4, h)
-	push.encode_u32(8, atmosphere_type)
-	var compute_list := ctx.rd.compute_list_begin()
-	ctx.rd.compute_list_bind_compute_pipeline(compute_list, ctx.gpu.pipelines["hydrology_water_color"])
-	ctx.rd.compute_list_bind_uniform_set(compute_list, tex_set, 0)
-	ctx.rd.compute_list_set_push_constant(compute_list, push, push.size())
-	ctx.rd.compute_list_dispatch(compute_list, groups_x, groups_y, 1)
-	ctx.rd.compute_list_end()
-	ctx.gpu.submit_gpu_work()
-	ctx.gpu.release_rid(tex_set)
+	var tex_set := ctx.gpu.get_image_set("hydrology_water_color_textures",
+		"hydrology_water_color", {0: "water_mask", 1: "water_colored"})
+	ctx.gpu.dispatch("hydrology_water_color", tex_set, PGGPUContext.pack_push_constants([
+		w, h, atmosphere_type,
+	]), Vector3i(groups_x, groups_y, 1))
 
 
+## Bloc push_constant (32 octets) : width, height, sea_level, precip_scale,
+## polar_rows, 3 × padding.
 func _dispatch_river_sources(w: int, h: int, groups_x: int, groups_y: int, sea_level: float,
 		precip_scale: float, polar_rows: int) -> void:
 	if not ctx.gpu.shaders.has("river_sources") or not ctx.gpu.shaders["river_sources"].is_valid():
 		return
-
-	var tex_uniforms: Array[RDUniform] = []
-	tex_uniforms.append(ctx.gpu.create_texture_uniform(0, ctx.gpu.textures["geo"]))
-	tex_uniforms.append(ctx.gpu.create_texture_uniform(1, ctx.gpu.textures["climate"]))
-
-	# water_mask
-	var mask_uniform = RDUniform.new()
-	mask_uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_IMAGE
-	mask_uniform.binding = 2
-	mask_uniform.add_id(ctx.gpu.textures["water_mask"])
-	tex_uniforms.append(mask_uniform)
-
-	# river_flux (R32F) - output
-	var flux_uniform = RDUniform.new()
-	flux_uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_IMAGE
-	flux_uniform.binding = 3
-	flux_uniform.add_id(ctx.gpu.textures["river_flux"])
-	tex_uniforms.append(flux_uniform)
-
-	var tex_set = ctx.rd.uniform_set_create(tex_uniforms, ctx.gpu.shaders["river_sources"], 0)
-
-	# UBO (32 octets, std140)
-	var buffer_bytes = PackedByteArray()
-	buffer_bytes.resize(32)
-	buffer_bytes.encode_u32(0, w)
-	buffer_bytes.encode_u32(4, h)
-	buffer_bytes.encode_float(8, sea_level)
-	buffer_bytes.encode_float(12, precip_scale)
-	buffer_bytes.encode_u32(16, polar_rows)
-
-	var param_buffer = ctx.rd.uniform_buffer_create(buffer_bytes.size(), buffer_bytes)
-	var param_uniform = RDUniform.new()
-	param_uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_UNIFORM_BUFFER
-	param_uniform.binding = 0
-	param_uniform.add_id(param_buffer)
-	var param_set = ctx.rd.uniform_set_create([param_uniform], ctx.gpu.shaders["river_sources"], 1)
-
-	var compute_list = ctx.rd.compute_list_begin()
-	ctx.rd.compute_list_bind_compute_pipeline(compute_list, ctx.gpu.pipelines["river_sources"])
-	ctx.rd.compute_list_bind_uniform_set(compute_list, tex_set, 0)
-	ctx.rd.compute_list_bind_uniform_set(compute_list, param_set, 1)
-	ctx.rd.compute_list_dispatch(compute_list, groups_x, groups_y, 1)
-	ctx.rd.compute_list_end()
-
-	ctx.gpu.submit_gpu_work()
-
-	ctx.gpu.release_rid(param_set)
-	ctx.gpu.release_rid(param_buffer)
-	ctx.gpu.release_rid(tex_set)
+	var tex_set := ctx.gpu.get_image_set("river_sources_textures", "river_sources",
+		{0: "geo", 1: "climate", 2: "water_mask", 3: "river_flux"})
+	ctx.gpu.dispatch("river_sources", tex_set, PGGPUContext.pack_push_constants([
+		w, h, sea_level, precip_scale, polar_rows, 0, 0, 0,
+	]), Vector3i(groups_x, groups_y, 1))
 
 
+## Bloc push_constant (32 octets) : width, height, affluent_threshold,
+## riviere_threshold, fleuve_threshold, 3 × padding. La sortie
+## `river_type_out` est écrite dans ocean_reachable (texture réaffectée).
 func _dispatch_river_type_assign(w: int, h: int, groups_x: int, groups_y: int, affluent_threshold: float, riviere_threshold: float, fleuve_threshold: float) -> void:
 	if not ctx.gpu.shaders.has("river_type_assign") or not ctx.gpu.shaders["river_type_assign"].is_valid():
 		push_warning("[Orchestrator] ⚠️ river_type_assign shader not ready, skipping")
 		return
-
-	# === SET 0 : TEXTURES ===
-	var tex_uniforms: Array[RDUniform] = []
-
-	# Binding 0: river_flux (R32F) - accumulated flux
-	tex_uniforms.append(ctx.gpu.create_texture_uniform(0, ctx.gpu.textures["river_flux"]))
-
-	# Binding 1: water_mask (R8UI)
-	tex_uniforms.append(ctx.gpu.create_texture_uniform(1, ctx.gpu.textures["water_mask"]))
-
-	# Binding 2: river_type_out (R8UI) - output → ocean_reachable (repurposed)
-	tex_uniforms.append(ctx.gpu.create_texture_uniform(2, ctx.gpu.textures["ocean_reachable"]))
-
-	var tex_set = ctx.rd.uniform_set_create(tex_uniforms, ctx.gpu.shaders["river_type_assign"], 0)
-
-	# === SET 1 : UBO PARAMETERS (32 bytes) ===
-	var buffer_bytes = PackedByteArray()
-	buffer_bytes.resize(32)
-	buffer_bytes.encode_u32(0, w)
-	buffer_bytes.encode_u32(4, h)
-	buffer_bytes.encode_float(8, affluent_threshold)
-	buffer_bytes.encode_float(12, riviere_threshold)
-	buffer_bytes.encode_float(16, fleuve_threshold)
-	buffer_bytes.encode_float(20, 0.0)  # padding1
-	buffer_bytes.encode_float(24, 0.0)  # padding2
-	buffer_bytes.encode_float(28, 0.0)  # padding3
-
-	var param_buffer = ctx.rd.uniform_buffer_create(buffer_bytes.size(), buffer_bytes)
-	var param_uniform = RDUniform.new()
-	param_uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_UNIFORM_BUFFER
-	param_uniform.binding = 0
-	param_uniform.add_id(param_buffer)
-	var param_set = ctx.rd.uniform_set_create([param_uniform], ctx.gpu.shaders["river_type_assign"], 1)
-
-	# === DISPATCH ===
-	var compute_list = ctx.rd.compute_list_begin()
-	ctx.rd.compute_list_bind_compute_pipeline(compute_list, ctx.gpu.pipelines["river_type_assign"])
-	ctx.rd.compute_list_bind_uniform_set(compute_list, tex_set, 0)
-	ctx.rd.compute_list_bind_uniform_set(compute_list, param_set, 1)
-	ctx.rd.compute_list_dispatch(compute_list, groups_x, groups_y, 1)
-	ctx.rd.compute_list_end()
-
-	ctx.gpu.submit_gpu_work()
-
-	ctx.gpu.release_rid(param_set)
-	ctx.gpu.release_rid(param_buffer)
-	ctx.gpu.release_rid(tex_set)
+	var tex_set := ctx.gpu.get_image_set("river_type_assign_textures", "river_type_assign",
+		{0: "river_flux", 1: "water_mask", 2: "ocean_reachable"})
+	ctx.gpu.dispatch("river_type_assign", tex_set, PGGPUContext.pack_push_constants([
+		w, h, affluent_threshold, riviere_threshold, fleuve_threshold, 0.0, 0.0, 0.0,
+	]), Vector3i(groups_x, groups_y, 1))
 
 
+## Bloc push_constant (16 octets) : width, height, 2 × padding.
 func _dispatch_river_classify(w: int, h: int, groups_x: int, groups_y: int, atmosphere_type: int) -> void:
 	if not ctx.gpu.shaders.has("river_classify") or not ctx.gpu.shaders["river_classify"].is_valid():
 		push_warning("[Orchestrator] ⚠️ river_classify shader not ready, skipping")
 		return
+	# Set 0 : type de rivière promu (ocean_reachable), climat, biome de rivière.
+	var tex_set := ctx.gpu.get_image_set("river_classify_textures", "river_classify",
+		{0: "ocean_reachable", 1: "climate", 2: "river_biome_id"})
 
-	# === SET 0 : TEXTURES ===
-	var tex_uniforms: Array[RDUniform] = []
-
-	# Binding 0: river_type (R8UI) - promoted type from ocean_reachable
-	tex_uniforms.append(ctx.gpu.create_texture_uniform(0, ctx.gpu.textures["ocean_reachable"]))
-
-	# Binding 1: climate_texture (RGBA32F)
-	tex_uniforms.append(ctx.gpu.create_texture_uniform(1, ctx.gpu.textures["climate"]))
-
-	# Binding 2: river_biome_id (R32UI) - output
-	tex_uniforms.append(ctx.gpu.create_texture_uniform(2, ctx.gpu.textures["river_biome_id"]))
-
-	var tex_set = ctx.rd.uniform_set_create(tex_uniforms, ctx.gpu.shaders["river_classify"], 0)
-
-	# === SET 1 : UBO PARAMETERS (16 bytes) ===
-	var buffer_bytes = PackedByteArray()
-	buffer_bytes.resize(16)
-	buffer_bytes.encode_u32(0, w)
-	buffer_bytes.encode_u32(4, h)
-	buffer_bytes.encode_u32(8, 0)   # padding1
-	buffer_bytes.encode_u32(12, 0)  # padding2
-
-	var param_buffer = ctx.rd.uniform_buffer_create(buffer_bytes.size(), buffer_bytes)
-	var param_uniform = RDUniform.new()
-	param_uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_UNIFORM_BUFFER
-	param_uniform.binding = 0
-	param_uniform.add_id(param_buffer)
-	var param_set = ctx.rd.uniform_set_create([param_uniform], ctx.gpu.shaders["river_classify"], 1)
-
-	# === SET 2 : RIVER BIOMES SSBO ===
-	var planet_type = atmosphere_type
-	var river_biomes_data = PGPlanetData.build_river_biomes_gpu_buffer(planet_type, true)  # is_vegetation = true
+	# Set 2 : table des biomes de rivière (SSBO).
+	var river_biomes_data = PGPlanetData.build_river_biomes_gpu_buffer(atmosphere_type, true)  # is_vegetation = true
 	var river_ssbo = ctx.rd.storage_buffer_create(river_biomes_data.size(), river_biomes_data)
-
 	if not river_ssbo.is_valid():
 		push_error("[Orchestrator] ❌ Failed to create river biomes SSBO")
-		ctx.gpu.release_rid(param_set)
-		ctx.gpu.release_rid(tex_set)
-		ctx.gpu.release_rid(param_buffer)
 		return
+	var ssbo_set := ctx.gpu.get_storage_set("river_classify_biomes", "river_classify", river_ssbo, 2)
 
-	var ssbo_uniform = RDUniform.new()
-	ssbo_uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER
-	ssbo_uniform.binding = 0
-	ssbo_uniform.add_id(river_ssbo)
-	var ssbo_set = ctx.rd.uniform_set_create([ssbo_uniform], ctx.gpu.shaders["river_classify"], 2)
+	ctx.gpu.dispatch("river_classify", [tex_set, RID(), ssbo_set],
+		PGGPUContext.pack_push_constants([w, h, 0, 0]), Vector3i(groups_x, groups_y, 1))
 
-	# === DISPATCH ===
-	var compute_list = ctx.rd.compute_list_begin()
-	ctx.rd.compute_list_bind_compute_pipeline(compute_list, ctx.gpu.pipelines["river_classify"])
-	ctx.rd.compute_list_bind_uniform_set(compute_list, tex_set, 0)
-	ctx.rd.compute_list_bind_uniform_set(compute_list, param_set, 1)
-	ctx.rd.compute_list_bind_uniform_set(compute_list, ssbo_set, 2)
-	ctx.rd.compute_list_dispatch(compute_list, groups_x, groups_y, 1)
-	ctx.rd.compute_list_end()
-
-	ctx.gpu.submit_gpu_work()
-
-	ctx.gpu.release_rid(ssbo_set)
 	ctx.gpu.release_rid(river_ssbo)
-	ctx.gpu.release_rid(param_set)
-	ctx.gpu.release_rid(param_buffer)
-	ctx.gpu.release_rid(tex_set)
 
 	print("  [Orchestrator] ✅ Rivières classifiées en biomes")

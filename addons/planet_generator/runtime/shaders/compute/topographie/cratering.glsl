@@ -26,7 +26,7 @@ layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
 
 layout(set = 0, binding = 0, rgba32f) uniform image2D geo_texture;
 
-layout(set = 1, binding = 0, std140) uniform CrateringParams {
+layout(push_constant, std430) uniform CrateringParams {
     uint seed;
     uint width;
     uint height;
@@ -50,7 +50,7 @@ struct CraterData {
     vec4 c;
 };
 
-layout(set = 1, binding = 1, std430) readonly buffer CraterBuffer {
+layout(set = 1, binding = 0, std430) readonly buffer CraterBuffer {
     CraterData craters[];
 } crater_buffer;
 

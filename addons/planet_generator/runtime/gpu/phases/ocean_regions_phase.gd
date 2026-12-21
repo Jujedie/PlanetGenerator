@@ -132,8 +132,6 @@ func run(params: Dictionary, w: int, h: int) -> void:
 		"ocean_region_growth", groups_x, groups_y
 	)
 	if convergence.is_empty():
-		for growth_uniform_set in ocean_growth_sets:
-			ctx.gpu.release_rid(growth_uniform_set)
 		return
 	var convergence_set: RID = convergence["set"]
 	var convergence_buffer: RID = convergence["buffer"]
@@ -156,8 +154,6 @@ func run(params: Dictionary, w: int, h: int) -> void:
 		if not bool(growth_status["changed"]):
 			growth_converged = true
 			break
-	for growth_uniform_set in ocean_growth_sets:
-		ctx.gpu.release_rid(growth_uniform_set)
 	_common._release_growth_convergence_resources(convergence)
 	print("    Croissance: ", growth_executed, "/", ocean_iterations,
 		" passes exécutées | convergence=", growth_converged,
@@ -193,8 +189,6 @@ func run(params: Dictionary, w: int, h: int) -> void:
 			)
 			cleanup_unassigned = int(cleanup_status["unassigned"])
 		_common._release_growth_convergence_resources(cleanup_convergence)
-		for cleanup_uniform_set in ocean_cleanup_sets:
-			ctx.gpu.release_rid(cleanup_uniform_set)
 		print("    Couverture après nettoyage : non assignées=", cleanup_unassigned)
 	else:
 		print("  • Nettoyage final ignoré : croissance déjà convergée")
@@ -295,63 +289,21 @@ func run(params: Dictionary, w: int, h: int) -> void:
 	print("[Orchestrator] ✅ Phase 4.5 : Régions océaniques terminées")
 
 
-## Dispatch le shader de placement des seeds de région océanique
 func _dispatch_ocean_region_seed_placement(w: int, h: int, groups_x: int,
 		groups_y: int, seed_val: int, nb_cases_region: int, sea_level: float,
 		seed_probability: float) -> void:
 	if not ctx.gpu.shaders.has("ocean_region_seed_placement") or not ctx.gpu.shaders["ocean_region_seed_placement"].is_valid():
 		push_warning("[Orchestrator] ⚠️ ocean_region_seed_placement shader non disponible")
 		return
-	
-	var tex_uniforms: Array[RDUniform] = []
-	tex_uniforms.append(ctx.gpu.create_texture_uniform(0, ctx.gpu.textures["geo"]))
-	
-	var mask_uniform = RDUniform.new()
-	mask_uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_IMAGE
-	mask_uniform.binding = 1
-	mask_uniform.add_id(ctx.gpu.textures["water_mask"])
-	tex_uniforms.append(mask_uniform)
-	
-	var map_uniform = RDUniform.new()
-	map_uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_IMAGE
-	map_uniform.binding = 2
-	map_uniform.add_id(ctx.gpu.textures["ocean_region_map"])
-	tex_uniforms.append(map_uniform)
-	
-	tex_uniforms.append(ctx.gpu.create_texture_uniform(3, ctx.gpu.textures["ocean_region_cost"]))
-	
-	var tex_set = ctx.rd.uniform_set_create(tex_uniforms, ctx.gpu.shaders["ocean_region_seed_placement"], 0)
-	
-	var buffer_bytes = PackedByteArray()
-	buffer_bytes.resize(32)
-	buffer_bytes.encode_u32(0, w)
-	buffer_bytes.encode_u32(4, h)
-	buffer_bytes.encode_u32(8, seed_val)
-	buffer_bytes.encode_float(12, sea_level)
-	buffer_bytes.encode_float(16, seed_probability)
-	buffer_bytes.encode_float(20, 0.25)
-	buffer_bytes.encode_u32(24, nb_cases_region)
-	buffer_bytes.encode_u32(28, 0)
-	
-	var param_buffer = ctx.rd.uniform_buffer_create(buffer_bytes.size(), buffer_bytes)
-	var param_uniform = RDUniform.new()
-	param_uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_UNIFORM_BUFFER
-	param_uniform.binding = 0
-	param_uniform.add_id(param_buffer)
-	var param_set = ctx.rd.uniform_set_create([param_uniform], ctx.gpu.shaders["ocean_region_seed_placement"], 1)
-	
-	var compute_list = ctx.rd.compute_list_begin()
-	ctx.rd.compute_list_bind_compute_pipeline(compute_list, ctx.gpu.pipelines["ocean_region_seed_placement"])
-	ctx.rd.compute_list_bind_uniform_set(compute_list, tex_set, 0)
-	ctx.rd.compute_list_bind_uniform_set(compute_list, param_set, 1)
-	ctx.rd.compute_list_dispatch(compute_list, groups_x, groups_y, 1)
-	ctx.rd.compute_list_end()
-	
-	ctx.gpu.submit_gpu_work()
-	
-	ctx.gpu.release_rid(param_set)
-	ctx.gpu.release_rid(param_buffer)
-	ctx.gpu.release_rid(tex_set)
+	var tex_set := ctx.gpu.get_image_set("ocean_region_seed_placement_textures",
+		"ocean_region_seed_placement", {
+			0: "geo", 1: "water_mask", 2: "ocean_region_map", 3: "ocean_region_cost",
+		})
+	# Bloc push_constant (32 octets) : width, height, seed, sea_level,
+	# seed_probability, budget_variation (0,25), nb_cases_region, padding.
+	ctx.gpu.dispatch("ocean_region_seed_placement", tex_set, PGGPUContext.pack_push_constants([
+		w, h, seed_val, sea_level, seed_probability, 0.25, nb_cases_region, 0,
+	]), Vector3i(groups_x, groups_y, 1))
 
 
 func _dispatch_ocean_region_edge_cost(w: int, h: int, groups_x: int,
@@ -360,66 +312,27 @@ func _dispatch_ocean_region_edge_cost(w: int, h: int, groups_x: int,
 	if not ctx.gpu.shaders.has("ocean_region_edge_cost") or not ctx.gpu.shaders["ocean_region_edge_cost"].is_valid():
 		push_warning("[Orchestrator] ⚠️ ocean_region_edge_cost shader non disponible")
 		return
-	var tex_uniforms: Array[RDUniform] = []
-	tex_uniforms.append(ctx.gpu.create_texture_uniform(0, ctx.gpu.textures["geo"]))
-	var mask_uniform := RDUniform.new()
-	mask_uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_IMAGE
-	mask_uniform.binding = 1
-	mask_uniform.add_id(ctx.gpu.textures["water_mask"])
-	tex_uniforms.append(mask_uniform)
-	tex_uniforms.append(ctx.gpu.create_texture_uniform(2, ctx.gpu.textures["administrative_edge_cost"]))
-	var tex_set := ctx.rd.uniform_set_create(tex_uniforms, ctx.gpu.shaders["ocean_region_edge_cost"], 0)
-
-	var push := PackedByteArray()
-	push.resize(48)
-	push.encode_u32(0, w)
-	push.encode_u32(4, h)
-	push.encode_u32(8, seed_val)
-	push.encode_float(12, sea_level)
-	push.encode_float(16, cost_flat)
-	push.encode_float(20, cost_deeper)
-	push.encode_float(24, noise_strength)
-	push.encode_float(28, mean_spacing_px)
-
-	var compute_list := ctx.rd.compute_list_begin()
-	ctx.rd.compute_list_bind_compute_pipeline(compute_list, ctx.gpu.pipelines["ocean_region_edge_cost"])
-	ctx.rd.compute_list_bind_uniform_set(compute_list, tex_set, 0)
-	ctx.rd.compute_list_set_push_constant(compute_list, push, push.size())
-	ctx.rd.compute_list_dispatch(compute_list, groups_x, groups_y, 1)
-	ctx.rd.compute_list_end()
-	ctx.gpu.submit_gpu_work()
-	ctx.gpu.release_rid(tex_set)
+	var tex_set := ctx.gpu.get_image_set("ocean_region_edge_cost_textures",
+		"ocean_region_edge_cost", {0: "geo", 1: "water_mask", 2: "administrative_edge_cost"})
+	# Bloc push_constant (48 octets) : width, height, seed, sea_level,
+	# cost_flat, cost_deeper, noise_strength, mean_spacing_px, 4 × padding.
+	ctx.gpu.dispatch("ocean_region_edge_cost", tex_set, PGGPUContext.pack_push_constants([
+		w, h, seed_val, sea_level, cost_flat, cost_deeper, noise_strength,
+		mean_spacing_px, 0.0, 0.0, 0.0, 0.0,
+	]), Vector3i(groups_x, groups_y, 1))
 
 
-## Dispatch le shader de croissance des régions océaniques
 func _create_ocean_region_growth_texture_set(use_swap: bool) -> RID:
 	if not ctx.gpu.shaders.has("ocean_region_growth") or not ctx.gpu.shaders["ocean_region_growth"].is_valid():
 		return RID()
-	var src_map: RID = ctx.gpu.textures["ocean_region_map"] if not use_swap else ctx.gpu.textures["ocean_region_map_temp"]
-	var src_cost: RID = ctx.gpu.textures["ocean_region_cost"] if not use_swap else ctx.gpu.textures["ocean_region_cost_temp"]
-	var dst_map: RID = ctx.gpu.textures["ocean_region_map_temp"] if not use_swap else ctx.gpu.textures["ocean_region_map"]
-	var dst_cost: RID = ctx.gpu.textures["ocean_region_cost_temp"] if not use_swap else ctx.gpu.textures["ocean_region_cost"]
-	
-	var tex_uniforms: Array[RDUniform] = []
-	tex_uniforms.append(ctx.gpu.create_texture_uniform(0, ctx.gpu.textures["administrative_edge_cost"]))
-	
-	var map_in_uniform = RDUniform.new()
-	map_in_uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_IMAGE
-	map_in_uniform.binding = 2
-	map_in_uniform.add_id(src_map)
-	tex_uniforms.append(map_in_uniform)
-	
-	tex_uniforms.append(ctx.gpu.create_texture_uniform(3, src_cost))
-	
-	var map_out_uniform = RDUniform.new()
-	map_out_uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_IMAGE
-	map_out_uniform.binding = 4
-	map_out_uniform.add_id(dst_map)
-	tex_uniforms.append(map_out_uniform)
-	
-	tex_uniforms.append(ctx.gpu.create_texture_uniform(5, dst_cost))
-	
-	return ctx.rd.uniform_set_create(tex_uniforms, ctx.gpu.shaders["ocean_region_growth"], 0)
+	var src_map: String = "ocean_region_map" if not use_swap else "ocean_region_map_temp"
+	var src_cost: String = "ocean_region_cost" if not use_swap else "ocean_region_cost_temp"
+	var dst_map: String = "ocean_region_map_temp" if not use_swap else "ocean_region_map"
+	var dst_cost: String = "ocean_region_cost_temp" if not use_swap else "ocean_region_cost"
+	return ctx.gpu.get_image_set("ocean_region_growth_textures_%d" % int(use_swap),
+		"ocean_region_growth", {
+			0: "administrative_edge_cost", 2: src_map, 3: src_cost, 4: dst_map, 5: dst_cost,
+		})
 
 
 func _dispatch_ocean_region_growth_batch(w: int, h: int, groups_x: int,
@@ -434,7 +347,7 @@ func _dispatch_ocean_region_growth_batch(w: int, h: int, groups_x: int,
 	if texture_sets.size() < 2 or not convergence_set.is_valid():
 		return
 
-	# Push constants are reused across the whole batch; only pass_index changes.
+	# Les push constants sont communs à tout le lot ; seul pass_index change.
 	var buffer_bytes := PackedByteArray()
 	buffer_bytes.resize(48)
 	buffer_bytes.encode_u32(0, w)
@@ -449,19 +362,14 @@ func _dispatch_ocean_region_growth_batch(w: int, h: int, groups_x: int,
 	buffer_bytes.encode_float(40, 0.0)
 	buffer_bytes.encode_float(44, 0.0)
 	
-	var compute_list := ctx.rd.compute_list_begin()
-	ctx.rd.compute_list_bind_compute_pipeline(compute_list, ctx.gpu.pipelines["ocean_region_growth"])
-	ctx.rd.compute_list_bind_uniform_set(compute_list, convergence_set, 1)
+	var batch := ctx.gpu.begin_compute()
 	for pass_idx in range(pass_begin, pass_end):
 		buffer_bytes.encode_u32(8, pass_idx)
-		ctx.rd.compute_list_bind_uniform_set(compute_list, texture_sets[pass_idx % 2], 0)
-		ctx.rd.compute_list_set_push_constant(compute_list, buffer_bytes, buffer_bytes.size())
-		ctx.rd.compute_list_dispatch(compute_list, groups_x, groups_y, 1)
+		batch.dispatch("ocean_region_growth", [texture_sets[pass_idx % 2], convergence_set],
+			buffer_bytes, Vector3i(groups_x, groups_y, 1))
 		if pass_idx + 1 < pass_end:
-			ctx.rd.compute_list_add_barrier(compute_list)
-	ctx.rd.compute_list_end()
-	
-	ctx.gpu.submit_gpu_work()
+			batch.barrier()
+	batch.end()
 
 
 ## Copie les textures océaniques du buffer temp vers le buffer principal
@@ -470,37 +378,14 @@ func _copy_ocean_region_textures(w: int, h: int) -> void:
 	ctx._copy_texture(ctx.gpu.textures["ocean_region_cost_temp"], ctx.gpu.textures["ocean_region_cost"], w, h)
 
 
-## Dispatch le shader de nettoyage des régions océaniques
 func _create_ocean_region_cleanup_texture_set(use_swap: bool) -> RID:
 	if not ctx.gpu.shaders.has("ocean_region_cleanup") or not ctx.gpu.shaders["ocean_region_cleanup"].is_valid():
 		return RID()
-	var src_map: RID = ctx.gpu.textures["ocean_region_map"] if not use_swap else ctx.gpu.textures["ocean_region_map_temp"]
-	var dst_map: RID = ctx.gpu.textures["ocean_region_map_temp"] if not use_swap else ctx.gpu.textures["ocean_region_map"]
-	var dst_cost: RID = ctx.gpu.textures["ocean_region_cost_temp"] if not use_swap else ctx.gpu.textures["ocean_region_cost"]
-	
-	var tex_uniforms: Array[RDUniform] = []
-	
-	var mask_uniform = RDUniform.new()
-	mask_uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_IMAGE
-	mask_uniform.binding = 0
-	mask_uniform.add_id(ctx.gpu.textures["water_mask"])
-	tex_uniforms.append(mask_uniform)
-	
-	var map_in_uniform = RDUniform.new()
-	map_in_uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_IMAGE
-	map_in_uniform.binding = 1
-	map_in_uniform.add_id(src_map)
-	tex_uniforms.append(map_in_uniform)
-	
-	var map_out_uniform = RDUniform.new()
-	map_out_uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_IMAGE
-	map_out_uniform.binding = 2
-	map_out_uniform.add_id(dst_map)
-	tex_uniforms.append(map_out_uniform)
-	
-	tex_uniforms.append(ctx.gpu.create_texture_uniform(3, dst_cost))
-	
-	return ctx.rd.uniform_set_create(tex_uniforms, ctx.gpu.shaders["ocean_region_cleanup"], 0)
+	var src_map: String = "ocean_region_map" if not use_swap else "ocean_region_map_temp"
+	var dst_map: String = "ocean_region_map_temp" if not use_swap else "ocean_region_map"
+	var dst_cost: String = "ocean_region_cost_temp" if not use_swap else "ocean_region_cost"
+	return ctx.gpu.get_image_set("ocean_region_cleanup_textures_%d" % int(use_swap),
+		"ocean_region_cleanup", {0: "water_mask", 1: src_map, 2: dst_map, 3: dst_cost})
 
 
 func _dispatch_ocean_region_cleanup_batch(w: int, h: int, groups_x: int,
@@ -513,82 +398,30 @@ func _dispatch_ocean_region_cleanup_batch(w: int, h: int, groups_x: int,
 	if texture_sets.size() < 2 or cleanup_passes <= 0 or not convergence_set.is_valid():
 		return
 
-	# Push constants (16 bytes): avoid per-pass parameter RIDs.
-	var buffer_bytes = PackedByteArray()
-	buffer_bytes.resize(16)
-	buffer_bytes.encode_u32(0, w)
-	buffer_bytes.encode_u32(4, h)
-	buffer_bytes.encode_u32(8, seed_val)
-	buffer_bytes.encode_u32(12, 0)
+	# Push constants (16 octets) : aucun RID de paramètres par passe.
+	var push := PGGPUContext.pack_push_constants([w, h, seed_val, 0])
 	
-	var compute_list := ctx.rd.compute_list_begin()
-	ctx.rd.compute_list_bind_compute_pipeline(compute_list, ctx.gpu.pipelines["ocean_region_cleanup"])
-	ctx.rd.compute_list_bind_uniform_set(compute_list, convergence_set, 1)
+	var batch := ctx.gpu.begin_compute()
 	for cleanup_pass in range(cleanup_passes):
 		var use_swap := ((growth_passes + cleanup_pass) % 2 == 1)
-		ctx.rd.compute_list_bind_uniform_set(
-			compute_list, texture_sets[1 if use_swap else 0], 0
-		)
-		ctx.rd.compute_list_set_push_constant(compute_list, buffer_bytes, buffer_bytes.size())
-		ctx.rd.compute_list_dispatch(compute_list, groups_x, groups_y, 1)
+		batch.dispatch("ocean_region_cleanup", [texture_sets[1 if use_swap else 0], convergence_set],
+			push, Vector3i(groups_x, groups_y, 1))
 		if cleanup_pass + 1 < cleanup_passes:
-			ctx.rd.compute_list_add_barrier(compute_list)
-	ctx.rd.compute_list_end()
-	
-	ctx.gpu.submit_gpu_work()
+			batch.barrier()
+	batch.end()
 
 
-## Dispatch le shader de finalisation des régions océaniques (coloration)
 func _dispatch_ocean_region_finalize(w: int, h: int, groups_x: int, groups_y: int, seed_val: int) -> void:
 	if not ctx.gpu.shaders.has("ocean_region_finalize") or not ctx.gpu.shaders["ocean_region_finalize"].is_valid():
 		push_warning("[Orchestrator] ⚠️ ocean_region_finalize shader non disponible")
 		return
-	
-	var tex_uniforms: Array[RDUniform] = []
-	
-	var map_uniform = RDUniform.new()
-	map_uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_IMAGE
-	map_uniform.binding = 0
-	map_uniform.add_id(ctx.gpu.textures["ocean_region_map"])
-	tex_uniforms.append(map_uniform)
-	
-	var mask_uniform = RDUniform.new()
-	mask_uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_IMAGE
-	mask_uniform.binding = 1
-	mask_uniform.add_id(ctx.gpu.textures["water_mask"])
-	tex_uniforms.append(mask_uniform)
-	
-	tex_uniforms.append(ctx.gpu.create_texture_uniform(2, ctx.gpu.textures["ocean_region_colored"]))
-	
-	var tex_set = ctx.rd.uniform_set_create(tex_uniforms, ctx.gpu.shaders["ocean_region_finalize"], 0)
-	
-	var buffer_bytes = PackedByteArray()
-	buffer_bytes.resize(32)
-	buffer_bytes.encode_u32(0, w)
-	buffer_bytes.encode_u32(4, h)
-	buffer_bytes.encode_u32(8, seed_val)
-	buffer_bytes.encode_u32(12, 42)   # land_color_r (gris)
-	buffer_bytes.encode_u32(16, 42)   # land_color_g
-	buffer_bytes.encode_u32(20, 42)   # land_color_b
-	buffer_bytes.encode_float(24, 0.0)
-	buffer_bytes.encode_float(28, 0.0)
-	
-	var param_buffer = ctx.rd.uniform_buffer_create(buffer_bytes.size(), buffer_bytes)
-	var param_uniform = RDUniform.new()
-	param_uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_UNIFORM_BUFFER
-	param_uniform.binding = 0
-	param_uniform.add_id(param_buffer)
-	var param_set = ctx.rd.uniform_set_create([param_uniform], ctx.gpu.shaders["ocean_region_finalize"], 1)
-	
-	var compute_list = ctx.rd.compute_list_begin()
-	ctx.rd.compute_list_bind_compute_pipeline(compute_list, ctx.gpu.pipelines["ocean_region_finalize"])
-	ctx.rd.compute_list_bind_uniform_set(compute_list, tex_set, 0)
-	ctx.rd.compute_list_bind_uniform_set(compute_list, param_set, 1)
-	ctx.rd.compute_list_dispatch(compute_list, groups_x, groups_y, 1)
-	ctx.rd.compute_list_end()
-	
-	ctx.gpu.submit_gpu_work()
-	
-	ctx.gpu.release_rid(param_set)
-	ctx.gpu.release_rid(param_buffer)
-	ctx.gpu.release_rid(tex_set)
+	var tex_set := ctx.gpu.get_image_set("ocean_region_finalize_textures",
+		"ocean_region_finalize", {
+			0: "ocean_region_map", 1: "water_mask", 2: "ocean_region_colored",
+		})
+	# Bloc push_constant (32 octets) : width, height, seed, couleur de la
+	# terre (gris 42, 42, 42), 2 × padding.
+	ctx.gpu.dispatch("ocean_region_finalize", tex_set, PGGPUContext.pack_push_constants([
+		w, h, seed_val, 42, 42, 42, 0.0, 0.0,
+	]), Vector3i(groups_x, groups_y, 1))
+

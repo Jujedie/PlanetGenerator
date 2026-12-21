@@ -43,8 +43,8 @@ layout(set = 0, binding = 6, r32ui) uniform readonly uimage2D biome_id;
 layout(set = 0, binding = 7, r32ui) uniform readonly uimage2D river_biome_id;
 layout(set = 0, binding = 8, rgba32f) uniform readonly image2D climate_texture;
 
-// === SET 1: PARAMETERS UBO ===
-layout(set = 1, binding = 0, std140) uniform FinalMapParams {
+// === PARAMETERS (push constant, 48 octets) ===
+layout(push_constant, std430) uniform FinalMapParams {
     uint width;
     uint height;
     uint atmosphere_type;
@@ -56,6 +56,7 @@ layout(set = 1, binding = 0, std140) uniform FinalMapParams {
     float water_relief_factor;  // Facteur de réduction du relief sur l'eau (défaut: 0.2)
     float planet_radius_km;     // Rayon réel (km) ; 0 = déduit de la grille (cellules de 1 km²)
     uint render_seed;           // Graine du bruit d'écotones (reproductible)
+    float pad_c;                // Bourrage : le bloc push_constant fait 48 octets
 } params;
 
 // === SET 2: BIOMES SSBO (VEGETATION COLORS) ===

@@ -59,18 +59,19 @@ func run(params: Dictionary, w: int, h: int) -> void:
 	print("  Planet Radius: ", planet_radius, " km")
 	print("  JFA Passes: ", num_passes)
 	
-	# === PASSE 0 : INITIALISATION ===
-	# La passe d'initialisation écrit toujours dans crust_age (B->A).
-	_dispatch_jfa_pass(w, h, groups_x, groups_y, 0, max_dim, spreading_rate, sea_level, true)
-	
-	# === PASSES 1+ : PROPAGATION JFA ===
+	# === PASSES JFA : une seule compute list, barrière entre deux passes ===
+	# La passe d'initialisation écrit toujours dans crust_age (B->A) ; chaque
+	# propagation lit le résultat de la précédente (ping-pong A<->B).
+	var batch := ctx.gpu.begin_compute()
+	_queue_jfa_pass(batch, w, h, groups_x, groups_y, 0, max_dim, spreading_rate, sea_level, true)
 	var step_size = max_dim / 2
 	var pass_idx = 1
 	var current_is_primary = true
 	while step_size >= 1:
 		# Si A est courant, écrire A->B. Sinon écrire B->A.
+		batch.barrier()
 		var write_to_primary = not current_is_primary
-		_dispatch_jfa_pass(w, h, groups_x, groups_y, pass_idx, step_size, spreading_rate, sea_level, write_to_primary)
+		_queue_jfa_pass(batch, w, h, groups_x, groups_y, pass_idx, step_size, spreading_rate, sea_level, write_to_primary)
 		current_is_primary = not current_is_primary
 		step_size = step_size / 2
 		pass_idx += 1
@@ -78,8 +79,10 @@ func run(params: Dictionary, w: int, h: int) -> void:
 	# La finalisation lit toujours crust_age. Si la dernière propagation a
 	# produit crust_age_temp, une dernière relaxation step=1 la ramène dans A.
 	if not current_is_primary:
-		_dispatch_jfa_pass(w, h, groups_x, groups_y, pass_idx, 1, spreading_rate, sea_level, true)
+		batch.barrier()
+		_queue_jfa_pass(batch, w, h, groups_x, groups_y, pass_idx, 1, spreading_rate, sea_level, true)
 		pass_idx += 1
+	batch.end()
 	
 	print("  JFA terminé après ", pass_idx, " passes")
 	
@@ -89,98 +92,22 @@ func run(params: Dictionary, w: int, h: int) -> void:
 	print("[Orchestrator] ✅ Phase 0.5 : Âge de croûte calculé")
 
 
-## Dispatch une passe JFA
-func _dispatch_jfa_pass(w: int, h: int, groups_x: int, groups_y: int, pass_index: int, step_size: int, spreading_rate: float, sea_level: float, use_swap: bool) -> void:
-	# Structure UBO pour crust_age_jfa:
-	# uint width, height, pass_index, step_size (16 bytes)
-	# float spreading_rate, sea_level, padding2, padding3 (16 bytes)
-	# Total: 32 bytes
-	
-	var buffer_bytes = PackedByteArray()
-	buffer_bytes.resize(32)
-	
-	buffer_bytes.encode_u32(0, w)              # width
-	buffer_bytes.encode_u32(4, h)              # height
-	buffer_bytes.encode_u32(8, pass_index)     # pass_index
-	buffer_bytes.encode_u32(12, step_size)     # step_size
-	buffer_bytes.encode_float(16, spreading_rate)  # spreading_rate
-	buffer_bytes.encode_float(20, sea_level)   # sea_level
-	buffer_bytes.encode_float(24, 0.0)         # padding2
-	buffer_bytes.encode_float(28, 0.0)         # padding3
-	
-	var param_buffer = ctx.rd.uniform_buffer_create(buffer_bytes.size(), buffer_bytes)
-	if not param_buffer.is_valid():
-		push_error("[Orchestrator] ❌ Failed to create JFA param buffer")
-		return
-	
-	var param_uniform = RDUniform.new()
-	param_uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_UNIFORM_BUFFER
-	param_uniform.binding = 0
-	param_uniform.add_id(param_buffer)
-	
-	var param_set = ctx.rd.uniform_set_create([param_uniform], ctx.gpu.shaders["crust_age_jfa"], 1)
-	if not param_set.is_valid():
-		push_error("[Orchestrator] ❌ Failed to create JFA param set")
-		ctx.gpu.release_rid(param_buffer)
-		return
-	
-	var compute_list = ctx.rd.compute_list_begin()
-	ctx.rd.compute_list_bind_compute_pipeline(compute_list, ctx.gpu.pipelines["crust_age_jfa"])
+## Ajoute une passe JFA à la compute list `batch` (push constants, pas d'UBO).
+## Bloc push_constant de crust_age_jfa : width, height, pass_index, step_size,
+## spreading_rate, sea_level, padding2, padding3 (32 octets).
+func _queue_jfa_pass(batch: PGGPUContext.PGComputeBatch, w: int, h: int, groups_x: int, groups_y: int, pass_index: int, step_size: int, spreading_rate: float, sea_level: float, use_swap: bool) -> void:
 	var uniform_set_name = "crust_age_jfa_textures_swap" if use_swap else "crust_age_jfa_textures"
-	ctx.rd.compute_list_bind_uniform_set(compute_list, ctx.gpu.uniform_sets[uniform_set_name], 0)
-	ctx.rd.compute_list_bind_uniform_set(compute_list, param_set, 1)
-	ctx.rd.compute_list_dispatch(compute_list, groups_x, groups_y, 1)
-	ctx.rd.compute_list_end()
-	
-	ctx.gpu.submit_gpu_work()
-	
-	ctx.gpu.release_rid(param_set)
-	ctx.gpu.release_rid(param_buffer)
+	batch.dispatch("crust_age_jfa", ctx.gpu.uniform_sets[uniform_set_name],
+		PGGPUContext.pack_push_constants([
+			w, h, pass_index, step_size, spreading_rate, sea_level, 0.0, 0.0,
+		]), Vector3i(groups_x, groups_y, 1))
 
 
-## Dispatch la passe de finalisation (calcul âge + subsidence)
+## Dispatch la passe de finalisation (calcul âge + subsidence).
+## Bloc push_constant : width, height, spreading_rate, planet_radius, max_age,
+## subsidence_coeff, sea_level, padding2 (32 octets).
 func _dispatch_crust_age_finalize(w: int, h: int, groups_x: int, groups_y: int, spreading_rate: float, planet_radius: float, max_age: float, subsidence_coeff: float, sea_level: float) -> void:
-	# Structure UBO pour crust_age_finalize:
-	# uint width, height (8 bytes)
-	# float spreading_rate, planet_radius, max_age, subsidence_coeff, sea_level, padding2 (24 bytes)
-	# Total: 32 bytes
-	
-	var buffer_bytes = PackedByteArray()
-	buffer_bytes.resize(32)
-	
-	buffer_bytes.encode_u32(0, w)                    # width
-	buffer_bytes.encode_u32(4, h)                    # height
-	buffer_bytes.encode_float(8, spreading_rate)    # spreading_rate
-	buffer_bytes.encode_float(12, planet_radius)    # planet_radius
-	buffer_bytes.encode_float(16, max_age)          # max_age
-	buffer_bytes.encode_float(20, subsidence_coeff) # subsidence_coeff
-	buffer_bytes.encode_float(24, sea_level)         # sea_level
-	buffer_bytes.encode_float(28, 0.0)              # padding2
-	
-	var param_buffer = ctx.rd.uniform_buffer_create(buffer_bytes.size(), buffer_bytes)
-	if not param_buffer.is_valid():
-		push_error("[Orchestrator] ❌ Failed to create finalize param buffer")
-		return
-	
-	var param_uniform = RDUniform.new()
-	param_uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_UNIFORM_BUFFER
-	param_uniform.binding = 0
-	param_uniform.add_id(param_buffer)
-	
-	var param_set = ctx.rd.uniform_set_create([param_uniform], ctx.gpu.shaders["crust_age_finalize"], 1)
-	if not param_set.is_valid():
-		push_error("[Orchestrator] ❌ Failed to create finalize param set")
-		ctx.gpu.release_rid(param_buffer)
-		return
-	
-	var compute_list = ctx.rd.compute_list_begin()
-	ctx.rd.compute_list_bind_compute_pipeline(compute_list, ctx.gpu.pipelines["crust_age_finalize"])
-	ctx.rd.compute_list_bind_uniform_set(compute_list, ctx.gpu.uniform_sets["crust_age_finalize_textures"], 0)
-	ctx.rd.compute_list_bind_uniform_set(compute_list, param_set, 1)
-	ctx.rd.compute_list_dispatch(compute_list, groups_x, groups_y, 1)
-	ctx.rd.compute_list_end()
-	
-	ctx.gpu.submit_gpu_work()
-	
-	ctx.gpu.release_rid(param_set)
-	ctx.gpu.release_rid(param_buffer)
+	ctx.gpu.dispatch("crust_age_finalize", ctx.gpu.uniform_sets["crust_age_finalize_textures"],
+		PGGPUContext.pack_push_constants([
+			w, h, spreading_rate, planet_radius, max_age, subsidence_coeff, sea_level, 0.0,
+		]), Vector3i(groups_x, groups_y, 1))

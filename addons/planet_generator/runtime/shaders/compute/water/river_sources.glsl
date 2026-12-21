@@ -26,7 +26,7 @@ layout(set = 0, binding = 1, rgba32f) uniform readonly image2D climate_texture;
 layout(set = 0, binding = 2, r8ui)    uniform readonly uimage2D water_mask;
 layout(set = 0, binding = 3, r32f)    uniform writeonly image2D river_flux;
 
-layout(set = 1, binding = 0, std140) uniform SourceParams {
+layout(push_constant, std430) uniform SourceParams {
     uint width;
     uint height;
     float sea_level;

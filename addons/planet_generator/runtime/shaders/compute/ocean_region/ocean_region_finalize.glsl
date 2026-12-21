@@ -23,7 +23,7 @@ layout(set = 0, binding = 1, r8ui) uniform readonly uimage2D water_mask;
 layout(set = 0, binding = 2, rgba8) uniform writeonly image2D ocean_region_colored;
 
 // === SET 1 : PARAMÈTRES ===
-layout(set = 1, binding = 0, std140) uniform FinalizeParams {
+layout(push_constant, std430) uniform FinalizeParams {
     uint width;
     uint height;
     uint seed;
