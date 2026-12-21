@@ -34,7 +34,7 @@ Une fois pour toutes :
 2. Créer une clé d'API (itch.io → Settings → API keys) et l'ajouter comme **secret** du dépôt : `BUTLER_API_KEY`.
 3. Ajouter la **variable** du dépôt `ITCH_TARGET` = `utilisateur/nom-de-la-page` (par exemple `jujedie/planet-generator`).
 
-À chaque tag, le job `itch.io (butler)` pousse les canaux `windows`, `linux` et `linux-arm64`. Sans la variable `ITCH_TARGET`, le job est sauté. Pousser à la main au besoin : `butler push dossier utilisateur/page:windows --userversion 4.0.0`.
+À chaque tag, le job `itch.io (butler)` pousse les canaux `windows`, `linux` et `linux-arm64`. Sans la variable `ITCH_TARGET`, le job affiche un avertissement et ne pousse rien ; sans le secret, il échoue avec un message clair. Pour (re)pousser sans nouveau tag : Actions > Release > *Run workflow* sur `main` (reconstruit les archives, ne touche pas à la release GitHub). Une relance d'un ancien run réutilise l'ancien fichier du workflow : préférer ce lancement manuel. Pousser à la main au besoin : `butler push dossier utilisateur/page:windows --userversion 4.0.0`.
 
 ## 4. Godot Asset Library
 

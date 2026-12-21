@@ -307,31 +307,45 @@ jobs:
   itch:
     name: itch.io (butler)
     needs: package
-    if: startsWith(github.ref, 'refs/tags/v') && vars.ITCH_TARGET != ''
+    # Sur un tag, ou à la main (Actions > Release > Run workflow) pour (re)pousser
+    # sur itch.io sans toucher à la release GitHub. Les clés sont vérifiées dans
+    # le job : un ITCH_TARGET ou une BUTLER_API_KEY absents donnent un message
+    # clair au lieu d'un job sauté.
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     env:
       BUTLER_API_KEY: ${{ secrets.BUTLER_API_KEY }}
       ITCH_TARGET: ${{ vars.ITCH_TARGET }}
     steps:
-      - name: Vérifier la clé
+      - name: Configuration itch.io
+        id: cfg
         run: |
-          if [ -z "$BUTLER_API_KEY" ]; then
-            echo "::error::Le secret BUTLER_API_KEY manque (voir tools/release/RELEASING.md)"
+          if [ -z "$ITCH_TARGET" ]; then
+            echo "::warning::La variable ITCH_TARGET n'est pas définie (Settings > Secrets and variables > Actions > Variables) : push itch.io ignoré."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          elif [ -z "$BUTLER_API_KEY" ]; then
+            echo "::error::Le secret BUTLER_API_KEY manque (Settings > Secrets and variables > Actions > Secrets ; voir tools/release/RELEASING.md)"
             exit 1
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+            echo "Cible itch.io : $ITCH_TARGET"
           fi
 
       - uses: actions/download-artifact@v4
+        if: steps.cfg.outputs.enabled == 'true'
         with:
           name: release-${{ needs.package.outputs.version }}
           path: dist
 
       - name: Installer butler
+        if: steps.cfg.outputs.enabled == 'true'
         run: |
           curl -fsSL --retry 4 -o butler.zip https://broth.itch.zone/butler/linux-amd64/LATEST/archive/default
           unzip -q butler.zip -d butler
           chmod +x butler/butler
 
       - name: Pousser les canaux
+        if: steps.cfg.outputs.enabled == 'true'
         run: |
           version="${{ needs.package.outputs.version }}"
           mkdir -p push/windows push/linux push/linux-arm64
