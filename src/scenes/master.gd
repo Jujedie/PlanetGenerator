@@ -65,7 +65,6 @@ const GENERATION_PHASE_TRANSLATION_KEYS := {
 	"base_elevation": "GEN_PHASE_BASE_ELEVATION",
 	"crust_age": "GEN_PHASE_CRUST_AGE",
 	"cratering": "GEN_PHASE_CRATERING",
-	"pre_erosion_climate": "GEN_PHASE_PRE_EROSION_CLIMATE",
 	"erosion": "GEN_PHASE_EROSION",
 	"final_climate": "GEN_PHASE_FINAL_CLIMATE",
 	"water": "GEN_PHASE_WATER",
@@ -89,7 +88,6 @@ const GENERATION_PHASE_DETAIL_TRANSLATION_KEYS := {
 	"base_elevation": "GEN_STEP_BASE_ELEVATION",
 	"crust_age": "GEN_STEP_CRUST_AGE",
 	"cratering": "GEN_STEP_CRATERING",
-	"pre_erosion_climate": "GEN_STEP_PRE_EROSION_CLIMATE",
 	"erosion": "GEN_STEP_EROSION",
 	"final_climate": "GEN_STEP_FINAL_CLIMATE",
 	"water": "GEN_STEP_WATER",
@@ -1405,7 +1403,7 @@ func _set_buttons_enabled(enabled: bool) -> void:
 ## @return Dictionary: Un dictionnaire contenant 'seed', 'planet_radius', 'atmo_density', 'gravity', etc.
 func _compile_generation_params() -> Dictionary:
 	var ui = _parameter_workspace.get_values()
-	var generation_seed := int(ui.get("seed", 0))
+	var generation_seed := PGParameterSchema.clamp_seed(ui.get("seed", 0))
 	if generation_seed == 0:
 		randomize()
 		generation_seed = randi()
@@ -1446,16 +1444,6 @@ func _compile_generation_params() -> Dictionary:
 		"gas_giant_target_sharpen": ui["gas_giant_target_sharpen"],
 
 		"terrain_scale": ui["terrain_scale"],
-		"erosion_iterations": ui["erosion_iterations"],
-		"erosion_rate": ui["erosion_rate"],
-		"rain_rate": ui["rain_rate"],
-		"evap_rate": ui["evap_rate"],
-		"flow_rate": ui["flow_rate"],
-		"deposition_rate": ui["deposition_rate"],
-		"capacity_multiplier": ui["capacity_multiplier"],
-		"flux_iterations": ui["flux_iterations"],
-		"base_flux": ui["base_flux"],
-		"propagation_rate": ui["propagation_rate"],
 		"spreading_rate": ui["spreading_rate"],
 		"max_crust_age": ui["max_crust_age"],
 		"subsidence_coeff": ui["subsidence_coeff"],
@@ -1779,6 +1767,11 @@ func _load_preset_from_path(file_path: String) -> bool:
 		push_error("[Preset] Format invalide")
 		return false
 
+	# Anciens presets : les clés retirées (boucle d'érosion supprimée) sont
+	# ignorées avec un avertissement, le reste du preset reste chargé.
+	data = PGParameterSchema.without_retired_keys(data, file_path.get_file())
+	if data.has("seed"):
+		data["seed"] = PGParameterSchema.clamp_seed(data["seed"])
 	if _parameter_workspace != null:
 		_parameter_workspace.apply_values(data)
 		var raw_ui_settings: Variant = data.get("_ui", {})

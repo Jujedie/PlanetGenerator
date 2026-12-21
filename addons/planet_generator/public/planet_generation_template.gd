@@ -16,20 +16,11 @@ extends Resource
 @export var avg_temperature: float = 21.0
 @export var export_worker_count: int = 0
 
-@export_category("Erosion & Tectonics")
+@export_category("Relief & Tectonics")
 @export var terrain_scale: float = 150.0
-@export var erosion_iterations: int = 100
-@export var erosion_rate: float = 0.05
-@export var rain_rate: float = 0.005
-@export var evap_rate: float = 0.02
-@export var flow_rate: float = 0.25
-@export var deposition_rate: float = 0.05
-@export var capacity_multiplier: float = 1.0
-@export var flux_iterations: int = 10
-@export var base_flux: float = 100.0
-@export var propagation_rate: float = 0.8
 @export var spreading_rate: float = 50.0
 @export var max_crust_age: float = 200.0
+## Thermal subsidence of the ocean floor at 100 Ma, in metres.
 @export var subsidence_coeff: float = 2800.0
 
 @export_category("Craters")
@@ -43,6 +34,7 @@ extends Resource
 
 @export_category("Water & Climate")
 @export var ocean_ratio: float = 55.0
+## Fractions from 0 to 1 (the standalone UI shows them as percentages).
 @export var ice_probability: float = 0.9
 @export var global_humidity: float = 0.5
 @export var sea_level: float = 0.0
@@ -83,8 +75,6 @@ const _INT_KEYS: Dictionary = {
 	"seed": true,
 	"planet_type": true,
 	"export_worker_count": true,
-	"erosion_iterations": true,
-	"flux_iterations": true,
 	"nb_cases_regions": true,
 	"nb_cases_ocean_regions": true,
 	"gas_giant_num_bands": true,
@@ -126,6 +116,7 @@ func to_dictionary() -> Dictionary:
 
 
 func apply_dictionary(values: Dictionary, clamp_to_schema: bool = true) -> void:
+	values = PGParameterSchema.without_retired_keys(values, display_name)
 	for key_value in PGParameterSchema.keys():
 		var key := str(key_value)
 		if not values.has(key):
@@ -134,6 +125,10 @@ func apply_dictionary(values: Dictionary, clamp_to_schema: bool = true) -> void:
 		var value: Variant = values[key]
 		if key == "planet_name":
 			set(key, str(value))
+			continue
+		if key == "seed":
+			# Always bounded, even for raw imports: shaders use a 32-bit seed.
+			set(key, PGParameterSchema.clamp_seed(value))
 			continue
 		if key in _INT_KEYS:
 			var integer_value := int(value)

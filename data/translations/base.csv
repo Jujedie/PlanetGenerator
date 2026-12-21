@@ -57,20 +57,10 @@ PLANET_NAME,Planet name,Nom de la planète,Planetname
 PLANET_RADIUS,Planet radius : {val},Rayon de la planète : {val},Planetenradius : {val}
 PLANET_DENSITY,Planet density : {val},Densité de la planète : {val},Planetendichte : {val}
 PLANET_TEMPERATURE_AVG,Average planet temperature : {val},Température moyenne : {val},Durchschnittstemperatur : {val}
-EROSION_TECTONIQUE_CATEGORIE,Erosion & tectonics,Érosion et tectonique,Erosion und Tektonik
-EROSION_ITERATIONS,Erosion iterations : {val},Itérations d'érosion : {val},Erosionsiterationen : {val}
-EROSION_RATE,Erosion rate : {val},Taux d'érosion : {val},Erosionsrate : {val}
-RAIN_RATE,Rain rate : {val},Taux de pluie : {val},Niederschlagsrate : {val}
-EVAP_RATE,Evaporation rate : {val},Taux d'évaporation : {val},Verdunstungsrate : {val}
-FLOW_RATE,Flow rate : {val},Taux d'écoulement : {val},Durchflussrate : {val}
-DEPOSITION_RATE,Deposition rate : {val},Taux de dépôt : {val},Ablagerungsrate : {val}
-CAPACITY_MULTIPLIER,Capacity multiplier : {val},Multiplicateur de capacité : {val},Kapazitätsmultiplikator : {val}
-FLUX_ITERATIONS,Flux iterations : {val},Itérations de flux : {val},Flux-Iterationen : {val}
-BASE_FLUX,Base flux : {val},Flux de base : {val},Basisfluss : {val}
-PROPAGATION_RATE,Propagation rate : {val},Taux de propagation : {val},Ausbreitungsrate : {val}
+EROSION_TECTONIQUE_CATEGORIE,Relief & tectonics,Relief et tectonique,Relief und Tektonik
 SPREADING_RATE,Spreading rate : {val},Taux d'étalement : {val},Ausbreitungsrate : {val}
 MAX_CRUST_AGE,Max crust age : {val},Âge max de la croûte : {val},Maximales Alter der Kruste : {val}
-SUBSIDENCE_COEFFICIENT,Subsidence coefficient : {val},Coefficient d'affaissement : {val},Setzungskoeffizient : {val}
+SUBSIDENCE_COEFFICIENT,Ocean floor subsidence at 100 Ma : {val},Affaissement du plancher océanique à 100 Ma : {val},Absenkung des Ozeanbodens bei 100 Ma : {val}
 CRATER_CATEGORIE,Crater category,Catégorie cratère,Kraterkategorie
 CRATER_DENSITY,Crater density : {val},Densité de cratères : {val},Kraterdichte : {val}
 CRATER_MIN_RADIUS,Crater min radius : {val},Rayon min du cratère : {val},Min. Kraterradius : {val}
@@ -266,7 +256,6 @@ GEN_STEP_GPU_INITIALIZATION,Preparing the graphics processor and map textures,Pr
 GEN_STEP_BASE_ELEVATION,Drawing continents oceans and the base relief,Création des continents des océans et du relief de base,Kontinente Ozeane und Grundrelief werden erstellt
 GEN_STEP_CRUST_AGE,Simulating crust age and seafloor structure,Simulation de l’âge de la croûte et des fonds marins,Simulation von Krustenalter und Meeresbodenstruktur
 GEN_STEP_CRATERING,Adding impact craters allowed by the planet type,Ajout des cratères d’impact adaptés au type de planète,Einschlagkrater passend zum Planetentyp werden hinzugefügt
-GEN_STEP_PRE_EROSION_CLIMATE,Estimating the climate before terrain erosion,Estimation du climat avant l’érosion du terrain,Klima vor der Geländeerosion wird geschätzt
 GEN_STEP_EROSION,Carving terrain drainage and river networks,Érosion du relief et création des réseaux de drainage,Erosion von Gelände und Entwässerungsnetzen
 GEN_STEP_FINAL_CLIMATE,Calculating temperature winds and precipitation,Calcul des températures des vents et des précipitations,Temperatur Winde und Niederschlag werden berechnet
 GEN_STEP_WATER,Classifying oceans lakes and rivers,Classification des océans des lacs et des rivières,Ozeane Seen und Flüsse werden klassifiziert
@@ -293,7 +282,6 @@ GEN_PHASE_GPU_INITIALIZATION,GPU initialization,Initialisation GPU,GPU-Initialis
 GEN_PHASE_BASE_ELEVATION,Base elevation,Relief de base,Basisrelief
 GEN_PHASE_CRUST_AGE,Crust age,Âge de la croûte,Krustenalter
 GEN_PHASE_CRATERING,Cratering,Cratérisation,Kraterbildung
-GEN_PHASE_PRE_EROSION_CLIMATE,Pre-erosion climate,Climat pré-érosion,Klima vor Erosion
 GEN_PHASE_EROSION,Erosion,Érosion,Erosion
 GEN_PHASE_FINAL_CLIMATE,Final climate,Climat final,Endklima
 GEN_PHASE_WATER,Hydrology,Hydrologie,Hydrologie

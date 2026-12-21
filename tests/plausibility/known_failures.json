@@ -52,56 +52,6 @@
       "audit": "R2"
     },
     {
-      "id": "sensitivity.terran.erosion_iterations",
-      "reason": "A4 : run_erosion_phase() force erosion_rate et deposition_rate à 0 ; aucune carte exportée ne dépend de ce curseur.",
-      "audit": "A4"
-    },
-    {
-      "id": "sensitivity.terran.erosion_rate",
-      "reason": "A4 : run_erosion_phase() force erosion_rate et deposition_rate à 0 ; aucune carte exportée ne dépend de ce curseur.",
-      "audit": "A4"
-    },
-    {
-      "id": "sensitivity.terran.deposition_rate",
-      "reason": "A4 : run_erosion_phase() force erosion_rate et deposition_rate à 0 ; aucune carte exportée ne dépend de ce curseur.",
-      "audit": "A4"
-    },
-    {
-      "id": "sensitivity.terran.capacity_multiplier",
-      "reason": "A4 : run_erosion_phase() force erosion_rate et deposition_rate à 0 ; aucune carte exportée ne dépend de ce curseur.",
-      "audit": "A4"
-    },
-    {
-      "id": "sensitivity.terran.rain_rate",
-      "reason": "A4 : run_erosion_phase() force erosion_rate et deposition_rate à 0 ; aucune carte exportée ne dépend de ce curseur.",
-      "audit": "A4"
-    },
-    {
-      "id": "sensitivity.terran.flow_rate",
-      "reason": "A4 : run_erosion_phase() force erosion_rate et deposition_rate à 0 ; aucune carte exportée ne dépend de ce curseur.",
-      "audit": "A4"
-    },
-    {
-      "id": "sensitivity.terran.planet_density",
-      "reason": "A4 : la densité ne sert qu'à la gravité de la phase d'érosion désactivée.",
-      "audit": "A4"
-    },
-    {
-      "id": "sensitivity.terran.flux_iterations",
-      "reason": "A4 : l'accumulation de flux de la phase d'érosion n'est plus lue ; les rivières viennent du solveur Priority-Flood.",
-      "audit": "A4"
-    },
-    {
-      "id": "sensitivity.terran.base_flux",
-      "reason": "A4 : l'accumulation de flux de la phase d'érosion n'est plus lue ; les rivières viennent du solveur Priority-Flood.",
-      "audit": "A4"
-    },
-    {
-      "id": "sensitivity.terran.propagation_rate",
-      "reason": "A4 : l'accumulation de flux de la phase d'érosion n'est plus lue ; les rivières viennent du solveur Priority-Flood.",
-      "audit": "A4"
-    },
-    {
       "id": "sensitivity.terran.max_crust_age",
       "reason": "À analyser : âge maximal de croûte sans effet mesurable sur l'altitude à 752×376 (borne ou saturation probable dans la phase crust_age).",
       "audit": "nouveau"
