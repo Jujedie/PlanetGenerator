@@ -113,8 +113,6 @@ func _run_surface_preview_pipeline(
 	orchestrator.run_base_elevation_phase(params, width, height)
 	orchestrator.run_crust_age_phase(params, width, height)
 	orchestrator.run_cratering_phase(params, width, height)
-	orchestrator.run_pre_erosion_climate_phase(params, width, height)
-	orchestrator.run_erosion_phase(params, width, height)
 	orchestrator.run_atmosphere_phase(params, width, height)
 	orchestrator.run_water_phase(params, width, height)
 	orchestrator.run_ice_caps_phase(params, width, height)

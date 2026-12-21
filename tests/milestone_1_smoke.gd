@@ -197,8 +197,6 @@ func _generate_snapshot() -> Dictionary:
 	var crust_geo := gpu.readback_texture_raw("geo")
 	var crust_data := gpu.readback_texture_raw("crust_age")
 
-	orchestrator.run_pre_erosion_climate_phase(params, TEST_RESOLUTION.x, TEST_RESOLUTION.y)
-	orchestrator.run_erosion_phase(params, TEST_RESOLUTION.x, TEST_RESOLUTION.y)
 	var eroded_geo := gpu.readback_texture_raw("geo")
 	orchestrator.run_atmosphere_phase(params, TEST_RESOLUTION.x, TEST_RESOLUTION.y)
 	var cloud_data := gpu.readback_texture_raw("clouds")

@@ -189,8 +189,6 @@ func _generate_snapshot(obsolete_river_iterations: int) -> Dictionary:
 
 	orchestrator.run_base_elevation_phase(params, test_resolution.x, test_resolution.y)
 	orchestrator.run_crust_age_phase(params, test_resolution.x, test_resolution.y)
-	orchestrator.run_pre_erosion_climate_phase(params, test_resolution.x, test_resolution.y)
-	orchestrator.run_erosion_phase(params, test_resolution.x, test_resolution.y)
 	orchestrator.run_atmosphere_phase(params, test_resolution.x, test_resolution.y)
 	orchestrator.run_water_phase(params, test_resolution.x, test_resolution.y)
 
