@@ -56,4 +56,4 @@ Tant que le brouillon n'est pas publié, on peut déplacer le tag sur un commit 
 
 ## Site GitHub Pages
 
-Le dossier `site/` est publié sur <https://jujedie.github.io/PlanetGenerator/> par `.github/workflows/pages.yml`, à chaque modification fusionnée dans `main` (ou à la main avec « Run workflow »). Prérequis, une seule fois : Settings > Pages > Source = « GitHub Actions ». Chaque devlog interactif a son dossier (`site/devlog-X.Y.Z/index.html`) ; `site/index.html` redirige vers le plus récent.
+Le dossier `site/` est publié sur <https://jujedie.github.io/PlanetGenerator/> par `.github/workflows/pages.yml`, à chaque modification fusionnée dans `main` (ou à la main avec « Run workflow »). Prérequis, une seule fois : Settings > Pages > Source = « GitHub Actions ». Chaque devlog interactif a son dossier (`site/devlog-X.Y.Z/index.html`) ; `site/index.html` est la page de présentation, avec un lien vers le plus récent.
