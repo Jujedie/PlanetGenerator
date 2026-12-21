@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://chid33fantvrd"
+path="res://.godot/imported/cloud_step.glsl-126ac7d328bda1286a24b98dfc0d05bd.res"
+
+[deps]
+
+source_file="res://addons/planet_generator/runtime/shaders/compute/clouds_runtime/cloud_step.glsl"
+dest_files=["res://.godot/imported/cloud_step.glsl-126ac7d328bda1286a24b98dfc0d05bd.res"]
+
+[params]
+

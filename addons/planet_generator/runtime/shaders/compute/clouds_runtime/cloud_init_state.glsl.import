@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://dr1afaho6ostb"
+path="res://.godot/imported/cloud_init_state.glsl-7b5ecbb32a1bf1d8811896f62e27db62.res"
+
+[deps]
+
+source_file="res://addons/planet_generator/runtime/shaders/compute/clouds_runtime/cloud_init_state.glsl"
+dest_files=["res://.godot/imported/cloud_init_state.glsl-7b5ecbb32a1bf1d8811896f62e27db62.res"]
+
+[params]
+

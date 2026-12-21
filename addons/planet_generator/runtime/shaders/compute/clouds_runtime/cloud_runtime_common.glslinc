@@ -1,0 +1,89 @@
+// ============================================================================
+// CLOUD RUNTIME COMMON - outils partagés de la simulation de nuages (lot L17)
+// ============================================================================
+// Prérequis : inclure planet_geometry.glslinc avant ce fichier.
+//
+// Convention : toutes les textures de la simulation sont des grilles de la même
+// projection équivalente de Lambert que le reste du générateur (x = longitude,
+// y = sin(latitude)), raccordées en longitude et bornées aux pôles. Les
+// échantillonneurs ci-dessous sont bilinéaires et raccordent 0°/360°.
+// ============================================================================
+
+#ifndef PG_CLOUD_RUNTIME_COMMON_GLSLINC
+#define PG_CLOUD_RUNTIME_COMMON_GLSLINC
+
+// Fabrique un échantillonneur bilinéaire (position continue en cellules, le
+// centre de la cellule (x, y) valant (x + 0.5, y + 0.5)) pour une image.
+#define PG_CLOUD_BILINEAR(NAME, IMG) \
+vec4 NAME(vec2 pos, uint w, uint h) { \
+    vec2 q = pos - vec2(0.5); \
+    ivec2 i0 = ivec2(floor(q)); \
+    vec2 f = q - vec2(i0); \
+    vec4 a = imageLoad(IMG, pg_wrap_cell(i0, w, h)); \
+    vec4 b = imageLoad(IMG, pg_wrap_cell(i0 + ivec2(1, 0), w, h)); \
+    vec4 c = imageLoad(IMG, pg_wrap_cell(i0 + ivec2(0, 1), w, h)); \
+    vec4 d = imageLoad(IMG, pg_wrap_cell(i0 + ivec2(1, 1), w, h)); \
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y); \
+}
+
+// --- Bruit de valeur 3D (tout est évalué sur la sphère : aucune couture) -----
+
+uint pgc_hash(uint x) {
+    x ^= x >> 16;
+    x *= 0x85ebca6bu;
+    x ^= x >> 13;
+    x *= 0xc2b2ae35u;
+    x ^= x >> 16;
+    return x;
+}
+
+float pgc_rand(uint h) {
+    return float(h) / 4294967295.0;
+}
+
+float pgc_fade(float t) {
+    return t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
+}
+
+float pgc_value_noise(vec3 p, uint seed_offset) {
+    vec3 i = floor(p);
+    vec3 f = fract(p);
+    vec3 u = vec3(pgc_fade(f.x), pgc_fade(f.y), pgc_fade(f.z));
+    ivec3 ii = ivec3(i + 10000.0);
+    uint ix = uint(ii.x) + seed_offset;
+    uint iy = uint(ii.y);
+    uint iz = uint(ii.z);
+    float c000 = pgc_rand(pgc_hash(ix ^ pgc_hash(iy ^ pgc_hash(iz))));
+    float c100 = pgc_rand(pgc_hash((ix + 1u) ^ pgc_hash(iy ^ pgc_hash(iz))));
+    float c010 = pgc_rand(pgc_hash(ix ^ pgc_hash((iy + 1u) ^ pgc_hash(iz))));
+    float c110 = pgc_rand(pgc_hash((ix + 1u) ^ pgc_hash((iy + 1u) ^ pgc_hash(iz))));
+    float c001 = pgc_rand(pgc_hash(ix ^ pgc_hash(iy ^ pgc_hash(iz + 1u))));
+    float c101 = pgc_rand(pgc_hash((ix + 1u) ^ pgc_hash(iy ^ pgc_hash(iz + 1u))));
+    float c011 = pgc_rand(pgc_hash(ix ^ pgc_hash((iy + 1u) ^ pgc_hash(iz + 1u))));
+    float c111 = pgc_rand(pgc_hash((ix + 1u) ^ pgc_hash((iy + 1u) ^ pgc_hash(iz + 1u))));
+    float x00 = mix(c000, c100, u.x);
+    float x10 = mix(c010, c110, u.x);
+    float x01 = mix(c001, c101, u.x);
+    float x11 = mix(c011, c111, u.x);
+    return mix(mix(x00, x10, u.y), mix(x01, x11, u.y), u.z);
+}
+
+float pgc_fbm(vec3 p, int octaves, float gain, float lacunarity, uint seed_offset) {
+    float value = 0.0;
+    float amplitude = 0.5;
+    float frequency = 1.0;
+    float norm = 0.0;
+    for (int i = 0; i < octaves; i++) {
+        value += amplitude * pgc_value_noise(p * frequency, seed_offset + uint(i) * 1000u);
+        norm += amplitude;
+        amplitude *= gain;
+        frequency *= lacunarity;
+    }
+    return value / norm;
+}
+
+// Opacité visible d'un nuage d'eau condensée `c` (mm équivalents) : au-delà de
+// quelques dixièmes de mm le nuage masque le sol.
+const float PG_CLOUD_OPACITY_SCALE_MM = 0.8;
+
+#endif

@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://clowqvd1161d2"
+path="res://.godot/imported/cloud_resample.glsl-e7dfbd76468075dae0479a2a0ea16bc8.res"
+
+[deps]
+
+source_file="res://addons/planet_generator/runtime/shaders/compute/clouds_runtime/cloud_resample.glsl"
+dest_files=["res://.godot/imported/cloud_resample.glsl-e7dfbd76468075dae0479a2a0ea16bc8.res"]
+
+[params]
+
