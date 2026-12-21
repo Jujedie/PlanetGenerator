@@ -1,6 +1,11 @@
 class_name PGCartographicRenderer
 extends RefCounted
 
+## Intensité des isolignes (miroir de export_cartography.glsl).
+const MAJOR_CONTOUR_MIX := 0.55
+const MINOR_CONTOUR_MIX := 0.32
+const WATER_MAJOR_CONTOUR_SHADE := 0.82
+
 ## Cartographic output renderer. It never mutates physical simulation buffers.
 ## render_full_map is the CPU reference (also used on haloed tile data by the
 ## tiled path); render_full_map_gpu applies the same pixel rules in
@@ -82,10 +87,15 @@ static func render_full_map(geo_data: PackedByteArray, water_data: PackedByteArr
 			var contour_kind := _contour_kind(geo_data, x, y, dimensions,
 				height_m, water_type, sea_level, intervals,
 				waterless_surface, waterless_min)
-			if contour_kind == 2:
-				color = color.lerp(palette.major_contour, 0.72)
+			if water_type != 0:
+				# En mer, seulement les isobathes majeures, en bleu assombri :
+				# les mineures couvraient l'océan de hachures.
+				if contour_kind == 2:
+					color = color * WATER_MAJOR_CONTOUR_SHADE
+			elif contour_kind == 2:
+				color = color.lerp(palette.major_contour, MAJOR_CONTOUR_MIX)
 			elif contour_kind == 1:
-				color = color.lerp(palette.minor_contour, 0.48)
+				color = color.lerp(palette.minor_contour, MINOR_CONTOUR_MIX)
 			if _is_coast(water_data, x, y, dimensions):
 				color = color.lerp(palette.coastline, 0.82)
 			_write_color(output, index * 4, color)
@@ -333,8 +343,8 @@ static func render_grid_overlay(dimensions: Vector2i, palette: PGCartographicPal
 static func _base_color(height_m: float, water_type: int,
 		palette: PGCartographicPalette, sea_level: float) -> Color:
 	if water_type == 1:
-		var depth := maxf(sea_level - height_m, 0.0)
-		return palette.saltwater.darkened(clampf(depth / 12000.0, 0.0, 0.28))
+		# Bathymétrie en teintes de la palette (bleus plus sombres en profondeur).
+		return palette.color_for_elevation(minf(height_m - sea_level, -1.0))
 	if water_type == 2:
 		return palette.freshwater
 	return palette.color_for_elevation(height_m)

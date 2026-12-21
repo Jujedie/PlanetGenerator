@@ -34,6 +34,17 @@ var _waterless_elevation_range := Vector2(INF, -INF)
 const _ADMIN_STAT_STRIDE := 32
 const _ADMIN_PAIR_STRIDE := 8
 const _ADMIN_COLOR_ROW_STRIDE := 32
+## Teintes douces des plaques et couleurs des frontières tracées sur
+## plaques_map (miroir de export_plates.glsl).
+const PLATE_COLORS: Array[Color] = [
+	Color(0.890, 0.655, 0.631), Color(0.663, 0.812, 0.627), Color(0.639, 0.722, 0.871),
+	Color(0.902, 0.824, 0.561), Color(0.812, 0.651, 0.839), Color(0.624, 0.827, 0.812),
+	Color(0.918, 0.725, 0.541), Color(0.722, 0.651, 0.863), Color(0.725, 0.804, 0.557),
+	Color(0.843, 0.690, 0.659), Color(0.659, 0.769, 0.902), Color(0.851, 0.816, 0.651),
+]
+const PLATE_BORDER_CONVERGENT := Color(0.702, 0.227, 0.227)
+const PLATE_BORDER_DIVERGENT := Color(0.184, 0.435, 0.702)
+const PLATE_BORDER_TRANSFORM := Color(0.816, 0.541, 0.173)
 const _ADMIN_MOMENT_SCALE := 1024
 const _ADMIN_EXTRACT_MAX_RETRIES := 3
 
@@ -236,6 +247,8 @@ func export_maps(gpu : PGGPUContext, output_dir: String, generation_params: Dict
 		export_shader_specs.append(["res://addons/planet_generator/runtime/shaders/compute/export/export_topology.glsl", "export_topology"])
 	if bool(_export_stage_plan.get("plates", true)):
 		export_shader_specs.append(["res://addons/planet_generator/runtime/shaders/compute/export/export_plates.glsl", "export_plates"])
+	if bool(_export_stage_plan.get("climate", true)):
+		export_shader_specs.append(["res://addons/planet_generator/runtime/shaders/compute/export/export_coastline.glsl", "export_coastline"])
 	if bool(_export_stage_plan.get("final_map", true)):
 		export_shader_specs.append(["res://addons/planet_generator/runtime/shaders/compute/export/export_final_map.glsl", "export_final_map"])
 	if bool(_export_stage_plan.get("administration", true)):
@@ -2578,12 +2591,7 @@ func _export_plates_map(plates_data: PackedByteArray, output_dir: String,
 	var values := plates_data.to_float32_array()
 	if values.size() < width * height * 4:
 		return result
-	var plate_colors = [
-		Color(0.8, 0.2, 0.2), Color(0.2, 0.8, 0.2), Color(0.2, 0.2, 0.8),
-		Color(0.8, 0.8, 0.2), Color(0.8, 0.2, 0.8), Color(0.2, 0.8, 0.8),
-		Color(0.9, 0.5, 0.1), Color(0.5, 0.2, 0.7), Color(0.3, 0.6, 0.3),
-		Color(0.6, 0.3, 0.3), Color(0.4, 0.4, 0.7), Color(0.7, 0.7, 0.4),
-	]
+	var plate_colors := PLATE_COLORS
 	var path_plates := output_dir.path_join("plaques_map.png")
 	var path_borders := output_dir.path_join("plaques_bordures_map.png")
 	var want_plates := PGExportCatalog.should_keep("plaques_map", params, path_plates)
@@ -2606,13 +2614,6 @@ func _export_plates_map(plates_data: PackedByteArray, output_dir: String,
 			if absf(convergence_type) > 0.5:
 				color = color.darkened(0.2) if convergence_type > 0.0 else color.lightened(0.2)
 			var dst := pixel_index * 4
-			if want_plates:
-				colored[dst] = clampi(roundi(color.r * 255.0), 0, 255)
-				colored[dst + 1] = clampi(roundi(color.g * 255.0), 0, 255)
-				colored[dst + 2] = clampi(roundi(color.b * 255.0), 0, 255)
-				colored[dst + 3] = 255
-			if not want_borders:
-				continue
 			var is_border := false
 			for dx in range(-1, 2):
 				for dy in range(-1, 2):
@@ -2626,6 +2627,19 @@ func _export_plates_map(plates_data: PackedByteArray, output_dir: String,
 						break
 				if is_border:
 					break
+			if want_plates:
+				if is_border:
+					color = (
+						PLATE_BORDER_CONVERGENT if convergence_type > 0.5
+						else (PLATE_BORDER_DIVERGENT if convergence_type < -0.5
+						else PLATE_BORDER_TRANSFORM)
+					)
+				colored[dst] = clampi(roundi(color.r * 255.0), 0, 255)
+				colored[dst + 1] = clampi(roundi(color.g * 255.0), 0, 255)
+				colored[dst + 2] = clampi(roundi(color.b * 255.0), 0, 255)
+				colored[dst + 3] = 255
+			if not want_borders:
+				continue
 			if is_border:
 				var border_color := Color(1.0, 0.5, 0.0, 1.0)
 				if convergence_type > 0.5:
@@ -2645,6 +2659,52 @@ func _export_plates_map(plates_data: PackedByteArray, output_dir: String,
 		if _save_png(border_image, path_borders) == OK:
 			result["plaques_bordures_map"] = path_borders
 	return result
+
+## Cartes climatiques qui reçoivent un trait de côte à l'export.
+const COASTLINE_CLIMATE_MAPS := ["temperature_colored", "precipitation_colored"]
+
+
+## Ajoute le trait de côte (export_coastline.glsl) à une carte RGBA8 du GPU.
+## Renvoie `fallback` tel quel si le shader, le masque d'eau ou la planète
+## (sans eau) ne s'y prêtent pas.
+func _apply_coastline_gpu(gpu: PGGPUContext, tex_id: String, width: int,
+		height: int, fallback: PackedByteArray) -> PackedByteArray:
+	if (
+		int(params.get("planet_type", 0)) in [3, 5]
+		or not gpu.pipelines.has("export_coastline")
+		or not gpu.textures.has("water_mask")
+		or not gpu.textures["water_mask"].is_valid()
+		or not gpu.textures.has(tex_id)
+	):
+		return fallback
+	var rd := gpu.rd
+	var output := _create_export_rgba8_texture(gpu, width, height)
+	if not output.is_valid():
+		return fallback
+	var uniform_set := rd.uniform_set_create([
+		gpu.create_texture_uniform(0, gpu.textures["water_mask"]),
+		gpu.create_texture_uniform(1, gpu.textures[tex_id]),
+		gpu.create_texture_uniform(2, output),
+	], gpu.shaders["export_coastline"], 0)
+	if not uniform_set.is_valid():
+		gpu.release_rid(output)
+		return fallback
+	var push := PackedByteArray()
+	push.resize(16)
+	push.encode_u32(0, width)
+	push.encode_u32(4, height)
+	var compute_list := rd.compute_list_begin()
+	rd.compute_list_bind_compute_pipeline(compute_list, gpu.pipelines["export_coastline"])
+	rd.compute_list_bind_uniform_set(compute_list, uniform_set, 0)
+	rd.compute_list_set_push_constant(compute_list, push, push.size())
+	rd.compute_list_dispatch(compute_list, ceili(width / 16.0), ceili(height / 16.0), 1)
+	rd.compute_list_end()
+	gpu.submit_gpu_work()
+	var data := _read_texture_rid(gpu, output, "coastline_" + tex_id)
+	gpu.release_rid(uniform_set)
+	gpu.release_rid(output)
+	return data if data.size() == width * height * 4 else fallback
+
 
 func _export_climate_maps_without_clouds(gpu: PGGPUContext, output_dir: String) -> Dictionary:
 	print("[Exporter] Exporting climate maps without clouds (temp + precip)...")
@@ -2688,6 +2748,8 @@ func _export_climate_maps_without_clouds(gpu: PGGPUContext, output_dir: String) 
 				": expected ", expected_size, ", got ", data.size())
 			continue
 		
+		if tex_id in COASTLINE_CLIMATE_MAPS:
+			data = _apply_coastline_gpu(gpu, str(tex_id), width, height, data)
 		var img = Image.create_from_data(width, height, false, Image.FORMAT_RGBA8, data)
 		
 		if not img:
@@ -2773,6 +2835,8 @@ func _export_climate_maps_optimized(gpu: PGGPUContext, output_dir: String) -> Di
 			continue
 		
 		# Créer l'image directement à partir des données (pas de boucle!)
+		if tex_id in COASTLINE_CLIMATE_MAPS:
+			data = _apply_coastline_gpu(gpu, str(tex_id), width, height, data)
 		var img = Image.create_from_data(width, height, false, Image.FORMAT_RGBA8, data)
 		
 		if not img:
