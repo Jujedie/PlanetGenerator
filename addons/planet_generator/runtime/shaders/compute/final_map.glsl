@@ -696,6 +696,15 @@ float landCryosphereCoverage(
 // dans un disque d'environ 40 km². L'océan et les grands lacs touchent
 // toujours le cercle et sont rendus normalement.
 const float SMALL_WATER_RADIUS_KM = 3.5;
+// Profondeur apparente des eaux douces (lacs et rivières) : sombres comme vues
+// d'orbite, sans prendre le turquoise des hauts-fonds marins.
+const float FRESHWATER_DISPLAY_DEPTH_M = 700.0;
+
+// Visibilité du modelé du fond sous l'eau : nette sur les plateaux et talus,
+// effacée avec la profondeur (la colonne d'eau absorbe la lumière du fond).
+float bathymetricReliefScale(float depth_m) {
+    return mix(1.6, 0.55, smoothstep(60.0, 3500.0, depth_m));
+}
 
 bool isWaterAt(ivec2 p, int w, int h) {
     return imageLoad(water_colored, wrappedPosition(p, w, h)).a > 0.0;
@@ -770,11 +779,11 @@ void main() {
     if (is_water) {
         // Un lac d'eau douce n'a pas de profondeur connue par rapport à sa
         // surface (sa cote est au-dessus de la mer). Vu d'orbite, un lac est
-        // plus sombre que les hauts-fonds : on le rend comme une eau d'environ 320 m plutôt qu'avec le
+        // plus sombre que les hauts-fonds : on le rend comme une eau d'environ 700 m plutôt qu'avec le
         // turquoise des hauts-fonds côtiers.
         float water_depth = max(-relative_height, 0.0);
         if (is_fresh_lake) {
-            water_depth = max(water_depth, 320.0);
+            water_depth = max(water_depth, FRESHWATER_DISPLAY_DEPTH_M);
         }
         color = planetaryWaterSurface(
             water_depth,
@@ -890,9 +899,8 @@ void main() {
         // Ombrage bathymétrique : le modelé du fond reste lisible sur les
         // plateaux et talus, puis s'efface avec la profondeur (la colonne
         // d'eau absorbe la lumière réfléchie par le fond).
-        float depth_m = max(-relative_height, 0.0);
         effective_strength *= params.water_relief_factor
-            * mix(1.6, 0.55, smoothstep(60.0, 3500.0, depth_m));
+            * bathymetricReliefScale(max(-relative_height, 0.0));
     } else if (params.atmosphere_type == 0u) {
         // Les micro-terrasses d'érosion des plaines ne doivent pas devenir des
         // vagues. Le modelé fort est réservé aux collines et chaînes rugueuses.
@@ -929,12 +937,13 @@ void main() {
     // exactement la même palette planétaire et le même relief atténué qu'un lac.
     if (is_river) {
         color = planetaryWaterSurface(
-            0.0,
+            FRESHWATER_DISPLAY_DEPTH_M,
             freshwaterSourceColor(params.atmosphere_type),
             params.atmosphere_type
         );
         float river_relief_light = (shading - 0.5) * 2.0
-            * params.relief_strength * params.water_relief_factor;
+            * params.relief_strength * params.water_relief_factor
+            * bathymetricReliefScale(max(-relative_height, 0.0));
         color = clamp(color + vec3(river_relief_light), vec3(0.0), vec3(1.0));
     }
     

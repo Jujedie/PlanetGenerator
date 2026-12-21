@@ -309,16 +309,21 @@ func _inject_water_river_probe(inputs: Dictionary, biomes: Array,
 	if land_biome_index < 0:
 		return {}
 	var y := PREVIEW_HEIGHT / 2
+	# Depuis le lot L13, une étendue d'eau qui tient dans un disque d'environ
+	# 40 km² est rendue en zone humide : le lac de la sonde doit donc être un
+	# vrai lac (11 x 7 cellules, plus large que le cercle de 3,5 km).
 	var lake := Vector2i(
-		land_biome_index * PREVIEW_WIDTH_PER_BIOME + 7, y
+		land_biome_index * PREVIEW_WIDTH_PER_BIOME + 6, y
 	)
-	var river := Vector2i(lake.x + 1, y)
-	var lake_offset := (lake.y * resolution.x + lake.x) * 4
+	var river := Vector2i(lake.x + 8, y)
 	var river_offset := (river.y * resolution.x + river.x) * 4
 	var water: PackedByteArray = inputs["water"]
 	var river_flux: PackedByteArray = inputs["river_flux"]
 	var river_biome_id: PackedByteArray = inputs["river_biome_id"]
-	_encode_color(water, lake_offset, Color8(69, 132, 210, 255))
+	for dy in range(-3, 4):
+		for dx in range(-5, 6):
+			var lake_offset := ((lake.y + dy) * resolution.x + lake.x + dx) * 4
+			_encode_color(water, lake_offset, Color8(69, 132, 210, 255))
 	river_flux.encode_float(river_offset, 1_000_000.0)
 	river_biome_id.encode_u32(river_offset, 0)
 	inputs["water"] = water

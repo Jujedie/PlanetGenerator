@@ -58,7 +58,8 @@ func _run() -> void:
 	valid = valid and final_shader.contains("localTerrainDetail")
 	valid = valid and final_shader.contains("atmosphere_type <= 4u")
 	valid = valid and final_shader.contains("temperature,\n    float humidity,\n    float relative_height")
-	valid = valid and final_shader.contains("if (has_surface_ice && is_water)")
+	# Banquise uniquement sur l'eau (is_water_cell inclut les zones humides du lot L13).
+	valid = valid and final_shader.contains("if (has_surface_ice && is_water_cell)")
 	# Banquise strictement maritime, en kilomètres et non en pixels (lot L2).
 	valid = valid and ice_shader.contains("if (isLand(pixel)")
 	valid = valid and ice_shader.contains("planet_radius_km")
