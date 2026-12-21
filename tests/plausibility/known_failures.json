@@ -22,6 +22,11 @@
       "audit": "nouveau"
     },
     {
+      "id": "sensitivity.terran.freshwater_max_size",
+      "reason": "À analyser : transmis au solveur hydrologique via saltwater_min_size, mais sans effet mesurable à 752×376 (aucune masse d'eau entre 500 et 1000 cellules avec la graine de test, ou seuil inopérant).",
+      "audit": "nouveau"
+    },
+    {
       "id": "sensitivity.terran.region_budget_variation",
       "reason": "À analyser : variation de budget des régions sans effet sur region_map.",
       "audit": "nouveau"
