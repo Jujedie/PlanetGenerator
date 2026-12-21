@@ -44,6 +44,9 @@ extends RefCounted
 ## netteté pilotent toujours l'advection.
 
 var ctx: PGGPUOrchestrator
+## Dernier champ calculé par run() (lot L16) : nom de la texture de colorant
+## final et structure CPU (profil, vortex, palette), pour le détail à la demande.
+var last_field: Dictionary = {}
 
 ## Références de l'échelle de Rhines : la valeur par défaut de
 ## `gas_giant_num_bands` (12 alternances zone/ceinture par hémisphère, comme
@@ -103,7 +106,7 @@ func run(params: Dictionary, w: int, h: int) -> void:
 	var eddy_strength = float(params.get("gas_giant_eddy_strength", 2.5))
 	var advection_dt = float(params.get("gas_giant_advection_dt", 1.4))
 	var rotation_h = maxf(float(params.get("rotation_period_hours", 24.0)), 1.0)
-	var radius_km = maxf(float(params.get("planet_radius", RHINES_REF_RADIUS_KM)), 1.0)
+	var radius_km = rhines_radius_km(params)
 
 	# --- Iteration count: scale with resolution -----------------------------
 	# Displacement per iteration is roughly constant in PIXELS (velocity/dt
@@ -130,29 +133,24 @@ func run(params: Dictionary, w: int, h: int) -> void:
 	var advection_sharpen = pow(target_total_sharpen, 1.0 / float(advection_iterations))
 
 	# --- Structure physique (CPU, déterministe) ------------------------------
-	var band_count := rhines_band_count(rotation_h, radius_km, jet_strength, num_bands_param)
-	var rng := RandomNumberGenerator.new()
-	rng.seed = hash([seed_val, "pg_gas_giant_structure"])
-	var polar_lat_n := 62.0 + rng.randf_range(-3.0, 3.0)
-	var polar_lat_s := 62.0 + rng.randf_range(-3.0, 3.0)
-	var profile := build_jet_profile(rng, band_count, polar_lat_n, polar_lat_s)
-	var vortices := build_vortices(rng, profile)
-	var palette := gas_palette(avg_temperature, seed_val)
+	var built := build_structure(params)
+	var vortices: Array = built["vortices"]
 	print("  • Rhines : %.1f bandes/hémisphère (P=%.1f h, R=%.0f km, U=%.1f, ×%.2f), %d vortex" % [
-		band_count, rotation_h, radius_km, jet_strength, num_bands_param / RHINES_REF_BANDS, vortices.size(),
+		float(built["band_count"]), rotation_h, radius_km, jet_strength, num_bands_param / RHINES_REF_BANDS, vortices.size(),
 	])
 
-	var profile_buffer: RID = ctx.rd.storage_buffer_create(profile["bytes"].size(), profile["bytes"])
-	var vortex_bytes := _encode_vortices(vortices)
+	var profile_bytes: PackedByteArray = built["profile"]["bytes"]
+	var profile_buffer: RID = ctx.rd.storage_buffer_create(profile_bytes.size(), profile_bytes)
+	var vortex_bytes: PackedByteArray = built["vortex_bytes"]
 	var vortex_buffer: RID = ctx.rd.storage_buffer_create(vortex_bytes.size(), vortex_bytes)
 	var structure := {
 		"profile_buffer": profile_buffer,
 		"vortex_buffer": vortex_buffer,
 		"vortex_count": vortices.size(),
-		"band_count": band_count,
-		"polar_lat_n": polar_lat_n,
-		"polar_lat_s": polar_lat_s,
-		"palette": palette,
+		"band_count": built["band_count"],
+		"polar_lat_n": built["polar_lat_n"],
+		"polar_lat_s": built["polar_lat_s"],
+		"palette": built["palette"],
 	}
 
 	# === PASSE 1 : CHAMP DE VÉLOCITÉ (calculé une seule fois) ===
@@ -180,6 +178,16 @@ func run(params: Dictionary, w: int, h: int) -> void:
 	if advection_completed and advection_iterations % 2 == 1:
 		final_dye_texture = ctx.gpu.textures["gas_dye_b"]
 
+	# Champ grossier réutilisable (lot L16) : colorant final et structure CPU.
+	last_field = {
+		"dye_texture_name": "gas_dye_b" if final_dye_texture == ctx.gpu.textures["gas_dye_b"] else "gas_dye_a",
+		"structure": built,
+		"seed": seed_val,
+		"avg_temperature": avg_temperature,
+		"cylinder_radius": cylinder_radius,
+		"advection_iterations": advection_iterations,
+	}
+
 	# === PASSE 4 : COMPOSITION FINALE ===
 	_dispatch_gas_giant_final(w, h, groups_x, groups_y, seed_val, cylinder_radius, avg_temperature, final_dye_texture, structure)
 
@@ -191,6 +199,44 @@ func run(params: Dictionary, w: int, h: int) -> void:
 # ============================================================================
 # STRUCTURE PHYSIQUE
 # ============================================================================
+
+## Rayon utilisé pour l'échelle de Rhines. Par défaut le rayon de la planète
+## (les rayons de maquette du générateur n'ont de sens que rapportés à
+## RHINES_REF_RADIUS_KM). Le chemin à 1 km² des géantes (PGGasGiantAtmosphere)
+## fournit `gas_giant_rhines_radius_km` : le rayon réel ramené à la référence
+## de Jupiter, si bien que Jupiter donne 12 bandes par hémisphère.
+static func rhines_radius_km(params: Dictionary) -> float:
+	return maxf(float(params.get("gas_giant_rhines_radius_km",
+		params.get("planet_radius", RHINES_REF_RADIUS_KM))), 1.0)
+
+
+## Structure physique déterministe d'une géante (nombre de bandes, profil des
+## jets, vortex, palette) : fonction pure des paramètres. Une génération
+## complète et un détail calculé plus tard pour une tuile obtiennent donc
+## exactement la même planète.
+static func build_structure(params: Dictionary) -> Dictionary:
+	var seed_val := int(params.get("seed", 12345))
+	var avg_temperature := float(params.get("avg_temperature", 15.0))
+	var num_bands_param := clampf(float(params.get("gas_giant_num_bands", 12)), 6.0, 24.0)
+	var jet_strength := maxf(float(params.get("gas_giant_jet_strength", 4.0)), 0.1)
+	var rotation_h := maxf(float(params.get("rotation_period_hours", 24.0)), 1.0)
+	var radius_km := rhines_radius_km(params)
+	var band_count := rhines_band_count(rotation_h, radius_km, jet_strength, num_bands_param)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash([seed_val, "pg_gas_giant_structure"])
+	var polar_lat_n := 62.0 + rng.randf_range(-3.0, 3.0)
+	var polar_lat_s := 62.0 + rng.randf_range(-3.0, 3.0)
+	var profile := build_jet_profile(rng, band_count, polar_lat_n, polar_lat_s)
+	var vortices := build_vortices(rng, profile)
+	return {
+		"band_count": band_count,
+		"polar_lat_n": polar_lat_n,
+		"polar_lat_s": polar_lat_s,
+		"profile": profile,
+		"vortices": vortices,
+		"vortex_bytes": _encode_vortices(vortices),
+		"palette": gas_palette(avg_temperature, seed_val),
+	}
 
 ## Nombre d'alternances zone/ceinture par hémisphère (équateur → ~65°).
 ## Rhines : N ∝ R / L_β ∝ sqrt(Ω·R / U), normalisé sur Jupiter (12 bandes à

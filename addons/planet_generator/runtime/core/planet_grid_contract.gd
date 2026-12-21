@@ -20,6 +20,13 @@ const PROJECTION_ID := "lambert_cylindrical_equal_area_v1"
 ## detail tiles).
 const MAX_REFERENCE_RADIUS_KM := 12742.0
 const MAX_LOGICAL_DIMENSIONS := Vector2i(63879, 31940)
+## Rayon maximal d'une géante gazeuse (lot L16) : Jupiter fait 69 911 km, les
+## géantes chaudes les plus gonflées approchent 2 rayons joviens. Une géante
+## à 1 km² par cellule dépasse 350 000 × 175 000 cellules : elle n'existe qu'à
+## la demande (PGGasGiantAtmosphere), jamais en grille complète.
+const MAX_GAS_GIANT_RADIUS_KM := 140000.0
+## Type de planète « gazeuse » (PGPlanetData.TYPE_GAZEUZE).
+const GAS_GIANT_TYPE := 6
 const DEFAULT_CELL_AREA_KM2 := 1.0
 const DEFAULT_TILE_SIZE := 2048
 const NO_DATA_U32 := 0xFFFFFFFF
@@ -34,6 +41,18 @@ static func logical_dimensions(radius_km: float,
 	var width := maxi(2, int(round(sqrt(2.0 * surface_area / cell_area))))
 	var height := maxi(1, int(round(float(width) * 0.5)))
 	return Vector2i(width, height)
+
+## Grille logique d'une planète de ce type. Identique à logical_dimensions()
+## pour les planètes rocheuses ; une géante gazeuse n'est pas bornée à 12 742 km
+## (plafond MAX_GAS_GIANT_RADIUS_KM).
+static func dimensions_for_type(radius_km: float, planet_type: int,
+		cell_area_km2: float = DEFAULT_CELL_AREA_KM2) -> Vector2i:
+	if planet_type != GAS_GIANT_TYPE:
+		return logical_dimensions(radius_km, cell_area_km2)
+	var radius := clampf(radius_km, 1.0, MAX_GAS_GIANT_RADIUS_KM)
+	var cell_area := maxf(cell_area_km2, 0.000001)
+	var width := maxi(2, int(round(sqrt(2.0 * 4.0 * PI * radius * radius / cell_area))))
+	return Vector2i(width, maxi(1, int(round(float(width) * 0.5))))
 
 ## Canonical 1 km² width for a radius. Shaders that need a resolution
 ## independent scale (noise, kernel radii) must use this, never the texture
