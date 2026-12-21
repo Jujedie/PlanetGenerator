@@ -3,9 +3,24 @@
 **Planet Generator** is a procedural planet-generation application built with **Godot 4**.  
 It generates global planetary datasets on a Lambert cylindrical equal-area grid and cartographic maps using a GPU-oriented pipeline, with asynchronous execution so the interface remains responsive during generation.
 
-The project currently focuses on the **standalone generator**. Its architecture has been progressively refactored so the simulation, parameter model, project I/O, export system and UI are cleanly separated in preparation for a future reusable **Planet Generator Core / Godot addon**.
+Planet Generator ships in two forms that run **exactly the same code**, kept in `addons/planet_generator/`:
 
-> **Development status:** the standalone feature set and release-validation infrastructure are implemented, but Planet Generator should not be treated as a final 1.0 release until the remaining target-hardware release gates and regression checks pass.
+- the **standalone application** (this repository's root project), with its parameter editor, map viewer, batch runner and export tools;
+- the **Godot add-on**, a drop-in plugin that lets another Godot game generate planets (or request them on demand) from GDScript, without the standalone UI.
+
+> **Version 4.0.0** rebuilds most of the generation pipeline on physical grounds (tectonic relief, energy-balance climate, FastScape erosion, geological resources), fixes every cell to 1 km² up to twice the Earth's radius, adds on-demand generation for games and runs much faster. The same seed no longer gives the same planet as 3.1.0. See [`CHANGELOG.md`](CHANGELOG.md).
+
+## Download and install
+
+| Where | What you get |
+| --- | --- |
+| **GitHub Releases** | Windows and Linux builds of the standalone application, and `planet-generator-addon-<version>.zip` (the add-on with the optional native library) |
+| **itch.io** | The standalone application (Windows, Linux) |
+| **Godot Asset Library** | The add-on, searchable as “Planet Generator” in the editor's AssetLib tab |
+
+To use the add-on in your own project, see [Godot add-on](#godot-add-on). To run the standalone from source, see [Running the standalone project](#running-the-standalone-project).
+
+> A GPU and driver with Vulkan compute support are required. The Godot **Compatibility** renderer (OpenGL) has no `RenderingDevice` and cannot generate planets.
 
 ---
 
@@ -31,6 +46,8 @@ For terrestrial worlds, the current pipeline can generate and combine:
 - overlays and diagnostic layers.
 
 Gas giants use a separate atmospheric generation pipeline rather than the terrestrial surface pipeline.
+
+The planet radius goes up to **12 742 km** for rocky worlds (twice the Earth) and **140 000 km** for gas giants. Up to about 1630 km a planet is generated in one pass; beyond that, a coarse pass is refined into 2048² tiles of 1 km² cells that are stored on disk (see [Large planets and tiled generation](#large-planets-and-tiled-generation)).
 
 All global maps use a **Lambert cylindrical equal-area projection** (columns linear in longitude, rows linear in sin(latitude), north pole at row 0) with horizontal longitude wrapping. Every cell covers exactly 1 km² (100 ha): the planet radius sets the resolution (width ≈ 5.01 × radius in km), and cells become narrower east-west and taller north-south towards the poles. All compute shaders share this geometry through `addons/planet_generator/runtime/shaders/common/planet_geometry.glslinc`, the GLSL mirror of `PGPlanetGridContract`, and sample their noise in 3D on the sphere, so features are neither stretched near the poles nor cut at the `0° / 360°` seam.
 
@@ -134,7 +151,7 @@ This allows the project to:
 - add parameters without rebuilding the main scene;
 - hide irrelevant parameter categories depending on planet type;
 - keep templates and UI synchronized;
-- reuse the same parameter contract in the future addon/backend;
+- share the same parameter contract between the standalone and the add-on;
 - avoid making widgets the authoritative simulation state.
 
 The project treats GDScript warnings strictly, so Variant-returning APIs should be cast or typed explicitly where required.
@@ -205,7 +222,7 @@ Gas-giant presets can configure parameters such as:
 - advection iterations;
 - cloud-contrast retention.
 
-The template system is designed to become the shared parameter contract between the standalone application and the future addon.
+The template system is designed to become the shared parameter contract between the standalone application and the add-on.
 
 ---
 
@@ -218,17 +235,15 @@ A normal terrestrial generation follows the physical pipeline coordinated by the
 The exact phases vary with planet type and enabled features, but the current system includes stages equivalent to:
 
 ```text
-Base elevation / tectonics
+Base elevation / tectonics (exact ocean ratio, plate-driven relief)
         ↓
 Oceanic crust age
         ↓
 Cratering when applicable
         ↓
-Pre-erosion climate
+Fluvial erosion (FastScape stream-power law)
         ↓
-Surface hydrology / erosion preparation
-        ↓
-Climate / precipitation / clouds
+Climate (energy balance, winds, moisture) / precipitation / clouds
         ↓
 Hydrology, lakes, drainage and rivers
         ↓
@@ -248,6 +263,14 @@ Integrity / project metadata / export
 ```
 
 Generation is seed-driven and the release tests compare authoritative layer hashes to guard determinism.
+
+### Climate
+
+Temperature comes from a one-dimensional energy-balance model in sin(latitude) with seasonal insolation (obliquity), an ice-albedo feedback, and a diffusion that depends on the greenhouse effect and the rotation period. A coarse atmospheric grid then adds three-cell winds blocked by relief, ocean-current temperature anomalies and a stationary moisture transport (evaporation, orographic and convergence rain, continental recycling). Obliquity, rotation period, stellar flux and greenhouse factor are exposed as CLIMATE parameters.
+
+### Resources
+
+Deposits are placed from 17 geological contexts (subduction arcs, collisions, rifts, cratons, sedimentary basins, placers, evaporites, petroleum systems…) derived from the plates, relief, climate and river flow; several resources can share a cell.
 
 ### Hydrology
 
@@ -305,6 +328,8 @@ final atmospheric composition
 
 A gas-giant export is intentionally atmospheric-focused. It may still contain project/export metadata, but it does not produce the normal terrestrial map set.
 
+The zonal jets follow the Rhines scale (about twelve bands per hemisphere for a Jupiter-sized planet), long-lived vortices rotate according to their hemisphere, the palette follows the temperature, and the final map is rendered in a pixel-art style with 14 colour steps. A real-size giant (Jupiter has 61 billion 1 km² cells) is never allocated whole: a coarse global field is computed once, and each 1 km² tile is a pure function of its position, the seed and that field, so tiles are identical whatever the request order and join without seams.
+
 ---
 
 ## GPU generation and asynchronous execution
@@ -339,6 +364,8 @@ The tiled architecture provides:
 - resume/integrity support;
 - bounded tile read caches;
 - reduced full-resolution VRAM pressure.
+
+Beyond about 1630 km of radius the generator runs the unchanged pipeline on a grid *k* times coarser, then derives 2048² tiles of 1 km² cells on the GPU, with an exact ocean ratio from a global height histogram and drainage that follows the coarse drainage tree. Results do not depend on the tile size.
 
 The release harness includes an optional very-large, Venus-like hardware validation path. This gate is intentionally opt-in because it must be executed on the real target Vulkan hardware and can require substantial runtime and disk space.
 
@@ -580,6 +607,14 @@ python .\tools\run_m8_regression_suite.py `
 
 Some GPU scenes should be run without `--headless` if the local driver/backend does not expose a usable RenderingDevice in headless mode.
 
+The scenes under `tests/` (and `addons/planet_generator/tests/`) are discovered and run, one Godot process per scene, by:
+
+```bash
+python3 tools/run_tests.py tools/ci/godot_xvfb.sh --output test_report.json
+```
+
+`tools/ci/godot_xvfb.sh` starts Godot under a virtual X server with Mesa's software Vulkan driver (lavapipe), which provides a real `RenderingDevice` without a GPU; set `GODOT_BIN` to the Godot executable. The `tests/plausibility/` scenes compare the generated planets with physical invariants (ocean ratio, mean temperature, ocean depth, rain bands, resource geology…); `known_failures.json` lists the invariants that are still tolerated. The same suite runs in GitHub Actions on every pull request, together with a native-library parity job on Windows and a performance reference (`tools/perf/`).
+
 Static checks are useful, but they do not replace runtime Vulkan/Godot validation.
 
 ---
@@ -588,11 +623,23 @@ Static checks are useful, but they do not replace runtime Vulkan/Godot validatio
 
 ### Requirements
 
-- Godot 4.x with RenderingDevice / compute-shader support;
+- Godot **4.7** with the Forward+ (or Mobile) renderer;
 - a Vulkan-capable GPU/driver for the GPU generation path;
 - Python 3 for the regression-suite helper scripts.
 
-The project has recently been validated around the Godot 4.7.x toolchain, but the repository's own project/export configuration remains the authoritative compatibility reference.
+The repository's own project/export configuration remains the authoritative compatibility reference.
+
+### Optional native library
+
+A C++ GDExtension (`native/`) replaces the slowest CPU steps (administrative hierarchies, Priority-Flood hydrology, FastScape erosion) with code that gives **identical results**. Without it the generator falls back to GDScript, which is correct but slower (the erosion step takes about 78 s instead of 2.5 s at 2507×1254). The release archives include it for Windows and Linux x86_64; from source:
+
+```bash
+git submodule update --init native/godot-cpp
+pip install scons
+cd native && scons platform=linux arch=x86_64   # or platform=windows
+```
+
+The library lands in `addons/planet_generator/bin/` (ignored by Git). Set `PG_DISABLE_NATIVE=1` to force the GDScript path. Details: [`native/README.md`](native/README.md).
 
 ### Start from the editor
 
@@ -603,7 +650,7 @@ The application starts in the **Parameters** workspace.
 Typical workflow:
 
 1. choose a planet type or template;
-2. adjust generation parameters;
+2. adjust generation parameters (the **Advanced mode** switch shows the full list; by default only the essential parameters are displayed, and hidden ones keep their default or template value);
 3. optionally choose an export preset;
 4. generate the planet;
 5. follow progress/status while the asynchronous generator runs;
@@ -619,7 +666,7 @@ Typical workflow:
 The exact tree evolves, but the current architecture is organized around areas such as:
 
 ```text
-addons/planet_generator/      # code unique, partagé avec l'add-on Godot
+addons/planet_generator/      # single code base, shared by the standalone and the Godot add-on
 ├── public/                   # API publique de l'add-on
 └── runtime/
     ├── core/ data/ io/ service/
@@ -628,7 +675,7 @@ addons/planet_generator/      # code unique, partagé avec l'add-on Godot
     │   └── phases/           # une phase de génération par fichier
     └── shaders/compute/
 
-src/                          # application standalone (UI, outils de release)
+src/                          # standalone application (UI, release tools)
 ├── classes/classes_io/
 └── scenes/
 
@@ -637,9 +684,11 @@ data/
 │   └── UI/
 └── translations/
 
+native/                       # optional C++ GDExtension (godot-cpp submodule)
 tests/
-tools/
+tools/                        # run_tests.py, perf bench, CI helpers
 docs/
+.github/workflows/            # tests, performance reference, release
 ```
 
 Important components include:
@@ -670,7 +719,7 @@ Development should preserve the following contracts.
 
 ### One generation path
 
-Interactive generation, batch tests and future addon calls should converge on the same authoritative generator rather than maintaining unrelated implementations.
+Interactive generation, batch tests and add-on calls converge on the same authoritative generator rather than maintaining unrelated implementations.
 
 ### The UI is not the simulation state
 
@@ -684,67 +733,55 @@ The first and last map columns are neighbors. Algorithms that add noise, smooth 
 
 Performance optimizations must not silently change authoritative output for the same seed/configuration unless the change is an intentional generation change.
 
-### PNG is an output format, not the future data API
+### PNG is an output format, not the data API
 
-The standalone currently exports maps and projects, but the planned reusable core will expose physical layers directly to games without forcing them through PNG files.
+The standalone exports maps and projects, while the add-on exposes physical layers and typed per-cell queries (height, biome, climate, water, region, resources) directly to games, without going through PNG files.
 
 ---
 
-## Roadmap
+## Godot add-on
 
-### Standalone
+`addons/planet_generator/` is a regular Godot editor plugin. To use it in another project:
 
-The standalone roadmap up to release is:
+1. copy the folder into your project's `addons/` directory (or install it from the AssetLib tab, or unzip `planet-generator-addon-<version>.zip` at the project root, which also provides the native library);
+2. enable **Planet Generator** in **Project > Project Settings > Plugins** (this registers the `PlanetGeneratorServiceRuntime` autoload);
+3. use a Forward+ or Mobile renderer.
+
+```gdscript
+var template := PlanetGeneratorService.create_template("Earth-like")
+template.seed = 123456
+var spec := PlanetGenerationSpec.from_template(template)
+
+var job := PlanetGeneratorService.generate_planet(spec)
+var result := await job.wait_for_result()
+if result:
+    print(result.get_biome_name_at(Vector2i(100, 100)))
+    print(result.get_height_at(Vector2i(100, 100)))
+```
+
+For worlds generated as the player moves around (a galaxy of planets, for example), a planet is described by a small `PGPlanetDescriptor` (a seed, parameters and a generator revision: about 1.4 KB) and requested through `PGPlanetCache`, with a priority queue, cancellation, LRU eviction, an optional disk cache and a 512×256 preview; the demo in `addons/planet_generator/examples/galaxy/` shows a hundred planets. Dynamic clouds (`PGCloudSimulator`) and 1 km² gas-giant tiles are available the same way.
+
+Full guide: [`addons/planet_generator/docs/COMPLETE_DOCUMENTATION.md`](addons/planet_generator/docs/COMPLETE_DOCUMENTATION.md). Per-lot history: [`addons/planet_generator/docs/CHANGELOG_ADDON.md`](addons/planet_generator/docs/CHANGELOG_ADDON.md).
+
+---
+
+## History
 
 ```text
 M1–M3   Global generator / hydrology / optimization foundation
 M4      Canonical planetary coordinates
 M5/5b   Tiled large-scale generation
 M6      Palette-driven cartography / grid overlays
-M7      Global Data Integrity
-M7.1    Reloadable Planet Projects
-M7.2    Export System v2
-M7.3    Functional UI/UX
-M7.4    Advanced Map Viewer
-M7.5    Templates / presets / parameter model
-M7.6    Batch / Benchmark
-M7.7    Modular UI / final polish
-M8      Release Stabilization
-M8.1    Final General Optimization
+M7      Global Data Integrity, reloadable projects, export v2, UI, batch
+M8      Release Stabilization and final optimization
+M9      Godot add-on (3.0.0-addon.*)
+3.1.0   Single code base for the standalone and the add-on
+4.0.0   Physical pipeline, 1 km² cells, on-demand worlds, much faster
 ```
 
-M8/M8.1 provide the release and optimization infrastructure; the remaining release decision depends on passing the required runtime/hardware gates on the target machine.
+Possible next steps: performance measurements on a physical GPU, faster growth of the ocean regions at large sizes, and a higher-resolution coarse field for gas giants.
 
-### Future: reusable Core / addon
-
-The addon is a **post-1.0 architecture goal**, not the current public runtime interface.
-
-The intended direction is:
-
-```text
-PlanetGeneratorCore
-        │
-        ├── Standalone UI
-        └── Godot addon / game backend
-```
-
-Planned work includes:
-
-- extracting simulation code from standalone UI dependencies;
-- a stable public generation API;
-- a shared `PlanetGenerationTemplate` API;
-- headless/backend generation;
-- direct runtime layer access;
-- tile/region streaming;
-- runtime profiles such as FULL / RUNTIME / SERVER / EDITOR;
-- making the standalone itself consume the public core API;
-- addon packaging and independent addon tests.
-
-The key rule is:
-
-> **One engine, multiple frontends.**
-
-A template produced by the standalone should eventually be consumable directly by another game, and a template produced in code should be loadable by the standalone without a frontend-specific conversion step.
+> **One engine, multiple frontends.** A template produced by the standalone is consumable directly by another game, and a template produced in code can be loaded by the standalone without conversion.
 
 ---
 
@@ -769,4 +806,4 @@ When modifying the generator:
 
 See the repository license file for the current licensing terms.
 
-v3.1.0
+v4.0.0

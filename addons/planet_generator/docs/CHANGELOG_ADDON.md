@@ -1,13 +1,35 @@
 # Planet Generator Addon — Changelog
 
-## Non publié — lot L14 (balayage des dispatchs et référence de performance)
+## 4.0.0
+
+Premier numéro commun au standalone et à l'add-on (plus de suffixe `-addon.N`). API publique version 2, étendue sans rien retirer. Le détail des lots ci-dessous remplace les anciennes entrées « Non publié ». Résumé pour les utilisateurs : [`../../../CHANGELOG.md`](../../../CHANGELOG.md).
+
+**Sorties modifiées** : une même graine ne redonne pas la planète de la 3.1.0 (`PGPlanetDescriptor.OUTPUT_REVISION` = 1 à partir de cette version). Les clés de paramètres retirées au lot L3 (`erosion_iterations`, `erosion_rate`, `rain_rate`, `evap_rate`, `flow_rate`, `deposition_rate`, `capacity_multiplier`, `flux_iterations`, `base_flux`, `propagation_rate`) sont ignorées sans erreur dans les anciens templates et presets.
+
+### Lots sans entrée détaillée plus bas
+
+- **V0.1 / V0.2** : code unique sous `addons/planet_generator/` (voir `docs/PATH_MAP.md`), orchestrateur découpé en une phase par fichier (`runtime/gpu/phases/`), CI sur Vulkan logiciel (Mesa lavapipe), `tools/run_tests.py` et tests de plausibilité (`tests/plausibility/`, `known_failures.json`).
+- **L1** : ratio océan exact (histogramme GPU du bruit continental, puis décalage vertical du relief `ocean_level_adjust.glsl`), de 0 à 100 %.
+- **L2** : mer et lac gelés restent de l'eau ; banquise en km, biomes `Banquise`, `Banquise Acide` et `Banquise Grise` ajoutés en fin de `PGPlanetData.BIOMES` (identifiants existants inchangés).
+- **L3** : boucle d'érosion morte supprimée (simulation −31 %) et dix curseurs sans effet retirés du schéma.
+- **L4** : export rapide : cartographie, topologie et plaques sur GPU, intégrité `sampled` en Minimal et Standard (`integrity_mode` pour forcer), export Standard à 2507×1254 de 36 s à 12,8 s.
+- **L6** : géométrie sphérique unique (`shaders/common/planet_geometry.glslinc`, `PGPlanetGridContract.cell_size_km()` et `cell_distance_km()`), bruit 3D sur la sphère, moyenne de température respectée.
+- **L7** : extension native C++ facultative (`native/`, `PGNative.admin()`), `PG_DISABLE_NATIVE=1` force le repli GDScript, parité à l'octet vérifiée.
+- **L9** : relief tectonique (croûte portée par les plaques, marge continentale, orogenèse selon le type de frontière) et fonds marins réalistes.
+- **L10** : climat physique (`PGClimateModel`, bilan d'énergie 1D, vents, humidité) ; paramètres `obliquity_deg`, `rotation_period_hours`, `stellar_flux`, `greenhouse_factor`, `physical_mean_temperature` (catégorie CLIMAT).
+- **L11** : hydrologie native (`PGNative.hydrology()`) et érosion FastScape (phase `erosion` ; `fluvial_erodibility`, `erosion_duration`, `hillslope_diffusion`), flux en grandeurs physiques.
+- **L12** : ressources selon 17 contextes géologiques, plusieurs ressources par cellule, couches runtime `resources` et `petroleum`, getters `get_resources_at()`, `has_resource_at()`, `get_main_resource_at()`, `get_petroleum_at()`.
+- **Rendu** (PR 74 à 78) : fin de l'effet « arcade » de la carte finale, pluie à pleine résolution, cartes d'élévation, administratives, cartographique et plaques embellies (nouvelle `topographie_map`), géantes gazeuses en pixel art à 14 paliers, côtes fractales, collines et crêtes ramifiées.
+- **L17** : nuages dynamiques au runtime (`PGCloudSimulator`, cyclones, composition avec `PGSurfaceCompositor`).
+
+### Lot L14 (balayage des dispatchs et référence de performance)
 - Les phases de simulation n'allouent plus de buffer ni d'uniform set par dispatch : les paramètres de 20 shaders (`base_elevation`, `crust_age_*`, `cratering`, `water_fill`, `river_*`, `biome_*`, `ice_caps`, `clouds`, `region_*` et `ocean_region_*` de placement et de finalisation, `final_map`, `tiled_detail_*`) passent de blocs uniformes (UBO) à des push constants, avec le même contenu octet pour octet.
 - `PGGPUContext` : `get_cached_set()`, `get_image_set()` et `get_storage_set()` conservent les uniform sets pour la durée du contexte et les recréent si une texture ou un buffer lié a changé de RID. Les passes JFA de l'âge de croûte et la classification suivie du lissage des biomes tiennent chacune dans une seule compute list (barrières explicites). Le runner tuilé ne crée plus d'UBO ni de set par tuile.
 - Aucun changement de sortie : les 278 textures de 7 types de planète × 2 graines (256×128) et la génération tuilée (hauteur, flux, carte finale à 250 km) sont identiques à l'octet avant et après. Mesures sous lavapipe (4 cœurs, extension native) : 752×376 6,1 → 5,4 s, 2048×1024 52,0 → 49,8 s, 4096×2048 202 → 193 s, 47 → 35 compute lists. Le GPU logiciel exécute les shaders sur le CPU : le gain porte sur le coût d'enfilement par dispatch, plus sensible sur un GPU réel.
 - `tools/perf/perf_bench.gd` (banc de bout en bout, temps GPU par phase), `tools/perf/check_perf.py` (comparaison à `tools/perf/perf_baseline.json`, mesures structurelles strictes et temps avec tolérance), `tools/perf/layer_hashes.gd` (parité des couches) et workflow `.github/workflows/perf.yml` (résumé de job et artefact `perf-report`). Test garde-fou `tests/gpu_dispatch_hygiene`.
 - Hors périmètre : phase `gas_giant` (lot L16) et exports (`exporter.gd`, `cartographic_renderer.gd`), qui dispatchent encore sans l'API commune.
 
-## Non publié — lot L16 (géantes gazeuses à 1 km² par tuiles)
+### Lot L16 (géantes gazeuses à 1 km² par tuiles)
 - Une géante gazeuse réelle (Jupiter : 69 911 km, 350 482 × 175 241 cellules de 1 km²) n'est jamais allouée en entier. `PGGasGiantAtmosphere` (`runtime/gpu/gas_giant_atmosphere.gd`) calcule un champ atmosphérique global grossier déterministe (pipeline gazeux existant sur 2048×1024, échelle de Rhines ramenée au rayon réel : environ 12 bandes par hémisphère pour Jupiter), puis un shader de tuile (`gas_giant_tile.glsl`) rend chaque cellule de 1 km² comme fonction pure de sa position globale, de la graine et du colorant grossier. Le résultat est identique à l'octet quels que soient l'ordre des requêtes et la taille des tuiles, sans couture entre tuiles ni à la longitude 180° ni aux pôles.
 - Le rendu pixel art à 14 paliers (PR 76) est conservé : le corps de `gas_giant_final.glsl` est extrait dans `shaders/common/gas_giant_surface.glslinc` (sortie historique identique à l'octet, vérifiée par hash sur trois graines). À petite échelle de cellule, une cascade de rouleaux de cisaillement et un bruit gauchi ajoutent du détail jusqu'à la cellule (`gas_giant_detail_gain`, 4,0 par défaut, 0 = rendu historique).
 - Cache L18 : `PGPlanetCache.request_gas_giant_tiles(descriptor, tiles, priority, options)` (et `PlanetGeneratorServiceRuntime.request_gas_giant_tiles`, capacité `gas_giant_tiles`) ; `get_gas_giant()` renvoie un `PGGasGiantField` (`get_tile()`, `sample()`, `get_overview()`). File de priorité, annulation, éviction LRU de tuiles (96 Mo par géante) et budget global `gas_giant_budget_bytes` (256 Mo), `pin_gas_giant`/`unpin_gas_giant`. L'aperçu 512×256 d'une géante vient du champ grossier ; `request_planet` sur une géante atmosphérique est refusé (`use_gas_giant_tiles`), `request_gas_giant_tiles` sur une rocheuse aussi (`not_atmospheric`).
@@ -16,7 +38,7 @@
 - Mesures sous lavapipe (4 cœurs) : champ grossier 2048×1024 environ 2,9 s (une fois par planète, 40 Mo) ; tuile 1024² (1 048 576 km²) environ 0,46 s.
 - Échelle de Rhines continue : jusqu'à ~1630 km elle reste celle des maquettes (rayon de la planète) ; de là à Jupiter le rayon de Rhines est interpolé en logarithme vers la référence de Jupiter (150 km, 12 bandes), puis proportionnel au rayon (`PGGasGiantAtmosphere.rhines_radius_for`). Plus de saut de bandes à la frontière.
 
-## Non publié — lot L18 (génération de planètes à la demande)
+### Lot L18 (génération de planètes à la demande)
 - `PGPlanetDescriptor` (`public/planet_descriptor.gd`) : une planète = graine + paramètres + version du générateur, environ 1,4 Ko en JSON (100 descripteurs : 140 Ko). Identifiant stable `get_id()` (indépendant du nom de la planète et de la version de l'add-on). `check_version()` compare la révision des sorties (`PGPlanetDescriptor.OUTPUT_REVISION`, à incrémenter dès qu'un lot change ce que produit une même graine) : un descripteur qui ne redonnerait plus la même planète est signalé.
 - `PGPlanetCache` (`runtime/service/planet_cache.gd`), accessible par `PlanetGeneratorService.get_runtime().request_planet(descriptor, layers, priority, options)` : génération asynchrone avec file de priorité (un seul calcul GPU à la fois, `request.set_priority()` quand le joueur s'approche), fusion des demandes sur le même descripteur, annulation (retrait de la file ou interruption de la génération avec libération des ressources GPU), éviction LRU des planètes complètes sous un budget mémoire réglable (`memory_budget_bytes`, 256 Mo par défaut), épinglage, cache disque optionnel avec budget et éviction LRU, signaux `planet_ready`, `preview_ready`, `planet_evicted`, `version_mismatch`.
 - Couches de jeu choisies par l'appelant (`color`, `altitude`, `water`, `biomes`, `temperature`, `precipitation` ; par défaut les quatre premières) : seules les cartes et couches de données nécessaires sont exportées puis chargées en mémoire. Un même descripteur redonne les mêmes octets quelles que soient l'ordre des requêtes, les couches demandées avec lui et l'état du cache (mémoire, disque, régénération).
@@ -26,25 +48,25 @@
 - Démo `examples/galaxy/` (cent planètes, aperçus en arrière-plan, planète complète à l'approche) et banc `ondemand_benchmark.tscn`.
 - Mesures sous lavapipe (GPU logiciel, 4 cœurs), planète complète aux quatre couches par défaut puis aperçu : 150 km 8,5 s ; 300 km 30 s (aperçu 4,0 s) ; 500 km 80 s (aperçu 3,9 s) ; 1000 km 356 s (aperçu 4,1 s, planète en mémoire 126 Mo).
 
-## Non publié — lot L13 (rendu de la carte finale et géantes gazeuses)
+### Lot L13 (rendu de la carte finale et géantes gazeuses)
 - `final_map` : relief ombré en pentes physiques (m/m, taille réelle des cellules et rayon réel, plus aucun pas relatif à la largeur de l'image), ombrage multidirectionnel à quatre azimuts pondérés, occlusion ambiante légère, ombrage bathymétrique qui s'efface avec la profondeur.
 - Petites cuvettes inondées (moins d'environ 40 km², audit V3) rendues en zones humides ; lacs d'eau douce plus sombres que les hauts-fonds côtiers. La donnée `water_mask` est inchangée.
 - Terres polaires froides et sèches en gravier gris (désert polaire) au lieu d'un sable beige ; calotte de glace terrestre dès -6/-15 °C.
 - Nouveau contrat d'éclairage partagé `runtime/shaders/common/surface_lighting.glslinc` (soleil nord-ouest 45°, ombre portée des nuages, composition) et `PGSurfaceCompositor` (`final_composite_clouds.glsl`) : compose `final_map` avec une couche de nuages RGBA8 en alpha droit et leurs ombres. Prévu pour les nuages au runtime (lot L17).
 - Géantes gazeuses : jets zonaux symétriques dont le nombre suit l'échelle de Rhines (rotation `rotation_period_hours`, rayon), vortex durables (grand anticyclone, ovales blancs) tournant selon l'hémisphère, régime polaire distinct, palette pilotée par `avg_temperature`.
 
-## Non publié — lot L13 (export de la hauteur)
+### Lot L13 (export de la hauteur)
 - Presets `complete`/`development` (or `custom` keys `heightmap_16`, `heightmap_exr`) export the surface elevation as `heightmaps/heightmap_16.png` (16-bit greyscale, quantized with `heightmaps/heightmap_16.json`, ≤ 0.5 m error) and `heightmaps/heightmap.exr` (float32 metres). Never for gas giants.
 - `PlanetGenerationResult.has_heightmap()`, `get_heightmap_paths()`, `get_heightmap_metadata()`, `load_heightmap_image()`; capability `heightmap_export`.
 - New `PGHeightmapCodec` (16-bit PNG encoder/decoder; Godot's `Image` only handles 8-bit PNG).
 
-## Non publié — lot L8 (grands rayons à cellule fixe de 1 km²)
+### Lot L8 (grands rayons à cellule fixe de 1 km²)
 - Planet radius now goes up to 12 742 km (twice the Earth). A cell always covers 1 km², so the grid follows the radius (Earth: 31 939 × 15 970 cells).
 - Beyond the monolithic envelope (~1630 km), generation is tiled: the unchanged monolithic pipeline runs on a grid k times coarser (Mars k=3, Earth k=6), then 2048² tiles of 1 km² cells are derived on the GPU (`tiled_detail_*.glsl`) and stored on disk. Ocean ratio exact via a global height histogram, sink-free D8 drainage that follows the coarse drainage tree, results independent of the tile size.
 - `force_tiled_generation` routes a planet that fits the monolithic envelope through the tiled path (comparisons, tests). The experimental tiled simulator (5 simplified shaders, `PGGlobalHydrologyContext`, `PGGlobalDrainageRouter`) is removed.
 - Manifests publish surface gravity, escape velocity and mass (`PGPlanetPhysics`).
 
-## Non publié — lot L5 (infrastructure GPU)
+### Lot L5 (infrastructure GPU)
 - Shaders and compute pipelines are now cached on the shared RenderingDevice and reused by every following generation (batch, add-on jobs); `PlanetGeneratorServiceRuntime.release_gpu_cache()` and `PGGPUContext.release_persistent_resources()` free them explicitly, and the worker shutdown frees them before the device.
 - The performance report publishes real GPU time per phase (`gpu_phase_ms`, `gpu_timing`) measured with `RenderingDevice.capture_timestamp`; `phase_enqueue_and_cpu_ms` keeps the CPU-side enqueue times.
 - New leveled logger `PGLog` (error, warning, info, debug). Default is `warning` in host projects, `info` in the standalone (`planet_generator/logging/level`), overridable with `PG_LOG_LEVEL` or `PlanetGeneratorServiceRuntime.set_log_level()`.

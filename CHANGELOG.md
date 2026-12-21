@@ -1,0 +1,58 @@
+# Changelog
+
+All notable changes to Planet Generator (standalone application and Godot add-on, which share one code base under `addons/planet_generator/`). The add-on keeps a more detailed, lot-by-lot history in [`addons/planet_generator/docs/CHANGELOG_ADDON.md`](addons/planet_generator/docs/CHANGELOG_ADDON.md).
+
+## 4.0.0 — Realistic planets, fixed 1 km² cells, on-demand worlds
+
+This release rebuilds most of the generation pipeline on physical grounds and makes it faster. **The same seed and parameters no longer give the same planet as 3.1.0**: relief, climate, hydrology, resources, region maps and the final map all changed on purpose.  Regenerate existing planets to benefit from the new model. The add-on public API stays at version 2 and is only extended (nothing is removed from `PlanetGeneratorService`, `PlanetGenerationTemplate`, `PlanetGenerationSpec`, `PlanetGenerationJob` or `PlanetGenerationResult`).
+
+### Planetary data (scientific accuracy)
+
+- **Exact ocean ratio.** The requested ocean share (0 to 100 %) is now obtained exactly, through a GPU histogram of the continental noise and a vertical relief shift (before: 30 % requested gave 8.8 %, 90 % gave 100 %).
+- **One spherical geometry for every shader.** Lambert cylindrical equal-area grid throughout, with 3D noise on the sphere and a shared `planet_geometry.glslinc`: no more stretched features near the poles or cut at the 0°/360° seam. Mean temperature now matches the requested value (14.3 °C for 15 °C, versus 2.0 °C before).
+- **Tectonic relief and realistic sea floors.** Crust type carried by the plates, continental margin (shelf, slope, abyssal plain), orogeny by boundary type and relative speed, median ocean depth around −4.4 km, continuous mountain ranges more than 2000 km long, fractal coastlines, hills and branching ridges.
+- **Physical climate.** One-dimensional energy-balance model (North, 1975) with obliquity, rotation period, stellar flux and greenhouse factor (new CLIMATE parameters), three-cell winds, ocean-current anomalies and a stationary moisture transport: 15 °C mean, about 1090 mm/yr of rain, a subtropical dry belt, polar caps that react to obliquity.
+- **Frozen seas stay water.** Sea ice, ice shelves and the polar rendering are computed from temperature and the real distance to the coast, in kilometres.
+- **Hydrology and erosion.** Native Priority-Flood hydrology (13× faster) and FastScape stream-power erosion (new `erosion` phase; controls for erodibility, duration and hillslope diffusion), with river flow in physical units (precipitation × cell area in km²).
+- **Geological resources.** Resource deposits are placed according to 17 geological contexts (subduction arcs, rifts, cratons, sedimentary basins, placers, evaporites, petroleum systems…) and several resources can share a cell.
+- **Honest parameters.** Ten sliders that had no effect on the exported maps were removed from the interface and from the schema; old presets that contain them still load (the keys are ignored).
+
+### Rendering
+
+- **Physical final map.** Slope-based multi-directional shading, ambient occlusion, bathymetric shading, wetlands, polar desert, and no more round “arcade” patches: colours come from the 1 km terrain (wetness index, aspect, riparian corridors, jagged ecotones).
+- **Rain at full resolution** and wetter continental interiors (Budyko recycling).
+- **Prettier secondary maps.** Shaded elevation map with an atlas palette, soft administrative colours with one identifier per unit, new `topographie_map`, improved cartographic and plate maps.
+- **Gas giants.** Pixel-art rendering with 14 colour steps, zonal jets whose number follows the Rhines scale, long-lived vortices rotating by hemisphere, palette driven by temperature.
+- **Heightmaps.** 16-bit PNG and float32 EXR export of the surface elevation (`complete` and `development` presets).
+
+### Scale and on-demand generation
+
+- **Fixed 1 km² cells up to twice the Earth's radius** (12 742 km). Beyond about 1630 km, a coarse pass then 2048² detail tiles are generated on the GPU and stored on disk, independently of the tile size.
+- **Gas giants at 1 km²** up to 140 000 km: a global coarse field plus pure per-tile detail, identical to the byte whatever the request order, seamless across tiles.
+- **On-demand planets (add-on).** `PGPlanetDescriptor` (a planet is a seed, parameters and a generator revision, about 1.4 KB), `PGPlanetCache` with priority queue, cancellation, LRU eviction, optional disk cache and a 512×256 preview, plus a 100-planet galaxy demo.
+- **Dynamic clouds at runtime** (`PGCloudSimulator`): advection, cyclones, an own reaction-diffusion layer, composed with the final map.
+
+### Speed
+
+- Export of the Standard preset at 2507×1254: 36.0 s → 12.8 s (cartography, topology and plates on the GPU; sampled integrity checks).
+- Simulation at 2507×1254 (software Vulkan): removal of a dead erosion loop saved 31 %; native administrative hierarchies 4.6 s → 0.29 s; resources 7.7 s → 0.8 s.
+- Persistent pipelines on the shared `RenderingDevice`, cached uniform sets, push constants in 20 shaders, real GPU timestamps per phase. Gains on a physical GPU have not been measured yet.
+- **Optional native extension** (C++ GDExtension, Windows and Linux x86_64) for the CPU-heavy steps; the GDScript fallback gives identical results, only slower (the erosion takes 78 s instead of 2.5 s at 2507×1254).
+
+### Interface
+
+- **“Advanced mode” switch**: 36 of the 54 parameters are advanced and hidden by default; hidden parameters keep their default or preset value, so generation is unchanged.
+
+### Project and tooling
+
+- Single code base: the standalone application enables and uses the add-on (`docs/PATH_MAP.md` maps the old paths to the new ones); the 5000-line orchestrator is split into one file per generation phase.
+- GitHub Actions: tests on a software Vulkan device (Mesa lavapipe) with plausibility checks against physical invariants, native parity on Linux and Windows, performance reference and release workflow.
+- Leveled logger `PGLog`; `tools/run_tests.py`, `tools/perf/`.
+
+## 3.1.0
+
+Dry-world colouring, irregular mineral bodies, export-stage planning and the first public Godot add-on (see `addons/planet_generator/docs/CHANGELOG_ADDON.md`, entries `3.0.0-addon.*` and `3.1.0-addon.1`).
+
+## 3.0.0 and earlier
+
+See the Git history.

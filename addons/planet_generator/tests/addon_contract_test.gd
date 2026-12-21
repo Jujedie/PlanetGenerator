@@ -7,7 +7,7 @@ func _ready() -> void:
     _check(PlanetGeneratorService.is_runtime_available(), "PlanetGeneratorServiceRuntime autoload must be available")
     _check(PlanetGeneratorService.get_runtime() != null, "public PlanetGeneratorService facade must resolve its runtime")
     _check(not PlanetGeneratorService.get_version().is_empty(), "addon version must be present")
-    _check(PGAddonInfo.UPSTREAM_VERSION == "3.1.0", "addon must report standalone core 3.1.0")
+    _check(PGAddonInfo.UPSTREAM_VERSION == PGAddonInfo.VERSION, "add-on and standalone core must report the same version")
 
     if RenderingServer.get_rendering_device() == null:
         print("[Planet Generator Addon] WARNING: no global RenderingDevice. Contract tests can pass, but GPU generation requires Forward+ or Mobile rather than Compatibility.")

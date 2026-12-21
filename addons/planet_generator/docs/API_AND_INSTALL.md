@@ -2,7 +2,7 @@
 
 > **addon.7 runtime-data fix:** terrestrial generation now retains the authoritative `climate` GPU texture through the export lifecycle, so `temperature_c` and `precipitation` are always persisted when `export_runtime_query_data` is enabled. Planets generated with addon.6 must be regenerated to obtain those two exact raw layers.
 
-Reusable Godot addon for **Planet Generator 3.1.0**, continuing the Milestone 9 core/addon architecture.
+Reusable Godot addon for **Planet Generator 4.0.0**. The standalone application and this addon share one code base.
 
 The addon exposes the existing validated generation engine to a consuming Godot game without loading the standalone Planet Generator UI. It is intentionally a direct in-process GDScript API: no HTTP server, sockets, ports, or external process.
 
@@ -10,12 +10,12 @@ The addon exposes the existing validated generation engine to a consuming Godot 
 
 - Godot **4.7+** is the target API level for this addon package.
 - A GPU/driver capable of creating a local `RenderingDevice` is required for actual generation. **Forward+ or Mobile is required; Godot Compatibility/OpenGL does not provide `RenderingDevice`.**
-- Source baseline: Planet Generator `3.1.0`, commit `76c1513c49539716f541dac67294ce29479b57de`.
-- Addon version: `3.1.0-addon.1`.
+- Addon and standalone version: `4.0.0` (API version 2).
+- Optional native library in `addons/planet_generator/bin/` (Windows and Linux x86_64) speeds up CPU steps with identical results; the release archive includes it.
 
 ## Install
 
-1. Copy the `addons/planet_generator/` directory into the root of your Godot project.
+1. Install from the AssetLib tab, or unzip `planet-generator-addon-<version>.zip` from the GitHub release at the project root, or copy the `addons/planet_generator/` directory into your project.
 2. Open **Project > Project Settings > Plugins**.
 3. Enable **Planet Generator**.
 4. The plugin registers the internal `PlanetGeneratorServiceRuntime` autoload automatically. `PlanetGeneratorService` is a real global `class_name` static facade.
@@ -87,7 +87,7 @@ The parameter keys are the same canonical keys used by the standalone parameter 
 
 ## Import a standalone `.planetGeneratorParam` preset
 
-Planet Generator Addon 3.1.0-addon.1 directly reads parameter presets exported by the standalone 3.x application. The standalone `_ui.export_preset` value is preserved in the resulting `PlanetGenerationSpec`.
+Planet Generator Addon 4.0.0 directly reads parameter presets exported by the standalone 3.x application. The standalone `_ui.export_preset` value is preserved in the resulting `PlanetGenerationSpec`.
 
 ```gdscript
 var spec := PlanetGeneratorService.load_preset(
@@ -188,11 +188,9 @@ if planet.has_heightmap():
 
 `load_heightmap_image(prefer_exr := true)` reads the exact EXR when Godot can load it and otherwise decodes the 16-bit PNG with its JSON. `load_layer_image("heightmap_16")` goes through Godot's 8-bit PNG loader and is therefore not suitable for heights. `get_capabilities()["heightmap_export"]` reports the feature.
 
-### Important current-core boundary
+### Large planets and local detail
 
-The current 3.1.0 source does **not** contain the older experimental detailed 1 km² local-zone generator. This addon therefore does not fabricate `generate_local_zone()`. `PlanetGeneratorService.supports_detailed_local_zones()` returns `false` and `get_capabilities()` reports the same. Global layers/tiles remain available through the runtime result API.
-
-Likewise, the authoritative production generator remains the monolithic GPU path for resolutions inside its safe envelope; the existing tiled global simulation code is retained only behind the same experimental/production guards as the standalone core.
+Every cell covers exactly 1 km², so there is no separate local-zone generator: `PlanetGeneratorService.supports_detailed_local_zones()` still returns `false` and `get_capabilities()` reports the same. Planets up to about 1630 km of radius are generated in one pass; larger ones (up to 12 742 km, gas giants up to 140 000 km) are generated tile by tile (a coarse pass, then 2048² tiles of 1 km² cells stored on disk), and are read with `get_tile_count()` and `extract_global_tile()`. For planets requested on demand, see `PGPlanetCache` in the complete documentation (section 30).
 
 ## Output isolation
 
