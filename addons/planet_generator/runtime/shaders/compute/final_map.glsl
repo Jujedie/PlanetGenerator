@@ -428,7 +428,11 @@ vec3 terranClimateSurface(
     float moisture = clamp(humidity, 0.0, 1.0);
     float sea_level_temperature = temperature + max(relative_height, 0.0) * 0.0065;
     float heat = smoothstep(7.0, 34.0, sea_level_temperature);
-    float climate_dryness = 1.0 - smoothstep(0.16, 0.50, moisture);
+    // Aridité sur l'indice G = P / (P + 1000 mm) du climat physique (L10) :
+    // G 0.09 = 100 mm/an (désert vrai), G 0.33 = 500 mm/an (fin de la steppe).
+    // Les steppes et savanes semi-arides (250-500 mm) restent herbeuses,
+    // ocre-olive, et non du sable : seul l'hyperaride devient sable clair.
+    float climate_dryness = 1.0 - smoothstep(0.09, 0.36, moisture);
     float biome_dryness = 1.0 - smoothstep(
         0.08,
         0.82,
@@ -453,7 +457,7 @@ vec3 terranClimateSurface(
     vec3 soil = mix(COOL_SOIL, WARM_SOIL, heat);
     soil = mix(soil, ARID_SOIL, smoothstep(0.12, 0.70, aridity) * soil_warmth);
     soil = mix(soil, POLAR_BARREN, (1.0 - soil_warmth) * smoothstep(0.20, 0.70, aridity) * 0.85);
-    float hot_desert = smoothstep(0.66, 0.98, aridity)
+    float hot_desert = smoothstep(0.80, 0.99, aridity)
         * smoothstep(8.0, 31.0, sea_level_temperature);
     soil = mix(soil, DESERT_SAND, hot_desert * 0.82);
 
@@ -483,14 +487,14 @@ vec3 terranClimateSurface(
     // continu, G = 0.6 (1500 mm/an) = forêt dominante. Les anciennes rampes
     // multipliées laissaient le sol nu dominer jusqu'à ~1000 mm/an et
     // donnaient un aplat olive-boueux sur tous les continents (lot L13).
-    float vegetation_cover = smoothstep(0.10, 0.46, moisture) * growing_temperature;
+    float vegetation_cover = smoothstep(0.06, 0.40, moisture) * growing_temperature;
     vegetation_cover *= 1.0 - aridity * 0.65;
 
     // Après une pluie intense, un désert peut brièvement reverdir, mais seule
     // une faible fraction du sol porte cette végétation. Le maximum conserve
     // cette exception sans laisser l'humidité brute écraser l'identité aride.
     float ephemeral_greenup = smoothstep(0.68, 0.88, moisture) * 0.18;
-    float climate_capacity = smoothstep(0.06, 0.55, moisture);
+    float climate_capacity = smoothstep(0.04, 0.45, moisture);
     float ecological_capacity = mix(
         climate_capacity,
         clamp(biome_vegetation_capacity, 0.0, 1.0),
