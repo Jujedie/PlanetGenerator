@@ -271,6 +271,9 @@ Values are validated/clamped against the addon's canonical schema.
 | `spreading_rate` | 50.0 | 1.0 … 500.0 | 1.0 | — |
 | `max_crust_age` | 200.0 | 1.0 … 5000.0 | 1.0 | Myr |
 | `subsidence_coeff` | 2800.0 | 20.0 … 10000.0 | 20.0 | m of ocean-floor subsidence at 100 Ma (scales as √(age/100 Ma)) |
+| `fluvial_erodibility` | 3.0 | 0.0 … 20.0 | 0.1 | River erodibility K in 10⁻⁶ /yr (stream-power law E = K·A^0.45·S, FastScape implicit solver); 0 disables river incision |
+| `erosion_duration` | 1.0 | 0.1 … 10.0 | 0.1 | Simulated erosion time in Myr (12 implicit steps) |
+| `hillslope_diffusion` | 0.2 | 0.0 … 20.0 | 0.1 | Hillslope diffusivity in m²/yr |
 
 ### Craters
 

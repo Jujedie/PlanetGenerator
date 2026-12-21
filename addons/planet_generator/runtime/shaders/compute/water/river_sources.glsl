@@ -30,7 +30,11 @@ layout(set = 1, binding = 0, std140) uniform SourceParams {
     uint width;
     uint height;
     float sea_level;
-    float precip_scale;  // Facteur d'echelle pour la precipitation (defaut: 1.0)
+    float precip_scale;  // precipitation -> flux : echelle x aire de la cellule en km2
+    uint polar_rows;     // lignes polaires ouvertes (bande physique, voir PGHydrologySolver)
+    uint pad0;
+    uint pad1;
+    uint pad2;
 } params;
 
 // ============================================================================
@@ -64,7 +68,7 @@ void main() {
     }
 
     // Pas aux poles extremes (eviter artefacts de bord)
-    if (pixel.y < 2 || pixel.y >= h - 2) {
+    if (pixel.y < int(params.polar_rows) || pixel.y >= h - int(params.polar_rows)) {
         imageStore(river_flux, pixel, vec4(0.0));
         return;
     }
