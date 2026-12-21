@@ -7,7 +7,7 @@ const LAYER_FORMATS := {
 	"water_mask": "R8UI 0=land 1=saltwater 2=freshwater",
 	"climate": "RGBA32F temperature_C, precipitation_0_1, wind_x, wind_y",
 	"flow_direction": "R8UI D8 0..7 (hydrology_solver order), 255=water or polar outlet",
-	"river_flux": "R32F km² x precipitation (macro flux x k² along rivers)",
+	"river_flux": "R32F precipitation x km² (macro flux carried along rivers)",
 	"biome_id": "R32UI biome id (PGPlanetData.BIOMES)",
 	"region_map": "R32UI land administrative id, 0xFFFFFFFF on water",
 	"ocean_region_map": "R32UI water administrative id, 0xFFFFFFFF on land",

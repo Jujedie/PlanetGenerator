@@ -688,6 +688,9 @@ func _export_runtime_query_data(gpu: PGGPUContext, output_dir: String,
 		var climate_data := _read_texture(gpu, "climate")
 		if not writer.write_climate_from_rgba32f(climate_data):
 			push_error("[Exporter] Runtime query-data climate export failed; temperature_c/precipitation will be unavailable")
+		# Champs physiques du lot L10 (vent, mm/an, saisons, humidité de colonne).
+		if gpu.textures.has("climate_physics") and gpu.textures["climate_physics"].is_valid():
+			writer.write_climate_physics_from_rgba32f(climate_data, _read_texture(gpu, "climate_physics"))
 		climate_data = PackedByteArray()
 	else:
 		push_error("[Exporter] Authoritative climate texture is unavailable during runtime query-data export")

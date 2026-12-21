@@ -2,53 +2,51 @@
 #version 450
 
 #include "res://addons/planet_generator/runtime/shaders/common/planet_geometry.glslinc"
+#include "res://addons/planet_generator/runtime/shaders/compute/atmosphere_climat/climate_common.glslinc"
 
 // ============================================================================
-// TEMPERATURE SHADER - Étape 3.1 : Calcul de Température
+// TEMPERATURE SHADER - Température physique par cellule (lot L10)
 // ============================================================================
-// Génère la carte de température basée sur :
-// - Latitude (gradient équateur → pôles)
-// - Altitude (gradient adiabatique -6.5°C/km)
-// - Bruit fBm pour variations régionales
-// - Atténuation océanique
-//
-// Entrées :
-// - geo_texture (R=height) - altitude pour gradient adiabatique
-// - Paramètres UBO (seed, avg_temperature, sea_level, etc.)
+// Température annuelle moyenne de l'air en surface :
+//   profil zonal du bilan d'énergie (PGClimateModel : insolation, obliquité,
+//   rotation, effet de serre, rétroaction glace-albédo)
+//   + gradient adiabatique (-6,5 °C/km au-dessus de la surface libre)
+//   + anomalie régionale discrète (± 1,5 °C, bruit sur la sphère en km).
+// Demi-amplitude du cycle saisonnier : réponse d'une couche de capacité
+// thermique océanique ou continentale au forçage solaire saisonnier,
+// mélangée selon l'indice maritime transporté par les vents (grille grossière).
 //
 // Sorties :
-// - climate_texture.R = température en °C (float)
-// - temperature_colored = couleur finale RGBA8 (palette Enum.gd)
+//   climate_texture.R  = température annuelle (°C), G/B/A remplis ensuite
+//   climate_physics.G  = demi-amplitude saisonnière (°C) : mois le plus chaud
+//                        = R + G, mois le plus froid = R - G
+//   temperature_colored = couleur RGBA8 (palette PGPlanetData)
 // ============================================================================
 
 layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
 
-// === BINDINGS ===
-
-// Texture d'entrée : GeoTexture (lecture seule)
+// Set 0 (créé par l'orchestrateur) : géographie, climat, couleur.
 layout(set = 0, binding = 0, rgba32f) uniform readonly image2D geo_texture;
-
-// Texture de sortie : ClimateTexture (R=temp, G=humidity, B=wind_x, A=wind_y)
 layout(set = 0, binding = 1, rgba32f) uniform writeonly image2D climate_texture;
-
-// Texture de sortie colorée : RGBA8 pour export direct
 layout(set = 0, binding = 2, rgba8) uniform writeonly image2D temperature_colored;
 
-// Uniform Buffer : Paramètres de génération
-layout(set = 1, binding = 0, std140) uniform ClimateParams {
-    uint seed;              // Graine de génération
-    uint width;             // Largeur texture
-    uint height;            // Hauteur texture
-    float avg_temperature;  // Température moyenne globale (°C)
-    float sea_level;        // Niveau de la mer (mètres)
-    float cylinder_radius;  // width / (2*PI) pour bruit seamless
-    uint atmosphere_type;   // 0=Terre, 1=Toxique, 2=Volcanique, 3=Sans atm
-    float padding;
-} params;
+struct ZonalBand {
+    float temperature;
+    float seasonal_forcing;
+    float albedo;
+    float _pad;
+};
 
-// === SET 2: PALETTE DE COULEURS DYNAMIQUE (SSBO) ===
-// Construite depuis les biomes dans Enum.gd
-// Chaque entrée = 16 bytes : float threshold, float r, float g, float b
+// Set 1 : profil zonal du bilan d'énergie.
+layout(set = 1, binding = 0, std430) readonly buffer ZonalProfile {
+    uint band_count;
+    float olr_b;
+    float hadley_deg;
+    float ferrel_deg;
+    ZonalBand bands[];
+};
+
+// Set 2 : palette de couleurs (PGPlanetData), 16 octets par entrée.
 struct PaletteEntry {
     float threshold;
     float r;
@@ -64,23 +62,27 @@ layout(set = 2, binding = 0, std430) readonly buffer ColorPalette {
     PaletteEntry entries[];
 };
 
-// ============================================================================
-// CONSTANTES
-// ============================================================================
+// Set 3 : état atmosphérique grossier (R = q, G = indice maritime) et champs
+// physiques de sortie.
+layout(set = 3, binding = 0, rgba32f) uniform readonly image2D coarse_state;
+layout(set = 3, binding = 1, rgba32f) uniform image2D climate_physics;
+// Vent grossier : A = anomalie thermique des courants océaniques (°C).
+layout(set = 3, binding = 2, rgba32f) uniform readonly image2D coarse_wind;
 
-const float PI = 3.14159265359;
-const float TAU = 6.28318530718;
-
-// Constantes climatiques
-const float EQUATOR_OFFSET = 9.0;      // Bonus température équateur
-const float POLE_OFFSET = 37.0;        // Refroidissement pôles
-const float LAPSE_RATE = -6.2;         // °C par 1000m au-dessus mer
-// Moyenne surfacique du profil latitudinal EQUATOR_OFFSET * (1 - phi^0.72)
-// - POLE_OFFSET * phi^1.42, phi = |latitude| / 90°, pondérée par cos(latitude)
-// (aire réelle sur la sphère). La retrancher garantit que avg_temperature est
-// bien la moyenne globale du profil et non sa valeur à une latitude
-// arbitraire. Valeur : 9 * (1 - 0.457876) - 37 * 0.268961 = -5.0725 °C.
-const float LATITUDE_PROFILE_AREA_MEAN = -5.0725;
+layout(push_constant, std430) uniform Params {
+    uint seed;
+    uint width;
+    uint height;
+    uint coarse_width;
+    uint coarse_height;
+    uint atmosphere_type;
+    float sea_level;
+    float radius_km;
+    float temperature_offset;   // décalage global (°C) appliqué au profil zonal
+    float heat_capacity_land;   // J/m²/K
+    float heat_capacity_ocean;  // J/m²/K
+    float anomaly_amplitude;    // °C
+} params;
 
 // ============================================================================
 // FONCTIONS UTILITAIRES - Hash et Bruit
@@ -160,62 +162,6 @@ float fbm(vec3 p, int octaves, float gain, float lacunarity, uint seed_offset) {
     return value / maxValue;
 }
 
-// Cellular noise pour anomalies thermiques
-float cellularNoise3D(vec3 p, uint seed_offset) {
-    vec3 i = floor(p);
-    vec3 f = fract(p);
-    
-    float minDist = 1.0;
-    
-    for (int z = -1; z <= 1; z++) {
-        for (int y = -1; y <= 1; y++) {
-            for (int x = -1; x <= 1; x++) {
-                vec3 neighbor = vec3(float(x), float(y), float(z));
-                const float BIG_OFFSET = 10000.0;
-                ivec3 ii = ivec3(i + neighbor + BIG_OFFSET);
-                uint h = hash(uint(ii.x) + seed_offset ^ hash(uint(ii.y) ^ hash(uint(ii.z))));
-                vec3 point = neighbor + vec3(rand(h), rand(hash(h + 1u)), rand(hash(h + 2u))) - f;
-                float dist = length(point);
-                minDist = min(minDist, dist);
-            }
-        }
-    }
-    
-    return minDist;
-}
-
-ivec2 wrappedPixel(ivec2 pixel) {
-    int w = int(params.width);
-    int h = int(params.height);
-    int wrapped_x = ((pixel.x % w) + w) % w;
-    return ivec2(wrapped_x, clamp(pixel.y, 0, h - 1));
-}
-
-bool isOceanAt(ivec2 pixel) {
-    return imageLoad(geo_texture, wrappedPixel(pixel)).r < params.sea_level;
-}
-
-// Mesure grossière de la continentalité à deux échelles. Elle permet de
-// réduire les anomalies sur l'océan et les littoraux sans exiger la texture
-// hydrologique, qui n'existe pas encore à cette étape du pipeline.
-float nearbyOceanFraction(ivec2 pixel) {
-    const ivec2 directions[8] = ivec2[8](
-        ivec2(1, 0), ivec2(-1, 0), ivec2(0, 1), ivec2(0, -1),
-        ivec2(1, 1), ivec2(-1, 1), ivec2(1, -1), ivec2(-1, -1)
-    );
-    float ocean_samples = 0.0;
-    for (int i = 0; i < 8; i++) {
-        // Distances physiques constantes (en largeurs de cellule équatoriales),
-        // converties en cellules selon la latitude réelle.
-        float distance_eq = i < 4 ? 4.0 : 11.0;
-        ivec2 offset = pg_isotropic_offset(
-            pixel, vec2(directions[i]) * distance_eq, params.width, params.height
-        );
-        ocean_samples += isOceanAt(pixel + offset) ? 1.0 : 0.0;
-    }
-    return ocean_samples / 8.0;
-}
-
 // ============================================================================
 // PALETTE DE COULEURS TEMPÉRATURE (Dynamique via SSBO)
 // Interpolation linéaire entre les entrées de la palette
@@ -251,101 +197,71 @@ vec4 getTemperatureColor(float temp) {
 // MAIN
 // ============================================================================
 
+vec4 coarseBilinear(ivec2 pixel, bool wind) {
+    vec2 pos = (vec2(pixel) + 0.5) * vec2(
+        float(params.coarse_width) / float(params.width),
+        float(params.coarse_height) / float(params.height)
+    ) - vec2(0.5);
+    int cw = int(params.coarse_width);
+    int ch = int(params.coarse_height);
+    ivec2 i0 = ivec2(floor(pos));
+    vec2 f = pos - vec2(i0);
+    int x0 = ((i0.x % cw) + cw) % cw;
+    int x1 = (x0 + 1) % cw;
+    int y0 = clamp(i0.y, 0, ch - 1);
+    int y1 = clamp(i0.y + 1, 0, ch - 1);
+    vec4 a, b, c, d;
+    if (wind) {
+        a = imageLoad(coarse_wind, ivec2(x0, y0)); b = imageLoad(coarse_wind, ivec2(x1, y0));
+        c = imageLoad(coarse_wind, ivec2(x0, y1)); d = imageLoad(coarse_wind, ivec2(x1, y1));
+    } else {
+        a = imageLoad(coarse_state, ivec2(x0, y0)); b = imageLoad(coarse_state, ivec2(x1, y0));
+        c = imageLoad(coarse_state, ivec2(x0, y1)); d = imageLoad(coarse_state, ivec2(x1, y1));
+    }
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
 void main() {
     ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
-    
-    // Vérifier les limites
     if (pixel.x >= int(params.width) || pixel.y >= int(params.height)) {
         return;
     }
-    
-    // Lire les données géographiques
-    vec4 geo = imageLoad(geo_texture, pixel);
-    float height = geo.r;           // Altitude en mètres
-    
-    // Latitude géographique réelle signée [-1, 1] (latitude / 90°, contrat de
-    // grille équivalente). La latitude climatique sera déplacée plus bas par
-    // les anomalies planétaires afin d'éviter des frontières horizontales.
-    float signed_latitude = pg_cell_latitude_norm(pixel, params.width, params.height);
-    float lat_normalized = abs(signed_latitude);
-    
-    // Point sur la sphère pour le bruit 3D (sans couture ni étirement polaire)
-    vec3 coords = pg_cell_sphere_point(pixel, params.width, params.height, params.cylinder_radius);
-    
-    // === 1. Circulation planétaire et variations régionales ===
-    vec3 domain = coords / max(params.cylinder_radius, 1.0);
-    float warp_a = fbm(domain * 1.15, 3, 0.55, 2.03, params.seed + 7001u);
-    float warp_b = fbm(domain * 1.15 + vec3(3.7, 1.9, 5.1), 3, 0.55, 2.03, params.seed + 9001u);
-    vec3 warped = domain + vec3(warp_a * 0.24, warp_b * 0.10, warp_b * 0.24);
-    float planetary = fbm(warped * 2.15, 5, 0.54, 2.02, params.seed + 11003u);
-    float regional = fbm(warped * 5.2, 4, 0.52, 2.04, params.seed + 17011u);
-    float local = fbm(domain * 12.0, 3, 0.50, 2.08, params.seed + 23003u);
-    float angle = pg_cell_longitude(pixel, params.width, params.height);
-    float latitude_taper = 1.0 - smoothstep(0.80, 1.0, lat_normalized);
-    float latitude_shift = (
-        warp_a * 0.30
-        + warp_b * 0.10
-        + sin(angle * 2.0 + warp_b * 2.6) * 0.06
-    ) * latitude_taper;
-    float effective_signed_latitude = clamp(signed_latitude + latitude_shift, -1.0, 1.0);
-    float effective_latitude = abs(effective_signed_latitude);
-    float planetary_wave = sin(angle * 2.0 + warp_a * 2.4 + effective_latitude * PI) * 2.4;
 
-    // === 2. Température de base (latitude climatique ondulée) ===
-    float lat_curve = pow(effective_latitude, 1.42);
-    float base_temp = params.avg_temperature
-        + EQUATOR_OFFSET * (1.0 - pow(effective_latitude, 0.72))
-        - POLE_OFFSET * lat_curve
-        - LATITUDE_PROFILE_AREA_MEAN;
-    
-    // === 3. Gradient d'altitude ===
-    float altitude_temp = 0.0;
-    // NOTE: On utilise height < sea_level au lieu de water_height > 0
-    // car la température est calculée AVANT la phase eau.
-    // water_height (geo.a) est un indicateur brut de base_elevation,
-    // mais la vraie classification eau se fait APRÈS en tenant compte de la température.
-    bool is_below_sea = (height < params.sea_level);
-    float ocean_fraction = nearbyOceanFraction(pixel);
-    
-    if (!is_below_sea) {
-        float altitude_above_sea = max(0.0, height - params.sea_level);
-        altitude_temp = max(LAPSE_RATE * (altitude_above_sea / 1000.0), -48.0);
-    }
-    // Sous le niveau de la mer, la cellule est un océan : la température de
-    // l'air se mesure à la surface libre, indépendamment de la profondeur du
-    // fond. L'ancien refroidissement de 0,7 °C/km de fond (jusqu'à -4 °C)
-    // abaissait la moyenne globale d'environ 1,6 °C sur une planète à 71 %
-    // d'océan.
-    
-    // === 4. Calcul final ===
-    float continentality = 1.0 - ocean_fraction;
-    float anomaly_strength = is_below_sea
-        ? 0.42
-        : mix(0.58, 1.08, continentality);
-    float anomaly = (
-        planetary * 8.2
-        + regional * 4.0
-        + local * 1.0
-        + planetary_wave
-    ) * anomaly_strength;
-    // Les intérieurs continentaux connaissent des extrêmes un peu plus forts,
-    // surtout aux latitudes moyennes et hautes.
-    float inland_seasonality = (is_below_sea ? 0.0 : continentality)
-        * smoothstep(0.22, 0.82, effective_latitude)
-        * planetary * 3.6;
-    float temp = base_temp + anomaly + inland_seasonality + altitude_temp;
-    
-    // Le contrôle UI et les presets montent à 500 °C. Conserver cette
-    // plage est indispensable pour distinguer correctement les biomes
-    // vénusiens et les mers de lave au lieu de tout rabattre sur 200 °C.
+    float height = imageLoad(geo_texture, pixel).r;
+    bool is_below_sea = height < params.sea_level;
+    float altitude = max(height - params.sea_level, 0.0);
+
+    // Profil zonal (bandes d'aire égale, interpolation linéaire en sin(lat)).
+    float sin_lat = pg_cell_sin_latitude(pixel, params.width, params.height);
+    float band_pos = pgc_band_position(sin_lat, band_count);
+    uint i0 = uint(floor(band_pos));
+    uint i1 = min(i0 + 1u, band_count - 1u);
+    float f = band_pos - float(i0);
+    float zonal_temp = mix(bands[i0].temperature, bands[i1].temperature, f);
+    float forcing = mix(bands[i0].seasonal_forcing, bands[i1].seasonal_forcing, f);
+
+    // Anomalie régionale discrète : deux échelles, en kilomètres réels
+    // (~1500 et ~400 km), identique quelle que soit la résolution.
+    // Échelles atmosphériques de référence (voir climate_common.glslinc).
+    vec3 p_km = pg_noise_rotate(pg_cell_unit_vector(pixel, params.width, params.height)) * PGC_ATMOSPHERE_REFERENCE_RADIUS_KM;
+    float regional = fbm(p_km / 1500.0, 3, 0.5, 2.0, params.seed + 11003u) * 0.7
+        + fbm(p_km / 400.0, 2, 0.5, 2.0, params.seed + 17011u) * 0.3;
+    float anomaly = regional * params.anomaly_amplitude * 2.0;
+
+    float temp = zonal_temp + params.temperature_offset
+        + PGC_LAPSE_RATE * altitude
+        + anomaly
+        + coarseBilinear(pixel, true).a;
     temp = clamp(temp, -200.0, 550.0);
-    
-    // === 5. Écriture des résultats ===
-    
-    // ClimateTexture : R=temp (les autres canaux seront remplis par precipitation/wind)
+
+    // Cycle saisonnier : océan (couche de mélange) ou continent, mélangés
+    // selon l'air maritime apporté par les vents.
+    float maritime = clamp(coarseBilinear(pixel, false).g, 0.0, 1.0);
+    float amp_ocean = pgc_seasonal_half_amplitude(forcing, params.heat_capacity_ocean, olr_b);
+    float amp_land = pgc_seasonal_half_amplitude(forcing, params.heat_capacity_land, olr_b);
+    float seasonal = is_below_sea ? amp_ocean : mix(amp_land, amp_ocean, maritime * maritime);
+
     imageStore(climate_texture, pixel, vec4(temp, 0.0, 0.0, 0.0));
-    
-    // Texture colorée pour export direct
-    vec4 color = getTemperatureColor(temp);
-    imageStore(temperature_colored, pixel, color);
+    imageStore(climate_physics, pixel, vec4(0.0, seasonal, 0.0, 0.0));
+    imageStore(temperature_colored, pixel, getTemperatureColor(temp));
 }

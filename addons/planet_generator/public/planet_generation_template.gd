@@ -46,6 +46,19 @@ extends Resource
 @export var cloud_coverage: float = 0.5
 @export var cloud_density: float = 0.8
 
+@export_category("Climate")
+## 0: the mean temperature follows avg_temperature. 1: it is computed from
+## stellar_flux and greenhouse_factor (avg_temperature is then ignored).
+@export_enum("Fixed by avg_temperature:0", "Computed from star and greenhouse:1") var physical_mean_temperature: int = 0
+## Axial tilt in degrees.
+@export var obliquity_deg: float = 23.44
+## Day length in hours (Earth: 24).
+@export var rotation_period_hours: float = 24.0
+## Stellar flux relative to Earth (1.0 = 1361 W/m²).
+@export var stellar_flux: float = 1.0
+## Greenhouse effect relative to Earth (1.0).
+@export var greenhouse_factor: float = 1.0
+
 @export_category("Administrative Regions")
 @export var nb_cases_regions: int = 50
 @export var region_cost_flat: float = 1.0
@@ -77,6 +90,7 @@ extends Resource
 const _INT_KEYS: Dictionary = {
 	"seed": true,
 	"planet_type": true,
+	"physical_mean_temperature": true,
 	"export_worker_count": true,
 	"nb_cases_regions": true,
 	"nb_cases_ocean_regions": true,

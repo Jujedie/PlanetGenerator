@@ -38,7 +38,7 @@ const FORMAT_RG32I = RenderingDevice.DATA_FORMAT_R32G32_SINT
 const TEXTURE_LIFECYCLE := {
 	"permanent": ["geo"],
 	"next_phase": [
-		"climate", "plates", "river_flux", "water_mask", "region_map",
+		"climate", "climate_physics", "plates", "river_flux", "water_mask", "region_map",
 		"ocean_region_map", "biome_id", "river_biome_id", "ocean_reachable",
 	],
 	"temporary": [
@@ -48,6 +48,7 @@ const TEXTURE_LIFECYCLE := {
 		"region_cost_temp", "ocean_region_map_temp", "ocean_region_cost",
 		"ocean_region_cost_temp", "administrative_edge_cost", "biome_id_temp", "biome_colored_temp",
 		"gas_velocity", "gas_dye_a", "gas_dye_b",
+		"climate_coarse_geo", "climate_coarse_wind", "climate_coarse_state_a", "climate_coarse_state_b",
 	],
 	"export_only": [
 		"temperature_colored", "precipitation_colored", "clouds", "ice_caps",
@@ -62,7 +63,7 @@ const TERRESTRIAL_EXPORT_TEXTURES := [
 	# persists its authoritative R=temperature and G=precipitation channels after
 	# the presentation maps have been exported. Dropping it here caused addon.6
 	# to omit temperature_c/precipitation from runtime_data_manifest.json.
-	"geo", "climate", "plates", "river_flux", "flow_direction", "water_mask", "region_map",
+	"geo", "climate", "climate_physics", "plates", "river_flux", "flow_direction", "water_mask", "region_map",
 	# Milestone 6 reads the authoritative biome IDs to render palette-driven
 	# cartography after prepare_for_export(). Keeping only biome_colored made the
 	# cartographic exporter silently skip every terrestrial planet.
@@ -75,7 +76,10 @@ const GAS_EXPORT_TEXTURES := ["final_map"]
 
 # IDs des textures GPU utilisées dans la pipeline
 # geo : GeoTexture (RGBA32F) - R=height, G=bedrock, B=sediment, A=water_height
-# climate : ClimateTexture (RGBA32F) - R=temperature, G=humidity, B=windX, A=windY
+# climate : ClimateTexture (RGBA32F) - R=température annuelle (°C), G=indice
+#   d'humidité P/(P+1000 mm), B/A=vent de surface (m/s, repère image +x est, +y sud)
+# climate_physics : (RGBA32F, lot L10) - R=précipitation (mm/an), G=demi-amplitude
+#   saisonnière (°C), B=eau précipitable (mm), A=ascendance de grande échelle (cm/s)
 # plates : PlateTexture (RGBA32F) - R=plate_id, G=velocity_x, B=velocity_y, A=convergence_type
 # crust_age : CrustAgeTexture (RGBA32F) - R=distance_km, G=age_ma, B=subsidence, A=valid
 # crust_age_temp : Buffer ping-pong du Jump Flooding. Une seconde texture est

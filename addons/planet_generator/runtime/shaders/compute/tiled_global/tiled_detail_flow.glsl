@@ -20,9 +20,9 @@
 // Si X est de l'eau ou un exutoire polaire, il n'y a pas de segment sortant.
 // Une cellule de terre sans pas permis (centre d'une cellule macro d'eau
 // resté émergé) devient un étang ; dans la bande polaire, un exutoire.
-// Les bandes de rivière portent le flux macro multiplié par k² (le flux
-// s'exprime en km² × précipitation), les autres cellules leur contribution
-// locale.
+// Les bandes de rivière portent le flux macro (précipitation × km², donc déjà
+// indépendant de la taille des cellules), les autres cellules leur
+// contribution locale d'une cellule de 1 km².
 // ============================================================================
 
 layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
@@ -201,13 +201,12 @@ void main() {
 
     // Flux : bandes de rivière, sinon contribution locale d'une cellule de 1 km².
     float flux = max(climate.g, 0.0) * params.precip_scale;
-    float k2 = float(params.factor * params.factor);
     if (own_phase == 0) {
-        flux = max(flux, macro_flux_at(m) * k2);
+        flux = max(flux, macro_flux_at(m));
     }
     for (int i = 0; i < upstream_count; i++) {
         if (segment_dist2(cell, macro_center_fine(upstream[i]), own_center) <= half_width2) {
-            flux = max(flux, macro_flux_at(upstream[i]) * k2);
+            flux = max(flux, macro_flux_at(upstream[i]));
         }
     }
 

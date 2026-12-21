@@ -1,0 +1,82 @@
+// ============================================================================
+// CLIMATE COMMON - Fonctions partagées du modèle climatique (lot L10)
+// ============================================================================
+// Inclus après planet_geometry.glslinc. Fonctions pures (aucun binding) :
+// le profil zonal du bilan d'énergie (PGClimateModel) est lu par les shaders
+// dans leur propre SSBO puis passé à ces fonctions.
+// ============================================================================
+
+#ifndef PG_CLIMATE_COMMON_GLSLINC
+#define PG_CLIMATE_COMMON_GLSLINC
+
+// Gradient thermique vertical moyen de l'atmosphère (°C par mètre).
+const float PGC_LAPSE_RATE = -0.0065;
+// Eau précipitable à saturation à 15 °C (mm). Clausius-Clapeyron : +6,4 %/°C
+// pour la colonne (Terre : ~25 mm en moyenne pour ~75 % d'humidité relative,
+// ~50 mm sous les tropiques, quelques mm aux pôles).
+const float PGC_SATURATION_15C_MM = 33.0;
+const float PGC_CLAUSIUS_CLAPEYRON = 0.064;
+// Rayon de référence des échelles atmosphériques (km). Les longueurs de
+// transport (humidité, continentalité) sont celles de la Terre, rapportées à
+// la taille de la planète : une planète de 500 km garde des déserts
+// continentaux et des façades maritimes comparables à la Terre au lieu d'être
+// entièrement « côtière ». L'orographie reste en mètres réels.
+const float PGC_ATMOSPHERE_REFERENCE_RADIUS_KM = 6371.0;
+
+float pgc_saturation_mm(float temperature_c) {
+    // Plafond : au-delà de ~60 °C la colonne n'est plus un bon modèle.
+    return PGC_SATURATION_15C_MM * exp(PGC_CLAUSIUS_CLAPEYRON * clamp(temperature_c - 15.0, -90.0, 45.0));
+}
+
+// Index de bande (bandes d'aire égale, pôle Sud = 0) pour un sinus de latitude.
+float pgc_band_position(float sin_lat, uint bands) {
+    return clamp((sin_lat + 1.0) * 0.5 * float(bands) - 0.5, 0.0, float(bands) - 1.0);
+}
+
+// Vent de surface zonal moyen (m/s, positif vers l'est) et méridien (m/s,
+// positif vers le pôle de l'hémisphère) pour une circulation à trois cellules.
+// hadley_deg / ferrel_deg viennent de PGClimateModel (rotation).
+vec2 pgc_zonal_wind(float abs_lat_deg, float hadley_deg, float ferrel_deg) {
+    float u;
+    float v_poleward;
+    if (abs_lat_deg < hadley_deg) {
+        float s = sin(PG_PI * abs_lat_deg / hadley_deg);
+        u = -7.0 * s;               // alizés
+        v_poleward = -2.0 * s;      // retour vers l'équateur
+    } else if (abs_lat_deg < ferrel_deg) {
+        float s = sin(PG_PI * (abs_lat_deg - hadley_deg) / max(ferrel_deg - hadley_deg, 1.0));
+        u = 8.0 * s;                // vents d'ouest
+        v_poleward = 1.5 * s;
+    } else {
+        float s = sin(PG_PI * (abs_lat_deg - ferrel_deg) / max(90.0 - ferrel_deg, 1.0));
+        u = -4.0 * s;               // vents d'est polaires
+        v_poleward = -1.0 * s;
+    }
+    return vec2(u, v_poleward);
+}
+
+// Vitesse verticale de grande échelle (cm/s, positive en ascendance) :
+// zone de convergence intertropicale, subsidence subtropicale (déserts),
+// front polaire, subsidence polaire.
+float pgc_zonal_ascent(float abs_lat_deg, float hadley_deg, float ferrel_deg) {
+    float h = max(hadley_deg, 1.0);
+    float w = 1.0 * exp(-pow(abs_lat_deg / (0.24 * h), 2.0));
+    w -= 0.75 * exp(-pow((abs_lat_deg - 0.82 * h) / (0.28 * h), 2.0));
+    if (ferrel_deg < 89.0) {
+        w += 0.45 * exp(-pow((abs_lat_deg - ferrel_deg) / 9.0, 2.0));
+        w -= 0.35 * smoothstep(ferrel_deg + 5.0, 90.0, abs_lat_deg);
+    } else {
+        w -= 0.25 * smoothstep(80.0, 90.0, abs_lat_deg);
+    }
+    return w;
+}
+
+// Demi-amplitude saisonnière (°C) d'une surface de capacité thermique C
+// (J/m²/K) pour un forçage absorbé de demi-amplitude `forcing` (W/m²).
+float pgc_seasonal_half_amplitude(float forcing, float heat_capacity, float olr_b) {
+    const float YEAR_OMEGA = 1.99102e-7;
+    float wc = YEAR_OMEGA * heat_capacity;
+    return abs(forcing) / sqrt(olr_b * olr_b + wc * wc);
+}
+
+#endif
