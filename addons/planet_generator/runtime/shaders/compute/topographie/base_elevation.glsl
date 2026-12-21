@@ -16,6 +16,8 @@
 // - elevation_modifier : Amplificateur d'altitude
 // - sea_level      : Niveau de la mer
 // - cylinder_radius: Rayon du cylindre pour le bruit (width / (2*PI))
+// - ocean_threshold: seuil du bruit continental au percentile océan demandé
+// - pass_mode      : 0 = génération, 1 = histogramme du bruit continental seul
 //
 // Sorties :
 // - GeoTexture (RGBA32F) : R=height, G=bedrock, B=sediment, A=water_height
@@ -48,13 +50,22 @@ layout(set = 1, binding = 0, std140) uniform GenerationParams {
     float elevation_modifier; // Multiplicateur altitude (terrain_scale)
     float sea_level;        // Niveau de la mer
     float cylinder_radius;  // Rayon cylindre = width / (2*PI)
-    float ocean_threshold;  // Seuil océan/continent (configurable UI)
-    float padding3;
+    float ocean_threshold;  // Seuil océan/continent, percentile exact (passe 1)
+    float pass_mode;        // 0 = génération, 1 = histogramme du bruit continental
     float planet_radius_km; // Échelle physique, indépendante de la texture
     uint active_plate_count;// Nombre de plaques adapté à la surface
     float feature_frequency_scale;
     float chain_width_km;   // Largeur physique des chaînes tectoniques
 } params;
+
+// Histogramme du bruit continental (pass_mode = 1). La phase en déduit le
+// seuil exact au percentile océan demandé, sans table empirique.
+const uint NOISE_HISTOGRAM_BINS = 4096u;
+const float NOISE_HISTOGRAM_MIN = -1.5;
+const float NOISE_HISTOGRAM_MAX = 1.5;
+layout(set = 2, binding = 0, std430) buffer NoiseHistogram {
+    uint bins[];
+} noise_histogram;
 
 // ============================================================================
 // CONSTANTES
@@ -330,14 +341,13 @@ vec2 getPlateVelocity(int plateId, uint seed) {
 
 // Détermine si un point est océanique basé sur le bruit continental
 // Indépendant des plaques - permet zones mixtes dans une même plaque
-// Seuil configurable via params.ocean_threshold (défini par UI)
+// Seuil params.ocean_threshold : percentile exact du bruit (passe d'histogramme)
 bool isLocallyOceanic(vec3 coords, float cylinder_radius, uint seed) {
     // Bruit continental à TRÈS grande échelle
     // Fréquence réduite = zones plus grandes et cohérentes
     float continental_freq = 0.8 * params.feature_frequency_scale / cylinder_radius;
     float continentalNoise = fbm(coords * continental_freq, 6, 0.6, 2.0, seed + 77777u);
-    // Seuil configurable depuis l'UI (params.ocean_threshold)
-    // FBM produit [-1, 1], threshold dans [-0.25, 0.80] selon ratio océan
+    // Même seuil que la génération (percentile exact du bruit continental)
     return continentalNoise < params.ocean_threshold;
 }
 
@@ -625,6 +635,12 @@ void main() {
     // Crée la dichotomie océan/continent de façon naturelle
     // Seuil configurable via params.ocean_threshold
     float continentalNoise = fbm(coords * continental_freq, 6, 0.6, 2.0, params.seed + 77777u);
+    if (params.pass_mode > 0.5) {
+        float t = (continentalNoise - NOISE_HISTOGRAM_MIN) / (NOISE_HISTOGRAM_MAX - NOISE_HISTOGRAM_MIN);
+        uint bin = uint(clamp(t * float(NOISE_HISTOGRAM_BINS), 0.0, float(NOISE_HISTOGRAM_BINS - 1u)));
+        atomicAdd(noise_histogram.bins[bin], 1u);
+        return;
+    }
     bool isOceanic = continentalNoise < params.ocean_threshold;
     
     // === SYSTÈME D'ÉLÉVATION À 5 NIVEAUX ===
