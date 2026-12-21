@@ -37,7 +37,7 @@ This release rebuilds most of the generation pipeline on physical grounds and ma
 - Export of the Standard preset at 2507×1254: 36.0 s → 12.8 s (cartography, topology and plates on the GPU; sampled integrity checks).
 - Simulation at 2507×1254 (software Vulkan): removal of a dead erosion loop saved 31 %; native administrative hierarchies 4.6 s → 0.29 s; resources 7.7 s → 0.8 s.
 - Persistent pipelines on the shared `RenderingDevice`, cached uniform sets, push constants in 20 shaders, real GPU timestamps per phase. Gains on a physical GPU have not been measured yet.
-- **Optional native extension** (C++ GDExtension, Windows and Linux x86_64) for the CPU-heavy steps; the GDScript fallback gives identical results, only slower (the erosion takes 78 s instead of 2.5 s at 2507×1254).
+- **Optional native extension** (C++ GDExtension, Windows, Linux x86_64 and Linux ARM64) for the CPU-heavy steps; the GDScript fallback gives identical results, only slower (the erosion takes 78 s instead of 2.5 s at 2507×1254).
 
 ### Interface
 

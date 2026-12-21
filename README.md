@@ -14,8 +14,8 @@ Planet Generator ships in two forms that run **exactly the same code**, kept in 
 
 | Where | What you get |
 | --- | --- |
-| **GitHub Releases** | Windows and Linux builds of the standalone application, and `planet-generator-addon-<version>.zip` (the add-on with the optional native library) |
-| **itch.io** | The standalone application (Windows, Linux) |
+| **GitHub Releases** | Windows, Linux x86_64 and Linux ARM64 builds of the standalone application, and `planet-generator-addon-<version>.zip` (the add-on with the optional native library) |
+| **itch.io** | The standalone application (Windows, Linux x86_64, Linux ARM64) |
 | **Godot Asset Library** | The add-on, searchable as “Planet Generator” in the editor's AssetLib tab |
 
 To use the add-on in your own project, see [Godot add-on](#godot-add-on). To run the standalone from source, see [Running the standalone project](#running-the-standalone-project).
@@ -631,12 +631,12 @@ The repository's own project/export configuration remains the authoritative comp
 
 ### Optional native library
 
-A C++ GDExtension (`native/`) replaces the slowest CPU steps (administrative hierarchies, Priority-Flood hydrology, FastScape erosion) with code that gives **identical results**. Without it the generator falls back to GDScript, which is correct but slower (the erosion step takes about 78 s instead of 2.5 s at 2507×1254). The release archives include it for Windows and Linux x86_64; from source:
+A C++ GDExtension (`native/`) replaces the slowest CPU steps (administrative hierarchies, Priority-Flood hydrology, FastScape erosion) with code that gives **identical results**. Without it the generator falls back to GDScript, which is correct but slower (the erosion step takes about 78 s instead of 2.5 s at 2507×1254). The release archives include it for Windows, Linux x86_64 and Linux ARM64; from source:
 
 ```bash
 git submodule update --init native/godot-cpp
 pip install scons
-cd native && scons platform=linux arch=x86_64   # or platform=windows
+cd native && scons platform=linux arch=x86_64   # or arch=arm64, or platform=windows
 ```
 
 The library lands in `addons/planet_generator/bin/` (ignored by Git). Set `PG_DISABLE_NATIVE=1` to force the GDScript path. Details: [`native/README.md`](native/README.md).

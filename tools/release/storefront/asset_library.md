@@ -19,7 +19,7 @@ GPU procedural planet generation for Godot 4.7. Generates rocky planets and gas 
 
 Built for games: typed per-cell queries (height, temperature, rain, biome, water, region, resources) without going through PNG files, asynchronous jobs with progress and cancellation, an on-demand planet cache with a priority queue, LRU eviction and 512×256 previews (a galaxy of a hundred planets is a 1.4 KB descriptor each), dynamic clouds, and 1 km² gas-giant tiles.
 
-Requires the Forward+ or Mobile renderer (a Vulkan GPU with compute shaders). The archive includes an optional native library (Windows and Linux x86_64) that speeds up the CPU steps with identical results.
+Requires the Forward+ or Mobile renderer (a Vulkan GPU with compute shaders). The archive includes an optional native library (Windows, Linux x86_64 and Linux ARM64) that speeds up the CPU steps with identical results.
 
 Documentation: addons/planet_generator/docs/COMPLETE_DOCUMENTATION.md. The standalone application (parameter editor, map viewer, batch export) is available on GitHub and itch.io.
 

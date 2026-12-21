@@ -11,7 +11,7 @@ The addon exposes the existing validated generation engine to a consuming Godot 
 - Godot **4.7+** is the target API level for this addon package.
 - A GPU/driver capable of creating a local `RenderingDevice` is required for actual generation. **Forward+ or Mobile is required; Godot Compatibility/OpenGL does not provide `RenderingDevice`.**
 - Addon and standalone version: `4.0.0` (API version 2).
-- Optional native library in `addons/planet_generator/bin/` (Windows and Linux x86_64) speeds up CPU steps with identical results; the release archive includes it.
+- Optional native library in `addons/planet_generator/bin/` (Windows, Linux x86_64 and Linux ARM64) speeds up CPU steps with identical results; the release archive includes it.
 
 ## Install
 

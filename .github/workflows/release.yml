@@ -2,7 +2,7 @@ name: Release
 
 # Lot L15. Sur un tag `vX.Y.Z` : compile l'extension native (Linux, Windows),
 # fabrique l'archive de l'add-on, vérifie son installation dans un projet vierge,
-# exporte le standalone (Windows, Linux) et prépare une release GitHub EN
+# exporte le standalone (Windows, Linux x86_64, Linux ARM64) et prépare une release GitHub EN
 # BROUILLON. La publication sur itch.io est faite par `butler` si la variable
 # ITCH_TARGET et le secret BUTLER_API_KEY existent. La Godot Asset Library se
 # remplit à la main : voir tools/release/RELEASING.md.
@@ -40,8 +40,9 @@ jobs:
       fail-fast: true
       matrix:
         include:
-          - { name: linux-x86_64, os: ubuntu-24.04, platform: linux }
-          - { name: windows-x86_64, os: windows-2022, platform: windows }
+          - { name: linux-x86_64, os: ubuntu-24.04, platform: linux, arch: x86_64 }
+          - { name: linux-arm64, os: ubuntu-24.04-arm, platform: linux, arch: arm64 }
+          - { name: windows-x86_64, os: windows-2022, platform: windows, arch: x86_64 }
     steps:
       - uses: actions/checkout@v4
         with:
@@ -55,16 +56,36 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.scons_cache
-          key: scons-${{ matrix.platform }}-${{ hashFiles('.gitmodules', 'native/SConstruct', 'native/src/**') }}
-          restore-keys: scons-${{ matrix.platform }}-
+          key: scons-${{ matrix.name }}-${{ hashFiles('.gitmodules', 'native/SConstruct', 'native/src/**') }}
+          restore-keys: scons-${{ matrix.name }}-
 
       - name: Compiler l'extension
         shell: bash
         run: |
           python -m pip install --quiet scons
           cd native
-          SCONS_CACHE="$HOME/.scons_cache" scons -j4 platform=${{ matrix.platform }} arch=x86_64
+          SCONS_CACHE="$HOME/.scons_cache" scons -j4 platform=${{ matrix.platform }} arch=${{ matrix.arch }}
           ls -la ../addons/planet_generator/bin/
+
+      # Parité natif/GDScript sur ARM64 (cartes synthétiques, sans GPU) : la
+      # bibliothèque ARM ne part en release que si elle donne les mêmes octets.
+      - name: Parité natif/GDScript (Linux ARM64)
+        if: matrix.name == 'linux-arm64'
+        env:
+          PG_REQUIRE_NATIVE: "1"
+          PG_PARITY_SKIP_GENERATION: "1"
+        run: |
+          curl -fsSL --retry 4 -o godot.zip \
+            "https://github.com/godotengine/godot/releases/download/${GODOT_RELEASE}/Godot_v${GODOT_RELEASE}_linux.arm64.zip"
+          mkdir -p "$HOME/godot" && python -m zipfile -e godot.zip "$HOME/godot"
+          GODOT_ARM="$HOME/godot/Godot_v${GODOT_RELEASE}_linux.arm64"
+          chmod +x "$GODOT_ARM"
+          "$GODOT_ARM" --headless --audio-driver Dummy --path . --import > import_1.log 2>&1 || true
+          "$GODOT_ARM" --headless --audio-driver Dummy --path . --import > import_2.log 2>&1 || true
+          "$GODOT_ARM" --headless --audio-driver Dummy --path . tests/native_admin_parity.tscn 2>&1 | tee parity.log
+          grep -q "NATIVE_PARITY PASS" parity.log
+          "$GODOT_ARM" --headless --audio-driver Dummy --path . tests/native_hydrology_parity.tscn 2>&1 | tee hydrology_parity.log
+          grep -q "NATIVE_HYDROLOGY_PARITY PASS" hydrology_parity.log
 
       - uses: actions/upload-artifact@v4
         with:
@@ -134,9 +155,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.local/share/godot/export_templates/${{ env.GODOT_TEMPLATES_DIR }}
-          key: godot-templates-${{ env.GODOT_RELEASE }}-win-linux-x86_64
+          key: godot-templates-${{ env.GODOT_RELEASE }}-win-linux-x86_64-arm64
 
-      - name: Télécharger les modèles d'export (Windows et Linux x86_64 seulement)
+      - name: Télécharger les modèles d'export (Windows, Linux x86_64 et arm64 seulement)
         if: steps.cache-templates.outputs.cache-hit != 'true'
         run: |
           curl -fsSL --retry 4 -o /tmp/templates.tpz \
@@ -148,6 +169,7 @@ jobs:
           wanted = {
               "version.txt", "icudt_godot.dat",
               "linux_release.x86_64", "linux_debug.x86_64",
+              "linux_release.arm64", "linux_debug.arm64",
               "windows_release_x86_64.exe", "windows_release_x86_64_console.exe",
               "windows_debug_x86_64.exe", "windows_debug_x86_64_console.exe",
           }
@@ -191,16 +213,19 @@ jobs:
       - name: Exporter le standalone
         run: |
           version="${{ steps.version.outputs.version }}"
-          mkdir -p out/windows out/linux
+          mkdir -p out/windows out/linux out/linux-arm64
           tools/ci/godot_xvfb.sh --audio-driver Dummy --path . --export-release "Planet Generator" "$PWD/out/windows/PlanetGenerator.exe"
           tools/ci/godot_xvfb.sh --audio-driver Dummy --path . --export-release "Linux x86_64" "$PWD/out/linux/PlanetGenerator.x86_64"
-          for d in out/windows out/linux; do cp LICENSE "$d/LICENSE"; done
+          tools/ci/godot_xvfb.sh --audio-driver Dummy --path . --export-release "Linux ARM64" "$PWD/out/linux-arm64/PlanetGenerator.arm64"
+          for d in out/windows out/linux out/linux-arm64; do cp LICENSE "$d/LICENSE"; done
           # Une seule bibliothèque native par plateforme à côté de l'exécutable.
-          ls -la out/windows out/linux
+          ls -la out/windows out/linux out/linux-arm64
           test -f out/windows/PlanetGenerator.exe
           test -f out/windows/pgnative.windows.x86_64.dll
           test -f out/linux/PlanetGenerator.x86_64
           test -f out/linux/libpgnative.linux.x86_64.so
+          test -f out/linux-arm64/PlanetGenerator.arm64
+          test -f out/linux-arm64/libpgnative.linux.arm64.so
           (cd out/windows && python3 -c "
           import os, sys, zipfile
           with zipfile.ZipFile(sys.argv[1], 'w', zipfile.ZIP_DEFLATED) as z:
@@ -208,6 +233,7 @@ jobs:
                   z.write(f)
           " "../../dist/PlanetGenerator-$version-windows-x86_64.zip")
           tar -C out/linux -czf "dist/PlanetGenerator-$version-linux-x86_64.tar.gz" .
+          tar -C out/linux-arm64 -czf "dist/PlanetGenerator-$version-linux-arm64.tar.gz" .
           ls -la dist
 
       - name: Démarrage du standalone Linux exporté
@@ -258,8 +284,8 @@ jobs:
 
           ## Téléchargements
 
-          - `PlanetGenerator-*-windows-x86_64.zip`, `PlanetGenerator-*-linux-x86_64.tar.gz` : application standalone (la bibliothèque native est à côté de l'exécutable).
-          - `planet-generator-addon-*.zip` : add-on Godot (`addons/planet_generator/`, avec la bibliothèque native Windows et Linux), à décompresser à la racine d'un projet Godot 4.7.
+          - `PlanetGenerator-*-windows-x86_64.zip`, `PlanetGenerator-*-linux-x86_64.tar.gz`, `PlanetGenerator-*-linux-arm64.tar.gz` : application standalone (la bibliothèque native est à côté de l'exécutable).
+          - `planet-generator-addon-*.zip` : add-on Godot (`addons/planet_generator/`, avec la bibliothèque native Windows, Linux x86_64 et Linux ARM64), à décompresser à la racine d'un projet Godot 4.7.
           EOF
           cat notes.md
 
@@ -267,9 +293,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
-            --title "Planet Generator ${GITHUB_REF_NAME#v}" \
-            --notes-file notes.md dist/*
+          # Un brouillon existe déjà si le workflow est relancé (tag déplacé) :
+          # on le met à jour au lieu d'échouer.
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+            gh release edit "$GITHUB_REF_NAME" --title "Planet Generator ${GITHUB_REF_NAME#v}" --notes-file notes.md
+          else
+            gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
+              --title "Planet Generator ${GITHUB_REF_NAME#v}" \
+              --notes-file notes.md dist/*
+          fi
 
   itch:
     name: itch.io (butler)
@@ -301,8 +334,10 @@ jobs:
       - name: Pousser les canaux
         run: |
           version="${{ needs.package.outputs.version }}"
-          mkdir -p push/windows push/linux
+          mkdir -p push/windows push/linux push/linux-arm64
           unzip -q "dist/PlanetGenerator-$version-windows-x86_64.zip" -d push/windows
           tar -xzf "dist/PlanetGenerator-$version-linux-x86_64.tar.gz" -C push/linux
+          tar -xzf "dist/PlanetGenerator-$version-linux-arm64.tar.gz" -C push/linux-arm64
           butler/butler push push/windows "$ITCH_TARGET:windows" --userversion "$version"
           butler/butler push push/linux "$ITCH_TARGET:linux" --userversion "$version"
+          butler/butler push push/linux-arm64 "$ITCH_TARGET:linux-arm64" --userversion "$version"
