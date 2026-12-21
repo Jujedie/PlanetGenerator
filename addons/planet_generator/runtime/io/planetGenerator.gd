@@ -88,6 +88,13 @@ func _init(nom_param: String, generation_param : Dictionary, cheminSauvegarde_pa
 ## @return bool: `true` si l'initialisation Vulkan/RenderingDevice a réussi, `false` sinon.
 func _init_gpu_system() -> void:
 	"""Configure the backend without touching Vulkan on the main/UI thread."""
+	# Géante gazeuse au-delà de l'enveloppe monolithique (lot L16) : la grille à
+	# 1 km² n'est jamais générée en entier. Le pipeline produit la carte globale
+	# à la résolution du champ grossier ; le détail à 1 km² se demande par
+	# fenêtres (PGGasGiantAtmosphere, PGPlanetCache.request_gas_giant_tiles).
+	if int(generation_params.get("planet_type", 0)) == PGPlanetGridContract.GAS_GIANT_TYPE \
+			and PGGasGiantAtmosphere.applies_to(generation_params):
+		generation_params = PGGasGiantAtmosphere.coarse_parameters(generation_params)
 	var global_dimensions: Vector2i = generation_params.get(
 		"global_dimensions", generation_params.get("resolution", Vector2i(1024, 512))
 	)

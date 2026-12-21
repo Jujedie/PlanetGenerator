@@ -108,7 +108,7 @@ func get_planet_type() -> int:
 
 ## Grille logique à 1 km² par cellule (identique à celle de la génération).
 func get_grid_dimensions() -> Vector2i:
-	return PGPlanetGridContract.logical_dimensions(get_planet_radius_km())
+	return PGPlanetGridContract.dimensions_for_type(get_planet_radius_km(), get_planet_type())
 
 
 ## Vrai si la grille dépasse l'enveloppe monolithique : la génération passe alors
@@ -116,6 +116,24 @@ func get_grid_dimensions() -> Vector2i:
 func uses_tiled_pipeline() -> bool:
 	return get_planet_type() != 6 \
 		and not PGTiledGlobalGenerator.fits_monolithic_envelope(get_grid_dimensions())
+
+
+## Vrai pour une géante gazeuse dont la grille à 1 km² dépasse l'enveloppe
+## monolithique (rayon d'environ 1630 km et plus ; Jupiter : 350 482 × 175 241
+## cellules) : elle n'existe qu'à la demande, par fenêtres de 1 km² calculées à
+## partir d'un champ atmosphérique grossier (PGGasGiantAtmosphere). Voir
+## PGPlanetCache.request_gas_giant_tiles().
+func uses_atmospheric_tiles() -> bool:
+	return get_planet_type() == PGPlanetGridContract.GAS_GIANT_TYPE \
+		and not PGTiledGlobalGenerator.fits_monolithic_envelope(get_grid_dimensions())
+
+
+## Paramètres de génération compilés (ou {} si le descripteur est invalide).
+func compile_parameters() -> Dictionary:
+	var compiled := to_spec().compile()
+	if not bool(compiled.get("ok", false)):
+		return {}
+	return compiled["params"]
 
 
 func to_template() -> PlanetGenerationTemplate:

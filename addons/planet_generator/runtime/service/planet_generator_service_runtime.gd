@@ -72,6 +72,7 @@ func get_capabilities() -> Dictionary:
 		"global_tile_access": true,
 		"tiled_dataset_access": true,
 		"on_demand_planets": true,
+		"gas_giant_tiles": true,
 		"planet_descriptors": true,
 		"runtime_profiles": [
 			PlanetGenerationSpec.PROFILE_FULL,
@@ -273,6 +274,13 @@ func request_planet(descriptor: PGPlanetDescriptor, layers: Variant = PGPlanetCa
 func request_planet_preview(descriptor: PGPlanetDescriptor, priority: float = 0.0,
 		options: Dictionary = {}) -> PGPlanetRequest:
 	return get_planet_cache().request_preview(descriptor, priority, options)
+
+
+## Lot L16 : tuiles à 1 km² d'une géante gazeuse à rayon réaliste (voir
+## PGPlanetCache.request_gas_giant_tiles()).
+func request_gas_giant_tiles(descriptor: PGPlanetDescriptor, tiles: Array = [],
+		priority: float = 0.0, options: Dictionary = {}) -> PGPlanetRequest:
+	return get_planet_cache().request_gas_giant_tiles(descriptor, tiles, priority, options)
 
 
 func shutdown() -> void:
