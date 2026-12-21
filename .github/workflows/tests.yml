@@ -142,7 +142,7 @@ jobs:
         run: |
           curl -fsSL --retry 4 -o godot.zip \
             "https://github.com/godotengine/godot/releases/download/${GODOT_RELEASE}/Godot_v${GODOT_RELEASE}_win64.exe.zip"
-          mkdir -p "$HOME/godot" && unzip -q godot.zip -d "$HOME/godot"
+          mkdir -p "$HOME/godot" && python -m zipfile -e godot.zip "$HOME/godot"
           echo "GODOT_BIN=$HOME/godot/Godot_v${GODOT_RELEASE}_win64_console.exe" >> "$GITHUB_ENV"
 
       - name: Parité natif/GDScript (cartes synthétiques)
