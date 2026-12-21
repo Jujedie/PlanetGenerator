@@ -51,7 +51,7 @@ const TEXTURE_LIFECYCLE := {
 	],
 	"export_only": [
 		"temperature_colored", "precipitation_colored", "clouds", "ice_caps",
-		"petrole", "resources", "region_colored", "ocean_region_colored",
+		"petrole", "resources", "resources_multi", "region_colored", "ocean_region_colored",
 		"biome_colored", "final_map", "water_colored",
 	],
 	"debug_only": [],
@@ -68,7 +68,7 @@ const TERRESTRIAL_EXPORT_TEXTURES := [
 	# cartographic exporter silently skip every terrestrial planet.
 	"biome_id", "ocean_region_map", "river_biome_id", "ocean_reachable",
 	"temperature_colored", "precipitation_colored", "clouds", "ice_caps",
-	"petrole", "resources", "region_colored", "ocean_region_colored",
+	"petrole", "resources", "resources_multi", "region_colored", "ocean_region_colored",
 	"biome_colored", "final_map", "water_colored",
 ]
 const GAS_EXPORT_TEXTURES := ["final_map"]
@@ -99,7 +99,9 @@ static var TextureID_Climat : Array[String] = ["temperature_colored", "precipita
 # Textures Étape 5 - Ressources & Pétrole
 # petrole : (RGBA8) - carte de pétrole (noir/transparent)
 # resources : (RGBA8UI) - R=resource_id, G=intensity, B=cluster_id, A=presence
-static var TextureID_Resources : Array[String] = ["petrole", "resources"]
+# resources_multi : (RGBA16UI) - jusqu'à 4 ressources par cellule triées par
+#   teneur, chaque canal = (resource_id << 8) | teneur, 0 = vide
+static var TextureID_Resources : Array[String] = ["petrole", "resources", "resources_multi"]
 
 # Textures Étape 2.5 - Classification des Eaux & Rivières
 # water_mask : (R8) - Type d'eau : 0=terre, 1=eau salée, 2=eau douce
@@ -391,7 +393,7 @@ func _bytes_per_pixel(data_format: int) -> int:
 	match data_format:
 		FORMAT_STATE:
 			return 16
-		FORMAT_RG32I:
+		FORMAT_RG32I, RenderingDevice.DATA_FORMAT_R16G16B16A16_UINT:
 			return 8
 		FORMAT_RGBA8, FORMAT_RGBA8UI, FORMAT_R32F, FORMAT_R32UI:
 			return 4
@@ -636,7 +638,23 @@ func initialize_resources_textures() -> void:
 		else:
 			textures["resources"] = rid
 	
-	PGLog.debug("Textures ressources créées (1x RGBA8 + 1x RGBA8UI)", LOG_TAG)
+	# Créer texture resources_multi (RGBA16UI - 8 bytes par pixel)
+	if not textures.has("resources_multi"):
+		var format_rgba16ui := RDTextureFormat.new()
+		format_rgba16ui.width = resolution.x
+		format_rgba16ui.height = resolution.y
+		format_rgba16ui.format = RenderingDevice.DATA_FORMAT_R16G16B16A16_UINT
+		format_rgba16ui.usage_bits = format_rgba8ui.usage_bits
+		var data = PackedByteArray()
+		data.resize(resolution.x * resolution.y * 8)
+		data.fill(0)
+		var rid := rd.texture_create(format_rgba16ui, RDTextureView.new(), [data])
+		if not rid.is_valid():
+			push_error("❌ Échec création texture resources_multi")
+		else:
+			textures["resources_multi"] = rid
+	
+	PGLog.debug("Textures ressources créées (RGBA8 + RGBA8UI + RGBA16UI)", LOG_TAG)
 
 # === CRÉATION DES TEXTURES EAUX (Étape 2.5) ===
 func initialize_water_textures() -> void:

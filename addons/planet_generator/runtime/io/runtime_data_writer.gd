@@ -16,6 +16,7 @@ var _data_root: String = ""
 var _dimensions: Vector2i = Vector2i.ZERO
 var _params: Dictionary = {}
 var _layers: Dictionary = {}
+var _extra: Dictionary = {}
 var _started: bool = false
 
 
@@ -25,6 +26,7 @@ func begin(output_root: String, dimensions: Vector2i, generation_params: Diction
 	_dimensions = dimensions
 	_params = generation_params.duplicate(true)
 	_layers.clear()
+	_extra.clear()
 	_started = false
 	if _output_root.is_empty() or dimensions.x <= 0 or dimensions.y <= 0:
 		return false
@@ -109,6 +111,40 @@ func write_u8_layer(layer_key: String, filename: String, payload: PackedByteArra
 	return _write_layer(layer_key, filename, payload, 1, description)
 
 
+## Couche brute de `bytes_per_cell` octets par cellule (ex. RGBA16UI = 8).
+func write_raw_layer(layer_key: String, filename: String, payload: PackedByteArray,
+		bytes_per_cell: int, description: String) -> bool:
+	if not _started or bytes_per_cell <= 0:
+		return false
+	if payload.size() != _dimensions.x * _dimensions.y * bytes_per_cell:
+		push_warning("[PGRuntimeDataWriter] Invalid %s payload; layer skipped" % layer_key)
+		return false
+	return _write_layer(layer_key, filename, payload, bytes_per_cell, description)
+
+
+## Entrée supplémentaire du manifeste (ex. table des ressources).
+func set_extra(key: String, value: Variant) -> void:
+	_extra[key] = value
+
+
+## Table des ressources indexée comme le masque `resources` : nom, couleur et
+## contextes géologiques (lot L12).
+static func build_resource_table() -> Array:
+	var table: Array = []
+	for i in range(PGPlanetData.RESSOURCES.size()):
+		var definition: PGResourceDefinition = PGPlanetData.RESSOURCES[i]
+		var contexts: Array = []
+		for entry in PGResourceGeology.contexts_for(i):
+			contexts.append(PGResourceGeology.CONTEXT_NAMES[int(entry[0])])
+		table.append({
+			"id": i,
+			"name": definition.nom,
+			"color": definition.couleur.to_html(true),
+			"contexts": contexts,
+		})
+	return table
+
+
 func finish() -> String:
 	if not _started or _layers.is_empty():
 		return ""
@@ -131,6 +167,8 @@ func finish() -> String:
 		"biomes": _build_biome_table(PGPlanetData.get_biomes_for_gpu(planet_type), false),
 		"river_biomes": _build_biome_table(PGPlanetData.get_river_biomes_for_gpu(planet_type), true),
 	}
+	for key in _extra:
+		manifest[key] = _extra[key]
 	var path := _data_root.path_join(MANIFEST_FILE)
 	var file := FileAccess.open(path, FileAccess.WRITE)
 	if file == null:

@@ -1,0 +1,107 @@
+// ============================================================================
+// RESOURCE CONTEXT - Contextes géologiques et climatiques d'une cellule (L12)
+// ============================================================================
+// Partagé par resources.glsl et petrole.glsl. Les indices CTX_* sont ceux de
+// PGResourceGeology (runtime/data/resource_geology.gd) : ne pas renuméroter.
+//
+// Entrées attendues avant l'include (bindings du shader appelant) :
+//   geo_texture   rgba32f : R = altitude (m), A = colonne d'eau
+//   climate_texture rgba32f : R = température (°C), G = humidité/précipitations
+//   plates_texture rgba32f : A = signal de frontière signé (+ convergente,
+//                            - divergente, 0 à l'intérieur des plaques)
+//   river_flux_texture r32f : flux accumulé
+//   water_mask_texture r8ui : 0 = terre, 1 = eau salée, 2 = eau douce
+// Toutes les distances sont en cellules de 1 km (contrat de grille).
+// ============================================================================
+
+#ifndef PG_RESOURCE_CONTEXT_GLSLINC
+#define PG_RESOURCE_CONTEXT_GLSLINC
+
+const int CTX_CROUTE = 0;
+const int CTX_ARC = 1;
+const int CTX_COLLISION = 2;
+const int CTX_RIFT = 3;
+const int CTX_DORSALE = 4;
+const int CTX_CRATON = 5;
+const int CTX_BASSIN = 6;
+const int CTX_PLATEAU = 7;
+const int CTX_TALUS = 8;
+const int CTX_ABYSSAL = 9;
+const int CTX_LATERITE = 10;
+const int CTX_EVAPORITE = 11;
+const int CTX_PLACER = 12;
+const int CTX_TOURBIERE = 13;
+const int CTX_VOLCANIQUE = 14;
+const int CTX_LITTORAL = 15;
+const int CTX_DESERT = 16;
+const int CTX_COUNT = 17;
+
+const uint PLANET_NO_ATMOS = 3u;
+
+// Humidité normalisée 0..1. Le canal G du climat est aujourd'hui un indice
+// 0..1 ; s'il passe en mm/an (lot L10), on le ramène sur la même échelle.
+float rc_humidity(float g) {
+    return g <= 1.5 ? clamp(g, 0.0, 1.0) : clamp(g / 2000.0, 0.0, 1.0);
+}
+
+bool rc_is_ocean(uint water_type) {
+    return water_type == 1u;
+}
+
+// Calcule les 17 contextes de la cellule. `rel` = altitude relative au niveau
+// de la mer, `relief` = dénivelé local (m par km), `coast` = 1 si une cellule
+// d'eau salée et une cellule de terre se côtoient à moins de 4 km.
+// `shield` (0..1) marque les vieux noyaux continentaux : tous les intérieurs
+// de plaques ne sont pas des cratons archéens. Sans âge de croûte continentale
+// dans le pipeline, l'appelant le tire d'un bruit à l'échelle du continent.
+void rc_compute_contexts(
+    out float ctx[CTX_COUNT],
+    float rel, float depth, bool ocean, float relief, float coast,
+    float boundary, float temp_c, float humidity, float flux,
+    float flux_lo, float flux_hi, uint planet_type, float shield
+) {
+    float land = ocean ? 0.0 : 1.0;
+    float sea = 1.0 - land;
+    float hydro = planet_type == PLANET_NO_ATMOS ? 0.0 : 1.0;
+
+    float conv = smoothstep(0.05, 0.55, boundary);
+    float div = smoothstep(0.05, 0.55, -boundary);
+    float interior = 1.0 - smoothstep(0.01, 0.08, abs(boundary));
+    float flat_land = 1.0 - smoothstep(12.0, 45.0, relief);
+    float lowland = 1.0 - smoothstep(150.0, 600.0, rel);
+
+    ctx[CTX_CROUTE] = land;
+    // Arc : marge convergente émergée, jusqu'aux hauts plateaux andins.
+    ctx[CTX_ARC] = conv * land * (1.0 - smoothstep(3000.0, 5000.0, rel));
+    // Collision : convergence en altitude, plus les vieux orogènes très hauts.
+    ctx[CTX_COLLISION] = land * max(
+        conv * smoothstep(900.0, 2500.0, rel),
+        0.6 * smoothstep(2500.0, 4500.0, rel)
+    );
+    ctx[CTX_RIFT] = div * land;
+    // Dorsale : crête divergente sous 1,5 à 3 km d'eau.
+    ctx[CTX_DORSALE] = div * sea * smoothstep(800.0, 1800.0, depth);
+    // Craton : intérieur de plaque émergé, bas et peu accidenté.
+    ctx[CTX_CRATON] = land * interior * shield * smoothstep(-50.0, 100.0, rel)
+        * (1.0 - smoothstep(1200.0, 2200.0, rel)) * (1.0 - smoothstep(30.0, 90.0, relief));
+    // Bassin : plaines basses et plates (avant-pays compris).
+    ctx[CTX_BASSIN] = land * lowland * flat_land * smoothstep(-200.0, 0.0, rel);
+    ctx[CTX_PLATEAU] = sea * (1.0 - smoothstep(150.0, 260.0, depth));
+    ctx[CTX_TALUS] = sea * smoothstep(250.0, 500.0, depth) * (1.0 - smoothstep(2500.0, 3200.0, depth));
+    ctx[CTX_ABYSSAL] = sea * smoothstep(2500.0, 3500.0, depth) * (1.0 - div);
+    ctx[CTX_LATERITE] = hydro * land * smoothstep(18.0, 24.0, temp_c)
+        * smoothstep(0.5, 0.7, humidity) * (1.0 - smoothstep(30.0, 80.0, relief))
+        * (1.0 - smoothstep(1200.0, 2000.0, rel));
+    ctx[CTX_EVAPORITE] = hydro * land * (1.0 - smoothstep(0.15, 0.3, humidity))
+        * smoothstep(5.0, 15.0, temp_c) * (1.0 - smoothstep(15.0, 50.0, relief));
+    float river = flux_hi > flux_lo ? smoothstep(flux_lo, flux_hi, flux) : 0.0;
+    ctx[CTX_PLACER] = hydro * land * river * (1.0 - smoothstep(2500.0, 4000.0, rel));
+    ctx[CTX_TOURBIERE] = hydro * land * smoothstep(0.55, 0.75, humidity)
+        * smoothstep(-8.0, -2.0, temp_c) * (1.0 - smoothstep(10.0, 16.0, temp_c))
+        * flat_land * lowland;
+    ctx[CTX_VOLCANIQUE] = land * max(conv * smoothstep(800.0, 2000.0, rel), div);
+    ctx[CTX_LITTORAL] = hydro * coast;
+    ctx[CTX_DESERT] = hydro * land * (1.0 - smoothstep(0.12, 0.25, humidity));
+}
+
+#endif
