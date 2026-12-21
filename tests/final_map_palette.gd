@@ -32,16 +32,6 @@ func _run_world_preview(profile: String) -> void:
 		"sea_level": 0.0,
 		"ocean_ratio": 43.0 if is_desert_case else 55.0,
 		"terrain_scale": 150.0,
-		"erosion_iterations": 32,
-		"rain_rate": 0.005,
-		"evap_rate": 0.02,
-		"flow_rate": 0.25,
-		"erosion_rate": 0.05,
-		"deposition_rate": 0.05,
-		"capacity_multiplier": 1.0,
-		"flux_iterations": 10,
-		"base_flux": 100.0,
-		"propagation_rate": 0.8,
 		"spreading_rate": 50.0,
 		"max_crust_age": 200.0,
 		"subsidence_coeff": 2800.0,
@@ -113,8 +103,6 @@ func _run_surface_preview_pipeline(
 	orchestrator.run_base_elevation_phase(params, width, height)
 	orchestrator.run_crust_age_phase(params, width, height)
 	orchestrator.run_cratering_phase(params, width, height)
-	orchestrator.run_pre_erosion_climate_phase(params, width, height)
-	orchestrator.run_erosion_phase(params, width, height)
 	orchestrator.run_atmosphere_phase(params, width, height)
 	orchestrator.run_water_phase(params, width, height)
 	orchestrator.run_ice_caps_phase(params, width, height)

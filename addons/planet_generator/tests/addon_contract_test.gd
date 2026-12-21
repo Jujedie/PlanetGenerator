@@ -120,6 +120,13 @@ func _test_real_standalone_preset_contract() -> void:
     _check(spec.template.planet_type == 0, "real preset Terran planet type")
     _check(is_equal_approx(spec.template.ocean_ratio, 55.0), "real preset ocean ratio")
     _check(spec.template.seed == 0, "real preset preserves seed=0 random-seed request")
+    # The fixture predates lot L3: its erosion keys are ignored, not imported.
+    var real_values := spec.template.to_dictionary()
+    for retired_key in PGParameterSchema.RETIRED_KEYS:
+        _check(not real_values.has(retired_key), "retired key %s ignored on import" % retired_key)
+    var oversized_seed := PlanetGenerationTemplate.new()
+    oversized_seed.apply_dictionary({"seed": 1000000000000}, false)
+    _check(oversized_seed.seed == PGParameterSchema.SEED_MAX, "seed bounded to 2^32-1 on raw import")
     _check(spec.export_preset == "standard", "real preset preserves standalone export policy")
     var compiled := spec.compile()
     _check(bool(compiled.get("ok", false)), "real uploaded preset compiles")

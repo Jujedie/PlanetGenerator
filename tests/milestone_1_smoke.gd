@@ -162,16 +162,6 @@ func _generate_snapshot() -> Dictionary:
 		"sea_level": 0.0,
 		"ocean_ratio": 55.0,
 		"terrain_scale": 150.0,
-		"erosion_iterations": 24,
-		"rain_rate": 0.02,
-		"evap_rate": 0.01,
-		"flow_rate": 0.35,
-		"erosion_rate": 0.15,
-		"deposition_rate": 0.12,
-		"capacity_multiplier": 2.5,
-		"flux_iterations": 2,
-		"base_flux": 1.0,
-		"propagation_rate": 0.8,
 		"spreading_rate": 50.0,
 		"max_crust_age": 200.0,
 		"subsidence_coeff": 2800.0,
@@ -197,8 +187,6 @@ func _generate_snapshot() -> Dictionary:
 	var crust_geo := gpu.readback_texture_raw("geo")
 	var crust_data := gpu.readback_texture_raw("crust_age")
 
-	orchestrator.run_pre_erosion_climate_phase(params, TEST_RESOLUTION.x, TEST_RESOLUTION.y)
-	orchestrator.run_erosion_phase(params, TEST_RESOLUTION.x, TEST_RESOLUTION.y)
 	var eroded_geo := gpu.readback_texture_raw("geo")
 	orchestrator.run_atmosphere_phase(params, TEST_RESOLUTION.x, TEST_RESOLUTION.y)
 	var cloud_data := gpu.readback_texture_raw("clouds")

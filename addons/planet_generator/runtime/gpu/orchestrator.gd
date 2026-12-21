@@ -5,7 +5,7 @@ extends RefCounted
 ## Cette classe agit comme le chef d'orchestre de la pipeline de génération.
 ## Elle est responsable de :
 ## 1. L'allocation des ressources mémoire (VRAM) pour les cartes d'état (GeoMap, AtmoMap).
-## 2. La compilation et la liaison des Compute Shaders (Tectonique, Érosion, Atmosphère).
+## 2. La compilation et la liaison des Compute Shaders (Topographie, Atmosphère, Hydrologie).
 ## 3. L'exécution séquentielle des simulations physiques avec synchronisation (Barriers).
 ## 4. La gestion des données globales (Uniform Buffers) partagées entre les shaders.
 class_name PGGPUOrchestrator
@@ -50,8 +50,6 @@ const ADMIN_GROWTH_BATCH_SIZE := 16
 const _BaseElevationPhase := preload("res://addons/planet_generator/runtime/gpu/phases/base_elevation_phase.gd")
 const _CrustAgePhase := preload("res://addons/planet_generator/runtime/gpu/phases/crust_age_phase.gd")
 const _CrateringPhase := preload("res://addons/planet_generator/runtime/gpu/phases/cratering_phase.gd")
-const _PreErosionClimatePhase := preload("res://addons/planet_generator/runtime/gpu/phases/pre_erosion_climate_phase.gd")
-const _ErosionPhase := preload("res://addons/planet_generator/runtime/gpu/phases/erosion_phase.gd")
 const _AtmospherePhase := preload("res://addons/planet_generator/runtime/gpu/phases/atmosphere_phase.gd")
 const _WaterPhase := preload("res://addons/planet_generator/runtime/gpu/phases/water_phase.gd")
 const _IceCapsPhase := preload("res://addons/planet_generator/runtime/gpu/phases/ice_caps_phase.gd")
@@ -162,11 +160,6 @@ func _compile_all_shaders() -> bool:
 		{"path": "res://addons/planet_generator/runtime/shaders/compute/topographie/crust_age_finalize.glsl", "name": "crust_age_finalize", "critical": false},
 		# Shader de cratères (planètes sans atmosphère)
 		{"path": "res://addons/planet_generator/runtime/shaders/compute/topographie/cratering.glsl", "name": "cratering", "critical": false},
-		# Shaders Érosion Hydraulique (Étape 2)
-		{"path": "res://addons/planet_generator/runtime/shaders/compute/erosion/erosion_rainfall.glsl", "name": "erosion_rainfall", "critical": false},
-		{"path": "res://addons/planet_generator/runtime/shaders/compute/erosion/erosion_flow.glsl", "name": "erosion_flow", "critical": false},
-		{"path": "res://addons/planet_generator/runtime/shaders/compute/erosion/erosion_sediment.glsl", "name": "erosion_sediment", "critical": false},
-		{"path": "res://addons/planet_generator/runtime/shaders/compute/erosion/erosion_flux_accumulation.glsl", "name": "erosion_flux_accumulation", "critical": false},
 		# Shaders Atmosphère & Climat (Étape 3)
 		{"path": "res://addons/planet_generator/runtime/shaders/compute/atmosphere_climat/temperature.glsl", "name": "temperature", "critical": false},
 		{"path": "res://addons/planet_generator/runtime/shaders/compute/atmosphere_climat/precipitation.glsl", "name": "precipitation", "critical": false},
@@ -410,123 +403,9 @@ func _init_uniform_sets():
 	else:
 		push_warning("[Orchestrator] ⚠️ cratering shader invalide, uniform set ignoré")
 	
-	# === ÉTAPE 2 : ÉROSION HYDRAULIQUE ===
-	# Initialiser les textures érosion avant de créer les uniform sets
+	# Textures hydrologiques (river_flux) : la boucle d'érosion hydraulique a été
+	# retirée (lot L3), mais river_flux reste la sortie du solveur Priority-Flood.
 	gpu.initialize_erosion_textures()
-	
-	# === EROSION RAINFALL SHADER ===
-	if gpu.shaders.has("erosion_rainfall") and gpu.shaders["erosion_rainfall"].is_valid():
-		print("  • Création uniform set: erosion_rainfall")
-		
-		# Set 0 : Textures (geo en lecture/écriture, climate en lecture)
-		var uniforms_rainfall = [
-			gpu.create_texture_uniform(0, gpu.textures["geo"]),
-			gpu.create_texture_uniform(1, gpu.textures["climate"]),
-		]
-		
-		gpu.uniform_sets["erosion_rainfall_textures"] = rd.uniform_set_create(uniforms_rainfall, gpu.shaders["erosion_rainfall"], 0)
-		if not gpu.uniform_sets["erosion_rainfall_textures"].is_valid():
-			push_error("[Orchestrator] ❌ Failed to create erosion_rainfall textures uniform set")
-		else:
-			print("    ✅ erosion_rainfall textures uniform set créé")
-	else:
-		push_warning("[Orchestrator] ⚠️ erosion_rainfall shader invalide, uniform set ignoré")
-	
-	# === EROSION FLOW SHADER (avec ping-pong) ===
-	if gpu.shaders.has("erosion_flow") and gpu.shaders["erosion_flow"].is_valid():
-		print("  • Création uniform set: erosion_flow")
-		
-		# Set 0 (A->B) : geo en lecture, geo_temp en écriture, river_flux en rw
-		var uniforms_flow_ab = [
-			gpu.create_texture_uniform(0, gpu.textures["geo"]),
-			gpu.create_texture_uniform(1, gpu.textures["geo_temp"]),
-			gpu.create_texture_uniform(2, gpu.textures["river_flux"]),
-		]
-		
-		gpu.uniform_sets["erosion_flow_textures"] = rd.uniform_set_create(uniforms_flow_ab, gpu.shaders["erosion_flow"], 0)
-		if not gpu.uniform_sets["erosion_flow_textures"].is_valid():
-			push_error("[Orchestrator] ❌ Failed to create erosion_flow textures uniform set")
-		else:
-			print("    ✅ erosion_flow textures uniform set créé")
-		
-		# Set 0 (B->A) : geo_temp en lecture, geo en écriture, river_flux en rw
-		var uniforms_flow_ba = [
-			gpu.create_texture_uniform(0, gpu.textures["geo_temp"]),
-			gpu.create_texture_uniform(1, gpu.textures["geo"]),
-			gpu.create_texture_uniform(2, gpu.textures["river_flux"]),
-		]
-		
-		gpu.uniform_sets["erosion_flow_textures_swap"] = rd.uniform_set_create(uniforms_flow_ba, gpu.shaders["erosion_flow"], 0)
-		if not gpu.uniform_sets["erosion_flow_textures_swap"].is_valid():
-			push_error("[Orchestrator] ❌ Failed to create erosion_flow swap textures uniform set")
-		else:
-			print("    ✅ erosion_flow swap textures uniform set créé")
-	else:
-		push_warning("[Orchestrator] ⚠️ erosion_flow shader invalide, uniform set ignoré")
-	
-	# === EROSION SEDIMENT SHADER (avec ping-pong) ===
-	if gpu.shaders.has("erosion_sediment") and gpu.shaders["erosion_sediment"].is_valid():
-		print("  • Création uniform set: erosion_sediment")
-		
-		# Set 0 (A->B) : geo en lecture, geo_temp en écriture, river_flux en lecture
-		var uniforms_sed_ab = [
-			gpu.create_texture_uniform(0, gpu.textures["geo"]),
-			gpu.create_texture_uniform(1, gpu.textures["geo_temp"]),
-			gpu.create_texture_uniform(2, gpu.textures["river_flux"]),
-		]
-		
-		gpu.uniform_sets["erosion_sediment_textures"] = rd.uniform_set_create(uniforms_sed_ab, gpu.shaders["erosion_sediment"], 0)
-		if not gpu.uniform_sets["erosion_sediment_textures"].is_valid():
-			push_error("[Orchestrator] ❌ Failed to create erosion_sediment textures uniform set")
-		else:
-			print("    ✅ erosion_sediment textures uniform set créé")
-		
-		# Set 0 (B->A) : geo_temp en lecture, geo en écriture, river_flux en lecture
-		var uniforms_sed_ba = [
-			gpu.create_texture_uniform(0, gpu.textures["geo_temp"]),
-			gpu.create_texture_uniform(1, gpu.textures["geo"]),
-			gpu.create_texture_uniform(2, gpu.textures["river_flux"]),
-		]
-		
-		gpu.uniform_sets["erosion_sediment_textures_swap"] = rd.uniform_set_create(uniforms_sed_ba, gpu.shaders["erosion_sediment"], 0)
-		if not gpu.uniform_sets["erosion_sediment_textures_swap"].is_valid():
-			push_error("[Orchestrator] ❌ Failed to create erosion_sediment swap textures uniform set")
-		else:
-			print("    ✅ erosion_sediment swap textures uniform set créé")
-	else:
-		push_warning("[Orchestrator] ⚠️ erosion_sediment shader invalide, uniform set ignoré")
-	
-	# === EROSION FLUX ACCUMULATION SHADER (avec ping-pong sur flux) ===
-	if gpu.shaders.has("erosion_flux_accumulation") and gpu.shaders["erosion_flux_accumulation"].is_valid():
-		print("  • Création uniform set: erosion_flux_accumulation")
-		
-		# Set 0 (A->B) : geo en lecture, river_flux en lecture, flux_temp en écriture
-		var uniforms_acc_ab = [
-			gpu.create_texture_uniform(0, gpu.textures["geo"]),
-			gpu.create_texture_uniform(1, gpu.textures["river_flux"]),
-			gpu.create_texture_uniform(2, gpu.textures["flux_temp"]),
-		]
-		
-		gpu.uniform_sets["erosion_flux_accumulation_textures"] = rd.uniform_set_create(uniforms_acc_ab, gpu.shaders["erosion_flux_accumulation"], 0)
-		if not gpu.uniform_sets["erosion_flux_accumulation_textures"].is_valid():
-			push_error("[Orchestrator] ❌ Failed to create erosion_flux_accumulation textures uniform set")
-		else:
-			print("    ✅ erosion_flux_accumulation textures uniform set créé")
-		
-		# Set 0 (B->A) : geo en lecture, flux_temp en lecture, river_flux en écriture
-		var uniforms_acc_ba = [
-			gpu.create_texture_uniform(0, gpu.textures["geo"]),
-			gpu.create_texture_uniform(1, gpu.textures["flux_temp"]),
-			gpu.create_texture_uniform(2, gpu.textures["river_flux"]),
-		]
-		
-		gpu.uniform_sets["erosion_flux_accumulation_textures_swap"] = rd.uniform_set_create(uniforms_acc_ba, gpu.shaders["erosion_flux_accumulation"], 0)
-		if not gpu.uniform_sets["erosion_flux_accumulation_textures_swap"].is_valid():
-			push_error("[Orchestrator] ❌ Failed to create erosion_flux_accumulation swap textures uniform set")
-		else:
-			print("    ✅ erosion_flux_accumulation swap textures uniform set créé")
-	else:
-		push_warning("[Orchestrator] ⚠️ erosion_flux_accumulation shader invalide, uniform set ignoré")
 	
 	# === ÉTAPE 3 : ATMOSPHÈRE & CLIMAT ===
 	# Initialiser les textures climat avant de créer les uniform sets
@@ -668,7 +547,7 @@ func _init_uniform_sets():
 ## Exécute les étapes dans l'ordre chronologique géologique :
 ## 1. Initialisation du terrain (Tectonique/Bruit de base).
 ## 2. Orogenèse (Formation des montagnes).
-## 3. Érosion hydraulique (Cycle de l'eau et transport de sédiments).
+## 3. Climat puis hydrologie (Priority-Flood) et glaces.
 ## 4. Simulation atmosphérique (optionnelle à ce stade).
 ## 5. Génération des régions politiques/Voronoi.
 ##
@@ -696,7 +575,7 @@ func run_simulation() -> void:
 	was_cancelled = false
 	_cancel_reason = ""
 	_phase_counter = 0
-	_phase_total = 1 if int(generation_params.get("planet_type", 0)) == PGPlanetData.TYPE_GAZEUZE else 13
+	_phase_total = 1 if int(generation_params.get("planet_type", 0)) == PGPlanetData.TYPE_GAZEUZE else 11
 	var simulation_started_usec = Time.get_ticks_usec()
 	
 	print("  Résolution de la simulation : ", w, "x", h)
@@ -736,21 +615,10 @@ func run_simulation() -> void:
 	# === ÉTAPE 0.6 : CRATÈRES D'IMPACT (planètes sans atmosphère) ===
 	if not _run_timed_phase("cratering", run_cratering_phase.bind(generation_params, w, h)):
 		return
+	# geo_temp et flux_temp ne servaient qu'à l'ancienne boucle d'érosion
+	# hydraulique, retirée car elle ne modifiait aucune carte exportée.
 	_retire_large_monolithic_textures(
-		["crust_age", "crust_age_temp"], "after_cratering"
-	)
-
-	# === ÉTAPE 1.5 : CLIMAT PRÉLIMINAIRE POUR L'ÉROSION ===
-	# L'érosion lit climate.G pour la pluie et climate.R pour le gel/évaporation.
-	# Ces canaux doivent être valides avant la première itération hydraulique.
-	if not _run_timed_phase("pre_erosion_climate", run_pre_erosion_climate_phase.bind(generation_params, w, h)):
-		return
-	
-	# === ÉTAPE 2 : ÉROSION HYDRAULIQUE ===
-	if not _run_timed_phase("erosion", run_erosion_phase.bind(generation_params, w, h)):
-		return
-	_retire_large_monolithic_textures(
-		["geo_temp", "flux_temp"], "after_erosion"
+		["crust_age", "crust_age_temp", "geo_temp", "flux_temp"], "after_cratering"
 	)
 	
 	# === ÉTAPE 3 : ATMOSPHÈRE & CLIMAT ===
@@ -940,12 +808,6 @@ func run_crust_age_phase(params: Dictionary, w: int, h: int) -> void:
 
 func run_cratering_phase(params: Dictionary, w: int, h: int) -> void:
 	_CrateringPhase.new(self).run(params, w, h)
-
-func run_pre_erosion_climate_phase(params: Dictionary, w: int, h: int) -> void:
-	_PreErosionClimatePhase.new(self).run(params, w, h)
-
-func run_erosion_phase(params: Dictionary, w: int, h: int) -> void:
-	_ErosionPhase.new(self).run(params, w, h)
 
 func run_atmosphere_phase(params: Dictionary, w: int, h: int) -> void:
 	_AtmospherePhase.new(self).run(params, w, h)
