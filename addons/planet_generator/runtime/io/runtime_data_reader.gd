@@ -98,6 +98,11 @@ func read_u8(layer_key: String, global_cell: Vector2i) -> Variant:
 	return int(bytes[0])
 
 
+## Octets bruts d'une cellule pour une couche de `bytes_per_cell` octets.
+func read_raw(layer_key: String, global_cell: Vector2i, bytes_per_cell: int) -> PackedByteArray:
+	return _read_cell_bytes(layer_key, global_cell, bytes_per_cell)
+
+
 func canonical_cell(global_cell: Vector2i) -> Vector2i:
 	if dimensions.x <= 0 or dimensions.y <= 0:
 		return Vector2i.ZERO

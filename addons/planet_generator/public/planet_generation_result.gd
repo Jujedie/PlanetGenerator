@@ -391,6 +391,62 @@ func get_ocean_region_at(global_cell: Vector2i) -> int:
 	return get_ocean_region_id_at(global_cell)
 
 
+## Gisements présents dans la cellule (lot L12), triés par teneur
+## décroissante : jusqu'à quatre entrées
+## {"id", "name", "grade" (0..1), "color", "contexts"}. Tableau vide si la
+## cellule n'a pas de gisement ou si le projet n'a pas de données runtime.
+func get_resources_at(global_cell: Vector2i) -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	var reader := _get_runtime_reader()
+	if reader == null:
+		return result
+	var bytes := reader.read_raw("resources", global_cell, 8)
+	if bytes.size() != 8:
+		return result
+	var table_value: Variant = reader.manifest.get("resources", [])
+	var table: Array = table_value if table_value is Array else []
+	for slot in range(4):
+		var value := bytes.decode_u16(slot * 2)
+		var grade := value & 0xFF
+		if grade == 0:
+			continue
+		var resource_id := value >> 8
+		var entry := {"id": resource_id, "grade": float(grade) / 255.0}
+		if resource_id < table.size() and table[resource_id] is Dictionary:
+			var info := table[resource_id] as Dictionary
+			entry["name"] = str(info.get("name", ""))
+			entry["color"] = str(info.get("color", ""))
+			entry["contexts"] = (info.get("contexts", []) as Array).duplicate()
+		elif resource_id < PGPlanetData.RESSOURCES.size():
+			entry["name"] = PGPlanetData.RESSOURCES[resource_id].nom
+		result.append(entry)
+	return result
+
+
+## Nom de la ressource dominante de la cellule, ou chaîne vide.
+func get_main_resource_at(global_cell: Vector2i) -> String:
+	var resources := get_resources_at(global_cell)
+	return str(resources[0].get("name", "")) if not resources.is_empty() else ""
+
+
+## Vrai si la ressource nommée (nom de PGPlanetData.RESSOURCES, ex. "Cuivre")
+## est présente dans la cellule.
+func has_resource_at(global_cell: Vector2i, resource_name: String) -> bool:
+	for entry in get_resources_at(global_cell):
+		if str(entry.get("name", "")) == resource_name:
+			return true
+	return false
+
+
+## Intensité du pétrole dans la cellule (0..1, 0 = aucun), NAN sans données.
+func get_petroleum_at(global_cell: Vector2i) -> float:
+	var reader := _get_runtime_reader()
+	if reader == null:
+		return NAN
+	var value: Variant = reader.read_u8("petroleum", global_cell)
+	return NAN if value == null else float(value) / 255.0
+
+
 ## Returns the main gameplay-relevant values for one global map cell in a
 ## single dictionary. Exact scalar fields require runtime query data.
 func get_cell_data(global_cell: Vector2i, include_river_biome: bool = true) -> Dictionary:
@@ -433,6 +489,8 @@ func get_cell_data(global_cell: Vector2i, include_river_biome: bool = true) -> D
 		"river_biome_id": int(river_biome.get("id", INVALID_ID)),
 		"region_id": get_region_id_at(cell),
 		"ocean_region_id": get_ocean_region_id_at(cell),
+		"resources": get_resources_at(cell),
+		"petroleum": get_petroleum_at(cell),
 	}
 
 

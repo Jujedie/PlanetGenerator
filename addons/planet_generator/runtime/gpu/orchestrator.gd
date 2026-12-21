@@ -477,65 +477,9 @@ func _init_uniform_sets():
 		push_warning("[Orchestrator] ⚠️ ice_caps shader invalide, uniform set ignoré")
 	
 	# === ÉTAPE 5 : RESSOURCES & PÉTROLE ===
-	# Initialiser les textures ressources avant de créer les uniform sets
-	gpu.initialize_resources_textures()
-	
-	# === PETROLE SHADER ===
-	if gpu.shaders.has("petrole") and gpu.shaders["petrole"].is_valid():
-		print("  • Création uniform set: petrole")
-		
-		# Set 0 : Textures (geo en lecture via sampler, petrole en écriture)
-		# Binding 0: geo_texture (texture2D)
-		# Binding 1: geo_sampler
-		# Binding 2: petrole_texture (writeonly image2D)
-		var geo_tex_uniform = RDUniform.new()
-		geo_tex_uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_TEXTURE
-		geo_tex_uniform.binding = 0
-		geo_tex_uniform.add_id(gpu.textures["geo"])
-		
-		var geo_sampler_uniform = RDUniform.new()
-		geo_sampler_uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_SAMPLER
-		geo_sampler_uniform.binding = 1
-		geo_sampler_uniform.add_id(_get_or_create_linear_sampler())
-		
-		var petrole_tex_uniform = gpu.create_texture_uniform(2, gpu.textures["petrole"])
-		
-		var uniforms_petrole = [geo_tex_uniform, geo_sampler_uniform, petrole_tex_uniform]
-		
-		gpu.uniform_sets["petrole_textures"] = rd.uniform_set_create(uniforms_petrole, gpu.shaders["petrole"], 0)
-		if not gpu.uniform_sets["petrole_textures"].is_valid():
-			push_error("[Orchestrator] ❌ Failed to create petrole textures uniform set")
-		else:
-			print("    ✅ petrole textures uniform set créé")
-	else:
-		push_warning("[Orchestrator] ⚠️ petrole shader invalide, uniform set ignoré")
-	
-	# === RESOURCES SHADER ===
-	if gpu.shaders.has("resources") and gpu.shaders["resources"].is_valid():
-		print("  • Création uniform set: resources")
-		
-		# Set 0 : Textures (geo en lecture via sampler, resources en écriture)
-		var geo_tex_uniform = RDUniform.new()
-		geo_tex_uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_TEXTURE
-		geo_tex_uniform.binding = 0
-		geo_tex_uniform.add_id(gpu.textures["geo"])
-		
-		var geo_sampler_uniform = RDUniform.new()
-		geo_sampler_uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_SAMPLER
-		geo_sampler_uniform.binding = 1
-		geo_sampler_uniform.add_id(_get_or_create_linear_sampler())
-		
-		var resources_tex_uniform = gpu.create_texture_uniform(2, gpu.textures["resources"])
-		
-		var uniforms_resources = [geo_tex_uniform, geo_sampler_uniform, resources_tex_uniform]
-		
-		gpu.uniform_sets["resources_textures"] = rd.uniform_set_create(uniforms_resources, gpu.shaders["resources"], 0)
-		if not gpu.uniform_sets["resources_textures"].is_valid():
-			push_error("[Orchestrator] ❌ Failed to create resources textures uniform set")
-		else:
-			print("    ✅ resources textures uniform set créé")
-	else:
-		push_warning("[Orchestrator] ⚠️ resources shader invalide, uniform set ignoré")
+	# Textures et uniform sets créés par la phase ressources elle-même (lot
+	# L12) : ses shaders lisent plaques, climat, débit et masque d'eau, qui ne
+	# sont prêts qu'après les phases précédentes.
 	
 	# Note: Les uniform sets pour les shaders water (étape 2.5) ne sont PAS créés ici
 	# car ils nécessitent un ping-pong dynamique qui est géré dans les dispatch functions
