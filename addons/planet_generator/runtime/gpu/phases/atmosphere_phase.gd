@@ -30,6 +30,10 @@ const MOISTURE_ACCUMULATION_STEPS := 24
 ## Amplitude des anomalies régionales de température (°C) et de pluie (relative).
 const TEMPERATURE_ANOMALY_C := 1.5
 const PRECIPITATION_VARIATION := 0.18
+## Détail sous-maille de la pluie (log) : bruit de méso-échelle jusqu'à la
+## cellule fine et gain de l'exposition maritime vue avec la côte fine.
+const PRECIPITATION_MESOSCALE := 0.22
+const PRECIPITATION_COAST_GAIN := 0.9
 
 ## Dernier profil zonal calculé (diagnostic, tests).
 var last_solution: Dictionary = {}
@@ -128,7 +132,7 @@ func run(params: Dictionary, w: int, h: int) -> void:
 	])
 	ctx.gpu.dispatch("climate_wind", wind_set, PGGPUContext.pack_push_constants([
 		coarse.x, coarse.y, float(solution["hadley_edge_deg"]), float(solution["ferrel_edge_deg"]),
-		radius_km, 0.0 if airless else 1.0, 0.0, 0.0
+		radius_km, 0.0 if airless else 1.0, clampf(float(params.get("obliquity_deg", 23.44)), 0.0, 90.0), 0.0
 	]), coarse_groups)
 
 	# Les anomalies des courants marins (canal A des vents) ne sont pas de
@@ -194,7 +198,7 @@ func run(params: Dictionary, w: int, h: int) -> void:
 	ctx.gpu.dispatch("precipitation", [ctx.gpu.uniform_sets["precipitation_textures"], RID(), precip_palette_set, precip_extra],
 		PGGPUContext.pack_push_constants([
 			seed_val, w, h, coarse.x, coarse.y, atmosphere_type, sea_level, radius_km,
-			float(MOISTURE_ACCUMULATION_STEPS), PRECIPITATION_VARIATION, 0.0, 0.0,
+			float(MOISTURE_ACCUMULATION_STEPS), PRECIPITATION_VARIATION, PRECIPITATION_MESOSCALE, PRECIPITATION_COAST_GAIN,
 		]), groups)
 
 	_mark("précipitations fines")
