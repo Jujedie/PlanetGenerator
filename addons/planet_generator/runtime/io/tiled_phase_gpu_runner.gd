@@ -26,7 +26,6 @@ const DETAIL_LAND_FLOOR_M := 12.0
 const DETAIL_OCEAN_FLOOR_M := 25.0
 const LAPSE_RATE_C_PER_M := 0.0065
 const RIVER_HALF_WIDTH_CELLS := 0.75
-const POLAR_OUTLET_ROWS := 2
 const CATEGORY_WARP_MACRO_CELLS := 0.45
 const SHADE_STRENGTH := 1.0
 
@@ -85,6 +84,11 @@ func _init(generation_params: Dictionary, macro_context: PGGPUContext,
 	if not _allocate_tile_textures():
 		return
 	_ready = true
+
+## Rangées macro ouvertes au drainage à chaque pôle, identiques à celles de
+## la simulation macro (bande physique de PGHydrologySolver).
+func polar_outlet_rows() -> int:
+	return PGHydrologySolver.polar_outlet_rows(macro_dimensions.y, float(params.get("planet_radius", 150.0)))
 
 func is_ready() -> bool:
 	return _ready and not _cleaned_up and rd != null
@@ -297,9 +301,11 @@ func _dispatch_flow(origin: Vector2i, size: Vector2i, crop: Vector2i, core_size:
 	ubo.encode_s32(16, origin.x); ubo.encode_s32(20, origin.y)
 	ubo.encode_u32(24, macro_dimensions.x); ubo.encode_u32(28, macro_dimensions.y)
 	ubo.encode_u32(32, factor); ubo.encode_u32(36, core_size.x)
-	ubo.encode_u32(40, core_size.y); ubo.encode_u32(44, POLAR_OUTLET_ROWS)
+	ubo.encode_u32(40, core_size.y); ubo.encode_u32(44, polar_outlet_rows())
 	ubo.encode_s32(48, crop.x); ubo.encode_s32(52, crop.y)
-	ubo.encode_float(56, maxf(float(params.get("river_precip_scale", 1.0)), 0.0))
+	# Flux en précipitation × km², comme l'hydrologie macro (lot L11).
+	ubo.encode_float(56, maxf(float(params.get("river_precip_scale", 1.0)), 0.0)
+		* PGPlanetGridContract.effective_cell_area_km2(float(params.get("planet_radius", 150.0)), fine_dimensions))
 	ubo.encode_float(60, RIVER_HALF_WIDTH_CELLS)
 	_run("tiled_detail_flow", uniforms, ubo, core_size)
 

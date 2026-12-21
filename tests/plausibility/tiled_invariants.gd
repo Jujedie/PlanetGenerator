@@ -93,7 +93,8 @@ func _run() -> void:
 		"même tolérance que la voie monolithique (ocean_ratio)")
 
 	# 2. Drainage sans puits.
-	var polar_rows := PGTiledPhaseGpuRunner.POLAR_OUTLET_ROWS * factor
+	var macro_h := int((report_a["layout"] as Dictionary)["macro_dimensions"][1])
+	var polar_rows := PGHydrologySolver.polar_outlet_rows(macro_h, radius) * factor
 	var drainage := _analyse_drainage(water, flow, dims, polar_rows)
 	C.report("tiled.drainage_no_sink", int(drainage["sinks"]) == 0 and int(drainage["cycles"]) == 0,
 		{"sinks": drainage["sinks"], "cycles": drainage["cycles"]}, {"sinks": 0, "cycles": 0},
@@ -107,7 +108,7 @@ func _run() -> void:
 		if not dump_dir.is_empty() and layers.has("final_map"):
 			Image.create_from_data(canonical.x, canonical.y, false, Image.FORMAT_RGBA8, layers["final_map"]).save_png(dump_dir.path_join("monolithic_final_map.png"))
 		if layers.has("flow_direction") and layers.has("water_mask"):
-			var mono := _analyse_drainage(layers["water_mask"], layers["flow_direction"], canonical, PGTiledPhaseGpuRunner.POLAR_OUTLET_ROWS)
+			var mono := _analyse_drainage(layers["water_mask"], layers["flow_direction"], canonical, PGHydrologySolver.polar_outlet_rows(canonical.y, radius))
 			var tiled_basins := int(drainage["large_basins"])
 			var mono_basins := int(mono["large_basins"])
 			var ratio := float(tiled_basins) / float(maxi(mono_basins, 1))
