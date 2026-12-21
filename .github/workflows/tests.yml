@@ -1,0 +1,73 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GODOT_VERSION: "4.7"
+  GODOT_RELEASE: "4.7-stable"
+
+jobs:
+  godot-tests:
+    name: Godot (Vulkan logiciel)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Paquets système (Mesa lavapipe, Xvfb)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends mesa-vulkan-drivers xvfb xauth unzip
+
+      - name: Cache Godot
+        id: cache-godot
+        uses: actions/cache@v4
+        with:
+          path: ~/godot
+          key: godot-${{ env.GODOT_RELEASE }}-linux-x86_64
+
+      - name: Télécharger Godot
+        if: steps.cache-godot.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/godot
+          curl -fsSL --retry 4 -o /tmp/godot.zip \
+            "https://github.com/godotengine/godot/releases/download/${GODOT_RELEASE}/Godot_v${GODOT_RELEASE}_linux.x86_64.zip"
+          unzip -q /tmp/godot.zip -d ~/godot
+          chmod +x ~/godot/Godot_v${GODOT_RELEASE}_linux.x86_64
+
+      - name: Vérifier le GPU logiciel
+        run: |
+          echo "GODOT_BIN=$HOME/godot/Godot_v${GODOT_RELEASE}_linux.x86_64" >> "$GITHUB_ENV"
+          ls /usr/share/vulkan/icd.d/
+
+      - name: Import du projet (deux passes)
+        # Le premier import d'un clone vierge construit le cache des UID et des
+        # classes globales ; le second vérifie qu'il n'y a plus d'erreur.
+        run: |
+          tools/ci/godot_xvfb.sh --audio-driver Dummy --path . --import 2>&1 | tee import_1.log || true
+          tools/ci/godot_xvfb.sh --audio-driver Dummy --path . --import 2>&1 | tee import_2.log
+          if grep -E "SCRIPT ERROR|Parse Error|Compile Error" import_1.log import_2.log; then
+            echo "::error::Erreurs d'analyse pendant l'import"
+            exit 1
+          fi
+
+      - name: Suite de tests complète
+        run: python3 tools/run_tests.py tools/ci/godot_xvfb.sh --timeout 900 --output test_report.json
+
+      - name: Rapport
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-report
+          path: |
+            test_report.json
+            import_*.log
+          if-no-files-found: ignore

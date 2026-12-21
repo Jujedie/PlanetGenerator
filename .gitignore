@@ -12,3 +12,4 @@ data/img/temp/
 /*.log
 /m8_regression_report.json
 /release_candidate_report.json
+/test_report.json
