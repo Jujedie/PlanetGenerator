@@ -1,279 +1,361 @@
 class_name PGTiledPhaseGpuRunner
 extends RefCounted
 
-## Small RenderingDevice worker for the maximum-scale tiled path. It owns only
-## one tile (+ halo) at a time and shares the application's single local device
-## through PGGPUContext. No full-resolution global texture is ever allocated.
+## GPU worker of the coarse + detail generation (lot L8). The authoritative
+## monolithic pipeline has already run on the macro grid inside `context`; its
+## textures stay resident and are sampled directly by the detail shaders. Only
+## one tile (+ a one-cell halo) of 1 km² cells is resident at a time, so active
+## VRAM is the macro working set plus a constant per-tile allocation.
 
 const SHADERS := {
-	"terrain": "res://addons/planet_generator/runtime/shaders/compute/tiled_global/tiled_terrain.glsl",
-	"erosion": "res://addons/planet_generator/runtime/shaders/compute/tiled_global/tiled_erosion.glsl",
-	"climate": "res://addons/planet_generator/runtime/shaders/compute/tiled_global/tiled_climate.glsl",
-	"hydrology": "res://addons/planet_generator/runtime/shaders/compute/tiled_global/tiled_hydrology.glsl",
-	"classification": "res://addons/planet_generator/runtime/shaders/compute/tiled_global/tiled_classification.glsl",
+	"tiled_detail_field": "res://addons/planet_generator/runtime/shaders/compute/tiled_global/tiled_detail_field.glsl",
+	"tiled_detail_flow": "res://addons/planet_generator/runtime/shaders/compute/tiled_global/tiled_detail_flow.glsl",
+	"tiled_detail_categorical": "res://addons/planet_generator/runtime/shaders/compute/tiled_global/tiled_detail_categorical.glsl",
+}
+
+const HALO := 1
+const HIST_BINS := 65536
+const HIST_MIN_M := -4096.0
+const HIST_BIN_M := 0.125
+## Hurst exponent of the detail relief (amplitude ~ wavelength^H). 0.7 is the
+## usual value for terrestrial topography at kilometre scales.
+const DETAIL_HURST := 0.7
+## Detail amplitude = floor + gain * local macro relief (metres).
+const DETAIL_RELIEF_GAIN := 0.35
+const DETAIL_LAND_FLOOR_M := 12.0
+const DETAIL_OCEAN_FLOOR_M := 25.0
+const LAPSE_RATE_C_PER_M := 0.0065
+const RIVER_HALF_WIDTH_CELLS := 0.75
+const POLAR_OUTLET_ROWS := 2
+const CATEGORY_WARP_MACRO_CELLS := 0.45
+const SHADE_STRENGTH := 1.0
+
+## Layer name -> bytes per cell, in the order tiles are written.
+const LAYERS := {
+	"height": 4,
+	"water_mask": 1,
+	"climate": 16,
+	"flow_direction": 1,
+	"river_flux": 4,
+	"biome_id": 4,
+	"region_map": 4,
+	"ocean_region_map": 4,
+	"plates": 4,
+	"resources": 4,
+	"final_map": 4,
 }
 
 var context: PGGPUContext
 var rd: RenderingDevice
 var params: Dictionary
-var _macro_flux: RID
-var _macro_direction: RID
-var _macro_context: PGGlobalHydrologyContext
+var fine_dimensions: Vector2i
+var macro_dimensions: Vector2i
+var factor := 1
+var tile_size := PGPlanetGridContract.DEFAULT_TILE_SIZE
+var height_shift := 0.0
 var peak_active_bytes := 0
+var _histogram: RID
+var _tile_textures: Dictionary = {}
 var _cleaned_up := false
+var _ready := false
 
-func _init(generation_params: Dictionary) -> void:
+func _init(generation_params: Dictionary, macro_context: PGGPUContext,
+		layout: Dictionary, configured_tile_size: int) -> void:
 	params = generation_params.duplicate(true)
-	# 1x1 only acquires the already-controlled local RenderingDevice and creates
-	# negligible compatibility textures. Tile resources are allocated explicitly.
-	context = PGGPUContext.new(Vector2i.ONE)
+	context = macro_context
+	fine_dimensions = layout["fine_dimensions"]
+	macro_dimensions = layout["macro_dimensions"]
+	factor = int(layout["factor"])
+	tile_size = configured_tile_size
 	if context == null or context.rd == null:
 		return
 	rd = context.rd
 	for shader_name in SHADERS.keys():
 		if not context.load_compute_shader(SHADERS[shader_name], shader_name):
-			push_error("Unable to load tiled shader: " + shader_name)
+			push_error("Unable to load tiled detail shader: " + shader_name)
+			return
+	for required in ["geo", "climate", "water_mask", "flow_direction", "river_flux",
+			"biome_id", "region_map", "ocean_region_map", "plates", "resources", "final_map"]:
+		if not context.textures.has(required) or not (context.textures[required] as RID).is_valid():
+			push_error("Macro texture missing for tiled detail: " + required)
+			return
+	var zeros := PackedByteArray()
+	zeros.resize(HIST_BINS * 4)
+	_histogram = rd.storage_buffer_create(zeros.size(), zeros)
+	if not _allocate_tile_textures():
+		return
+	_ready = true
 
 func is_ready() -> bool:
-	return rd != null and not _cleaned_up and context != null
+	return _ready and not _cleaned_up and rd != null
 
-func set_hydrology_context(macro: PGGlobalHydrologyContext) -> bool:
-	_macro_context = macro
-	_free_macro_textures()
-	if not is_ready() or macro == null:
+## Bytes allocated for one tile working set (constant during the detail pass).
+func tile_working_bytes() -> int:
+	var total := 0
+	for name in _tile_textures.keys():
+		var entry: Dictionary = _tile_textures[name]
+		total += int(entry["bytes"])
+	return total + HIST_BINS * 4
+
+# --- Ocean ratio ------------------------------------------------------------
+
+func reset_histogram() -> void:
+	var zeros := PackedByteArray()
+	zeros.resize(HIST_BINS * 4)
+	rd.buffer_update(_histogram, 0, zeros.size(), zeros)
+
+## Fraction of macro cells strictly below sea level, measured with the same
+## histogram (detail disabled, factor 1: the height is the macro value).
+func macro_below_sea_fraction() -> float:
+	reset_histogram()
+	var saved_shift := height_shift
+	height_shift = 0.0
+	_dispatch_field(Vector2i.ZERO, macro_dimensions, 0, true)
+	height_shift = saved_shift
+	var data := context.read_buffer(_histogram, 0, HIST_BINS * 4, "tiled_macro_histogram")
+	var below := 0
+	var total := 0
+	var zero_bin := int(round(-HIST_MIN_M / HIST_BIN_M))
+	for i in range(HIST_BINS):
+		var count := data.decode_u32(i * 4)
+		total += count
+		if i < zero_bin:
+			below += count
+	return float(below) / float(maxi(total, 1))
+
+func accumulate_histogram(descriptor: Dictionary, cancel_token: PGGenerationCancelToken) -> bool:
+	if cancel_token.is_cancelled() or not is_ready():
 		return false
-	_macro_flux = _create_texture(
-		RenderingDevice.DATA_FORMAT_R32_SFLOAT,
-		macro.macro_dimensions, macro.flux_bytes(), 4
-	)
-	_macro_direction = _create_texture(
-		RenderingDevice.DATA_FORMAT_R8_UINT,
-		macro.macro_dimensions, macro.direction_bytes(), 1
-	)
-	return _macro_flux.is_valid() and _macro_direction.is_valid()
+	var core: Rect2i = descriptor["core"]
+	_dispatch_field(core.position, core.size, 0)
+	return true
 
-func generate_terrain(descriptor: Dictionary, cancel_token: PGGenerationCancelToken) -> Dictionary:
+## Reads the global histogram and returns the shift (metres) that makes the
+## fraction of fine cells below sea level equal to target_fraction.
+func solve_height_shift(target_fraction: float, total_cells: int) -> Dictionary:
+	var data := context.read_buffer(_histogram, 0, HIST_BINS * 4, "tiled_ocean_histogram")
+	var target := int(round(clampf(target_fraction, 0.0, 1.0) * float(total_cells)))
+	var cumulative := 0
+	var counted := 0
+	var bin_index := HIST_BINS
+	for i in range(HIST_BINS):
+		counted += data.decode_u32(i * 4)
+	for i in range(HIST_BINS):
+		if cumulative >= target:
+			bin_index = i
+			# Keep the bin edge closest to the target count.
+			var previous := cumulative - data.decode_u32((i - 1) * 4) if i > 0 else cumulative
+			if i > 0 and target - previous < cumulative - target:
+				bin_index = i - 1
+				cumulative = previous
+			break
+		cumulative += data.decode_u32(i * 4)
+	# Cells strictly below HIST_MIN + bin_index * BIN number `cumulative`.
+	height_shift = HIST_MIN_M + float(bin_index) * HIST_BIN_M
+	return {
+		"height_shift_m": height_shift,
+		"target_cells": target,
+		"cells_below_after_shift": cumulative,
+		"histogram_cells": counted,
+		"bin_size_m": HIST_BIN_M,
+	}
+
+# --- Detail tile ------------------------------------------------------------
+
+func generate_tile(descriptor: Dictionary, cancel_token: PGGenerationCancelToken) -> Dictionary:
 	if cancel_token.is_cancelled() or not is_ready():
 		return {}
-	var size: Vector2i = descriptor["sample_size"]
-	var height := _create_texture(RenderingDevice.DATA_FORMAT_R32_SFLOAT, size, PackedByteArray(), 4)
-	var plates := _create_texture(RenderingDevice.DATA_FORMAT_R32_UINT, size, PackedByteArray(), 4)
-	if not height.is_valid() or not plates.is_valid():
-		_free_many([height, plates])
-		return {}
-	var texture_set := _uniform_set("terrain", [
-		_image_uniform(0, height), _image_uniform(1, plates),
-	])
-	var ubo := PackedByteArray()
-	ubo.resize(48)
-	_encode_common_absolute(ubo, descriptor)
-	ubo.encode_float(32, float(params.get("sea_level", 0.0)))
-	var terrain_scale := float(params.get("terrain_scale", 0.0))
-	ubo.encode_float(36, terrain_scale)
-	ubo.encode_float(40, float(params.get("planet_radius", 150.0)))
-	ubo.encode_float(44, 0.0)
-	var param_resources := _parameter_set("terrain", ubo)
-	_dispatch("terrain", texture_set, param_resources[0], size)
-	context.sync_for_cpu("tiled_terrain_readback")
-	var height_data := rd.texture_get_data(height, 0)
-	var plate_data := rd.texture_get_data(plates, 0)
-	var result := {
-		"height_base": _crop_payload(height_data, size, descriptor, 4),
-		"plates": _crop_payload(plate_data, size, descriptor, 4),
-	}
-	_release_dispatch_resources(texture_set, param_resources)
-	_free_many([height, plates])
-	return result
-
-func erode_height(descriptor: Dictionary, input_height: PackedByteArray,
-		iterations: int, cancel_token: PGGenerationCancelToken) -> Dictionary:
-	if cancel_token.is_cancelled() or not is_ready(): return {}
-	var size: Vector2i = descriptor["sample_size"]
-	if input_height.size() != size.x * size.y * 4: return {}
-	var a := _create_texture(RenderingDevice.DATA_FORMAT_R32_SFLOAT, size, input_height, 4)
-	var b := _create_texture(RenderingDevice.DATA_FORMAT_R32_SFLOAT, size, PackedByteArray(), 4)
-	if not a.is_valid() or not b.is_valid():
-		_free_many([a,b]); return {}
-	var count := maxi(iterations, 0)
-	if count == 0:
-		var unchanged := _crop_payload(input_height, size, descriptor, 4)
-		_free_many([a,b])
-		return {"height": unchanged}
-	var rate := float(params.get("erosion_rate", 0.05))
-	var cell_km := sqrt(maxf(float(params.get("global_cell_area_km2", 1.0)), 0.000001))
-	for iteration in range(count):
-		if cancel_token.is_cancelled():
-			context.sync_for_cpu("tiled_erosion_cancel")
-			_free_many([a,b]); return {}
-		var src := a if iteration % 2 == 0 else b
-		var dst := b if iteration % 2 == 0 else a
-		var texture_set := _uniform_set("erosion", [_image_uniform(0, src), _image_uniform(1, dst)])
-		var ubo := PackedByteArray(); ubo.resize(32)
-		ubo.encode_u32(0, size.x); ubo.encode_u32(4, size.y)
-		ubo.encode_u32(8, iteration); ubo.encode_u32(12, count)
-		ubo.encode_float(16, rate); ubo.encode_float(20, cell_km)
-		ubo.encode_float(24, float(params.get("sea_level", 0.0))); ubo.encode_float(28, 0.0)
-		var param_resources := _parameter_set("erosion", ubo)
-		_dispatch("erosion", texture_set, param_resources[0], size)
-		_release_dispatch_resources(texture_set, param_resources)
-	context.sync_for_cpu("tiled_erosion_readback")
-	var final_tex := b if count % 2 == 1 else a
-	var data := rd.texture_get_data(final_tex, 0)
-	var result := {"height": _crop_payload(data, size, descriptor, 4)}
-	_free_many([a,b])
-	return result
-
-func generate_climate(descriptor: Dictionary, height_data: PackedByteArray,
-		cancel_token: PGGenerationCancelToken) -> Dictionary:
-	if cancel_token.is_cancelled() or not is_ready(): return {}
-	var size: Vector2i = descriptor["sample_size"]
-	if height_data.size() != size.x * size.y * 4: return {}
-	var height := _create_texture(RenderingDevice.DATA_FORMAT_R32_SFLOAT, size, height_data, 4)
-	var climate := _create_texture(RenderingDevice.DATA_FORMAT_R32G32_SFLOAT, size, PackedByteArray(), 8)
-	if not height.is_valid() or not climate.is_valid(): _free_many([height,climate]); return {}
-	var texture_set := _uniform_set("climate", [_image_uniform(0,height), _image_uniform(1,climate)])
-	var ubo := PackedByteArray(); ubo.resize(48); _encode_common_absolute(ubo, descriptor)
-	ubo.encode_float(32, float(params.get("avg_temperature", 15.0)))
-	ubo.encode_float(36, float(params.get("sea_level", 0.0)))
-	ubo.encode_float(40, 0.0); ubo.encode_float(44, 0.0)
-	var param_resources := _parameter_set("climate", ubo)
-	_dispatch("climate", texture_set, param_resources[0], size)
-	context.sync_for_cpu("tiled_climate_readback")
-	var data := rd.texture_get_data(climate,0)
-	var result := {"climate": _crop_payload(data,size,descriptor,8)}
-	_release_dispatch_resources(texture_set,param_resources); _free_many([height,climate])
-	return result
-
-func generate_hydrology(descriptor: Dictionary, height_data: PackedByteArray,
-		climate_data: PackedByteArray, cancel_token: PGGenerationCancelToken) -> Dictionary:
-	if cancel_token.is_cancelled() or not is_ready() or _macro_context == null: return {}
-	var size: Vector2i = descriptor["sample_size"]
-	if height_data.size()!=size.x*size.y*4 or climate_data.size()!=size.x*size.y*8: return {}
-	var height := _create_texture(RenderingDevice.DATA_FORMAT_R32_SFLOAT,size,height_data,4)
-	var climate := _create_texture(RenderingDevice.DATA_FORMAT_R32G32_SFLOAT,size,climate_data,8)
-	var water := _create_texture(RenderingDevice.DATA_FORMAT_R8_UINT,size,PackedByteArray(),1)
-	var flux := _create_texture(RenderingDevice.DATA_FORMAT_R32_SFLOAT,size,PackedByteArray(),4)
-	var flow := _create_texture(RenderingDevice.DATA_FORMAT_R8_UINT,size,PackedByteArray(),1)
-	if not height.is_valid() or not climate.is_valid() or not water.is_valid() or not flux.is_valid() or not flow.is_valid():
-		_free_many([height,climate,water,flux,flow]); return {}
-	var texture_set := _uniform_set("hydrology", [
-		_image_uniform(0,height),_image_uniform(1,climate),_image_uniform(2,_macro_flux),
-		_image_uniform(3,_macro_direction),_image_uniform(4,water),_image_uniform(5,flux),_image_uniform(6,flow),
-	])
-	var ubo := PackedByteArray(); ubo.resize(48)
-	var dims: Vector2i = descriptor["global_dimensions"]; var origin: Vector2i = descriptor["sample_origin"]
-	ubo.encode_u32(0,size.x); ubo.encode_u32(4,size.y); ubo.encode_u32(8,dims.x); ubo.encode_u32(12,dims.y)
-	ubo.encode_s32(16,origin.x); ubo.encode_s32(20,origin.y)
-	ubo.encode_u32(24,_macro_context.macro_dimensions.x); ubo.encode_u32(28,_macro_context.macro_dimensions.y)
-	ubo.encode_u32(32,_macro_context.stride); ubo.encode_u32(36,int(params.get("planet_type",0)))
-	ubo.encode_float(40,float(params.get("sea_level",0.0))); ubo.encode_float(44,_macro_context.max_flux)
-	var param_resources := _parameter_set("hydrology",ubo)
-	_dispatch("hydrology",texture_set,param_resources[0],size)
-	context.sync_for_cpu("tiled_hydrology_readback")
-	var result := {
-		"water_mask": _crop_payload(rd.texture_get_data(water,0),size,descriptor,1),
-		"river_flux": _crop_payload(rd.texture_get_data(flux,0),size,descriptor,4),
-		"flow_direction": _crop_payload(rd.texture_get_data(flow,0),size,descriptor,1),
-	}
-	_release_dispatch_resources(texture_set,param_resources); _free_many([height,climate,water,flux,flow])
-	return result
-
-func generate_classification(descriptor: Dictionary, height_data: PackedByteArray,
-		climate_data: PackedByteArray, water_data: PackedByteArray,
-		flux_data: PackedByteArray, cancel_token: PGGenerationCancelToken) -> Dictionary:
-	if cancel_token.is_cancelled() or not is_ready(): return {}
-	var size: Vector2i = descriptor["sample_size"]
-	if height_data.size()!=size.x*size.y*4 or climate_data.size()!=size.x*size.y*8 or water_data.size()!=size.x*size.y or flux_data.size()!=size.x*size.y*4: return {}
-	var height := _create_texture(RenderingDevice.DATA_FORMAT_R32_SFLOAT,size,height_data,4)
-	var climate := _create_texture(RenderingDevice.DATA_FORMAT_R32G32_SFLOAT,size,climate_data,8)
-	var water := _create_texture(RenderingDevice.DATA_FORMAT_R8_UINT,size,water_data,1)
-	var flux := _create_texture(RenderingDevice.DATA_FORMAT_R32_SFLOAT,size,flux_data,4)
-	var biome := _create_texture(RenderingDevice.DATA_FORMAT_R32_UINT,size,PackedByteArray(),4)
-	var land := _create_texture(RenderingDevice.DATA_FORMAT_R32_UINT,size,PackedByteArray(),4)
-	var ocean := _create_texture(RenderingDevice.DATA_FORMAT_R32_UINT,size,PackedByteArray(),4)
-	var resources := _create_texture(RenderingDevice.DATA_FORMAT_R8G8B8A8_UINT,size,PackedByteArray(),4)
-	var all := [height,climate,water,flux,biome,land,ocean,resources]
-	for rid in all:
-		if not rid.is_valid(): _free_many(all); return {}
-	var texture_set := _uniform_set("classification",[
-		_image_uniform(0,height),_image_uniform(1,climate),_image_uniform(2,water),_image_uniform(3,flux),
-		_image_uniform(4,biome),_image_uniform(5,land),_image_uniform(6,ocean),_image_uniform(7,resources),
-	])
-	var ubo := PackedByteArray(); ubo.resize(48)
-	var dims: Vector2i=descriptor["global_dimensions"];var origin: Vector2i=descriptor["sample_origin"]
-	ubo.encode_u32(0,size.x);ubo.encode_u32(4,size.y);ubo.encode_u32(8,dims.x);ubo.encode_u32(12,dims.y)
-	ubo.encode_s32(16,origin.x);ubo.encode_s32(20,origin.y);ubo.encode_u32(24,int(params.get("seed",12345)));ubo.encode_u32(28,int(params.get("planet_type",0)))
-	ubo.encode_float(32,float(params.get("sea_level",0.0)));ubo.encode_float(36,maxf(float(params.get("nb_cases_regions",50.0)),1.0));ubo.encode_float(40,maxf(float(params.get("nb_cases_ocean_regions",100.0)),1.0));ubo.encode_float(44,0.0)
-	var param_resources := _parameter_set("classification",ubo)
-	_dispatch("classification",texture_set,param_resources[0],size)
-	context.sync_for_cpu("tiled_classification_readback")
-	var result := {
-		"biome_id": _crop_payload(rd.texture_get_data(biome,0),size,descriptor,4),
-		"region_map": _crop_payload(rd.texture_get_data(land,0),size,descriptor,4),
-		"ocean_region_map": _crop_payload(rd.texture_get_data(ocean,0),size,descriptor,4),
-		"resources": _crop_payload(rd.texture_get_data(resources,0),size,descriptor,4),
-	}
-	_release_dispatch_resources(texture_set,param_resources);_free_many(all)
+	var core: Rect2i = descriptor["core"]
+	var geometry := PGPlanetGridContract.tile_rect_with_halo(
+		descriptor["tile"], fine_dimensions, HALO, tile_size
+	)
+	var sample_origin: Vector2i = geometry["sample_origin"]
+	var sample_size: Vector2i = geometry["sample_size"]
+	var crop: Vector2i = geometry["crop_offset"]
+	_dispatch_field(sample_origin, sample_size, 1)
+	_dispatch_flow(sample_origin, sample_size, crop, core.size)
+	_dispatch_categorical(sample_origin, sample_size, crop, core.size)
+	context.sync_for_cpu("tiled_detail_readback")
+	var result := {}
+	result["height"] = _read_crop("field_height", 4, crop, core.size)
+	result["climate"] = _read_crop("field_climate", 16, crop, core.size)
+	for spec in [
+		["water_mask", "final_water", 1], ["flow_direction", "flow", 1],
+		["river_flux", "flux", 4], ["biome_id", "biome", 4], ["region_map", "region", 4],
+		["ocean_region_map", "ocean_region", 4], ["plates", "plate", 4],
+		["resources", "resources", 4], ["final_map", "color", 4],
+	]:
+		result[str(spec[0])] = _read_crop(str(spec[1]), int(spec[2]), Vector2i.ZERO, core.size)
 	return result
 
 func cleanup() -> void:
-	if _cleaned_up: return
-	_cleaned_up=true
-	if context != null:
+	if _cleaned_up:
+		return
+	_cleaned_up = true
+	if context != null and rd != null:
 		context.sync_for_cpu("tiled_runner_cleanup")
-	_free_macro_textures()
-	if context != null:
-		context.cleanup()
-	context=null;rd=null
+		for name in _tile_textures.keys():
+			var rid: RID = (_tile_textures[name] as Dictionary)["rid"]
+			if rid.is_valid():
+				context.release_rid(rid)
+		if _histogram.is_valid():
+			context.release_rid(_histogram)
+	_tile_textures.clear()
+	_histogram = RID()
+	rd = null
+	context = null
 
-func _encode_common_absolute(ubo: PackedByteArray, descriptor: Dictionary) -> void:
-	var size: Vector2i=descriptor["sample_size"];var dims: Vector2i=descriptor["global_dimensions"];var origin: Vector2i=descriptor["sample_origin"]
-	ubo.encode_u32(0,size.x);ubo.encode_u32(4,size.y);ubo.encode_u32(8,dims.x);ubo.encode_u32(12,dims.y)
-	ubo.encode_s32(16,origin.x);ubo.encode_s32(20,origin.y);ubo.encode_u32(24,int(params.get("seed",12345)));ubo.encode_u32(28,int(params.get("planet_type",0)))
+# --- Internals --------------------------------------------------------------
 
-func _create_texture(format_value: int, size: Vector2i, data: PackedByteArray, bytes_per_pixel: int) -> RID:
-	var format := RDTextureFormat.new();format.width=size.x;format.height=size.y;format.format=format_value
-	format.usage_bits=RenderingDevice.TEXTURE_USAGE_STORAGE_BIT|RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT|RenderingDevice.TEXTURE_USAGE_CAN_COPY_FROM_BIT|RenderingDevice.TEXTURE_USAGE_CAN_UPDATE_BIT
-	var initial: Array[PackedByteArray]=[]
-	if not data.is_empty(): initial=[data]
-	var rid:=rd.texture_create(format,RDTextureView.new(),initial)
-	if rid.is_valid():
-		peak_active_bytes=maxi(peak_active_bytes,size.x*size.y*bytes_per_pixel)
-	return rid
+func _allocate_tile_textures() -> bool:
+	var sample_edge := tile_size + HALO * 2
+	var specs := [
+		["field_height", RenderingDevice.DATA_FORMAT_R32_SFLOAT, 4, sample_edge],
+		["field_water", RenderingDevice.DATA_FORMAT_R8_UINT, 1, sample_edge],
+		["field_climate", RenderingDevice.DATA_FORMAT_R32G32B32A32_SFLOAT, 16, sample_edge],
+		["flow", RenderingDevice.DATA_FORMAT_R8_UINT, 1, tile_size],
+		["flux", RenderingDevice.DATA_FORMAT_R32_SFLOAT, 4, tile_size],
+		["final_water", RenderingDevice.DATA_FORMAT_R8_UINT, 1, tile_size],
+		["biome", RenderingDevice.DATA_FORMAT_R32_UINT, 4, tile_size],
+		["region", RenderingDevice.DATA_FORMAT_R32_UINT, 4, tile_size],
+		["ocean_region", RenderingDevice.DATA_FORMAT_R32_UINT, 4, tile_size],
+		["plate", RenderingDevice.DATA_FORMAT_R32_UINT, 4, tile_size],
+		["resources", RenderingDevice.DATA_FORMAT_R8G8B8A8_UINT, 4, tile_size],
+		["color", RenderingDevice.DATA_FORMAT_R8G8B8A8_UNORM, 4, tile_size],
+	]
+	for spec in specs:
+		var edge := int(spec[3])
+		var format := RDTextureFormat.new()
+		format.width = edge
+		format.height = edge
+		format.format = int(spec[1])
+		format.usage_bits = (
+			RenderingDevice.TEXTURE_USAGE_STORAGE_BIT
+			| RenderingDevice.TEXTURE_USAGE_CAN_COPY_FROM_BIT
+			| RenderingDevice.TEXTURE_USAGE_CAN_UPDATE_BIT
+		)
+		var rid := rd.texture_create(format, RDTextureView.new())
+		if not rid.is_valid():
+			push_error("Unable to allocate tiled detail texture " + str(spec[0]))
+			return false
+		_tile_textures[str(spec[0])] = {"rid": rid, "edge": edge, "bytes": edge * edge * int(spec[2])}
+	peak_active_bytes = tile_working_bytes()
+	return true
 
-func _image_uniform(binding: int, rid: RID) -> RDUniform:
-	var uniform:=RDUniform.new();uniform.uniform_type=RenderingDevice.UNIFORM_TYPE_IMAGE;uniform.binding=binding;uniform.add_id(rid);return uniform
+func _tex(name: String) -> RID:
+	return (_tile_textures[name] as Dictionary)["rid"]
 
-func _uniform_set(shader_name: String, uniforms: Array) -> RID:
-	return rd.uniform_set_create(uniforms,context.shaders[shader_name],0)
+func _macro(name: String) -> RID:
+	return context.textures[name]
 
-func _parameter_set(shader_name: String, bytes: PackedByteArray) -> Array:
-	var buffer:=rd.uniform_buffer_create(bytes.size(),bytes);var uniform:=RDUniform.new();uniform.uniform_type=RenderingDevice.UNIFORM_TYPE_UNIFORM_BUFFER;uniform.binding=0;uniform.add_id(buffer)
-	var set:=rd.uniform_set_create([uniform],context.shaders[shader_name],1);return [set,buffer]
+func _dispatch_field(origin: Vector2i, size: Vector2i, mode: int, macro_only: bool = false) -> void:
+	var grid := macro_dimensions if macro_only else fine_dimensions
+	var grid_factor := 1 if macro_only else factor
+	var detail_scale := 0.0 if macro_only else 1.0
+	var uniforms: Array[RDUniform] = [
+		PGGPUContext.image_uniform(0, _macro("geo")),
+		PGGPUContext.image_uniform(1, _macro("climate")),
+		PGGPUContext.image_uniform(2, _macro("water_mask")),
+		PGGPUContext.image_uniform(3, _tex("field_height")),
+		PGGPUContext.image_uniform(4, _tex("field_water")),
+		PGGPUContext.image_uniform(5, _tex("field_climate")),
+		PGGPUContext.storage_buffer_uniform(6, _histogram),
+	]
+	var ubo := PackedByteArray()
+	ubo.resize(96)
+	ubo.encode_u32(0, size.x); ubo.encode_u32(4, size.y)
+	ubo.encode_u32(8, grid.x); ubo.encode_u32(12, grid.y)
+	ubo.encode_s32(16, origin.x); ubo.encode_s32(20, origin.y)
+	ubo.encode_u32(24, macro_dimensions.x); ubo.encode_u32(28, macro_dimensions.y)
+	ubo.encode_u32(32, grid_factor); ubo.encode_u32(36, int(params.get("seed", 0)) & 0xFFFFFFFF)
+	ubo.encode_u32(40, mode); ubo.encode_u32(44, HIST_BINS)
+	ubo.encode_float(48, float(params.get("planet_radius", 150.0)))
+	ubo.encode_float(52, float(params.get("sea_level", 0.0)))
+	ubo.encode_float(56, height_shift); ubo.encode_float(60, DETAIL_HURST)
+	ubo.encode_float(64, HIST_MIN_M); ubo.encode_float(68, HIST_BIN_M)
+	ubo.encode_float(72, LAPSE_RATE_C_PER_M); ubo.encode_float(76, DETAIL_RELIEF_GAIN * detail_scale)
+	ubo.encode_float(80, DETAIL_LAND_FLOOR_M * detail_scale)
+	ubo.encode_float(84, DETAIL_OCEAN_FLOOR_M * detail_scale)
+	_run("tiled_detail_field", uniforms, ubo, size)
 
-func _dispatch(shader_name: String, texture_set: RID, param_set: RID, size: Vector2i) -> void:
-	var list:=rd.compute_list_begin();rd.compute_list_bind_compute_pipeline(list,context.pipelines[shader_name]);rd.compute_list_bind_uniform_set(list,texture_set,0);rd.compute_list_bind_uniform_set(list,param_set,1);rd.compute_list_dispatch(list,ceili(float(size.x)/16.0),ceili(float(size.y)/16.0),1);rd.compute_list_end();context.submit_gpu_work()
+func _dispatch_flow(origin: Vector2i, size: Vector2i, crop: Vector2i, core_size: Vector2i) -> void:
+	var uniforms: Array[RDUniform] = [
+		PGGPUContext.image_uniform(0, _tex("field_height")),
+		PGGPUContext.image_uniform(1, _tex("field_water")),
+		PGGPUContext.image_uniform(2, _tex("field_climate")),
+		PGGPUContext.image_uniform(3, _macro("flow_direction")),
+		PGGPUContext.image_uniform(4, _macro("river_flux")),
+		PGGPUContext.image_uniform(5, _macro("water_mask")),
+		PGGPUContext.image_uniform(6, _tex("flow")),
+		PGGPUContext.image_uniform(7, _tex("flux")),
+		PGGPUContext.image_uniform(8, _tex("final_water")),
+	]
+	var ubo := PackedByteArray()
+	ubo.resize(64)
+	ubo.encode_u32(0, size.x); ubo.encode_u32(4, size.y)
+	ubo.encode_u32(8, fine_dimensions.x); ubo.encode_u32(12, fine_dimensions.y)
+	ubo.encode_s32(16, origin.x); ubo.encode_s32(20, origin.y)
+	ubo.encode_u32(24, macro_dimensions.x); ubo.encode_u32(28, macro_dimensions.y)
+	ubo.encode_u32(32, factor); ubo.encode_u32(36, core_size.x)
+	ubo.encode_u32(40, core_size.y); ubo.encode_u32(44, POLAR_OUTLET_ROWS)
+	ubo.encode_s32(48, crop.x); ubo.encode_s32(52, crop.y)
+	ubo.encode_float(56, maxf(float(params.get("river_precip_scale", 1.0)), 0.0))
+	ubo.encode_float(60, RIVER_HALF_WIDTH_CELLS)
+	_run("tiled_detail_flow", uniforms, ubo, core_size)
 
-func _release_dispatch_resources(texture_set: RID, param_resources: Array) -> void:
-	context.release_rid(texture_set);context.release_rid(param_resources[0]);context.release_rid(param_resources[1])
+func _dispatch_categorical(origin: Vector2i, size: Vector2i, crop: Vector2i, core_size: Vector2i) -> void:
+	var uniforms: Array[RDUniform] = [
+		PGGPUContext.image_uniform(0, _tex("field_height")),
+		PGGPUContext.image_uniform(1, _tex("final_water")),
+		PGGPUContext.image_uniform(2, _macro("water_mask")),
+		PGGPUContext.image_uniform(3, _macro("biome_id")),
+		PGGPUContext.image_uniform(4, _macro("region_map")),
+		PGGPUContext.image_uniform(5, _macro("ocean_region_map")),
+		PGGPUContext.image_uniform(6, _macro("plates")),
+		PGGPUContext.image_uniform(7, _macro("resources")),
+		PGGPUContext.image_uniform(8, _macro("final_map")),
+		PGGPUContext.image_uniform(9, _tex("biome")),
+		PGGPUContext.image_uniform(10, _tex("region")),
+		PGGPUContext.image_uniform(11, _tex("ocean_region")),
+		PGGPUContext.image_uniform(12, _tex("plate")),
+		PGGPUContext.image_uniform(13, _tex("resources")),
+		PGGPUContext.image_uniform(14, _tex("color")),
+	]
+	var ubo := PackedByteArray()
+	ubo.resize(80)
+	ubo.encode_u32(0, size.x); ubo.encode_u32(4, size.y)
+	ubo.encode_u32(8, fine_dimensions.x); ubo.encode_u32(12, fine_dimensions.y)
+	ubo.encode_s32(16, origin.x); ubo.encode_s32(20, origin.y)
+	ubo.encode_u32(24, macro_dimensions.x); ubo.encode_u32(28, macro_dimensions.y)
+	ubo.encode_u32(32, factor); ubo.encode_u32(36, int(params.get("seed", 0)) & 0xFFFFFFFF)
+	ubo.encode_u32(40, core_size.x); ubo.encode_u32(44, core_size.y)
+	ubo.encode_s32(48, crop.x); ubo.encode_s32(52, crop.y)
+	ubo.encode_float(56, float(params.get("planet_radius", 150.0)))
+	ubo.encode_float(60, CATEGORY_WARP_MACRO_CELLS)
+	ubo.encode_float(64, SHADE_STRENGTH)
+	_run("tiled_detail_categorical", uniforms, ubo, core_size)
 
-func _free_many(rids: Array) -> void:
-	for rid in rids:
-		if rid.is_valid(): context.release_rid(rid)
+func _run(shader_name: String, uniforms: Array[RDUniform], ubo: PackedByteArray, size: Vector2i) -> void:
+	var texture_set := rd.uniform_set_create(uniforms, context.shaders[shader_name], 0)
+	var buffer := rd.uniform_buffer_create(ubo.size(), ubo)
+	var param_set := rd.uniform_set_create(
+		[PGGPUContext.uniform_buffer_uniform(0, buffer)], context.shaders[shader_name], 1
+	)
+	context.dispatch(shader_name, [texture_set, param_set], PackedByteArray(),
+		PGGPUContext.groups_for(size))
+	context.release_rid(texture_set)
+	context.release_rid(param_set)
+	context.release_rid(buffer)
 
-func _free_macro_textures() -> void:
-	if context == null:return
-	if _macro_flux.is_valid():context.release_rid(_macro_flux)
-	if _macro_direction.is_valid():context.release_rid(_macro_direction)
-	_macro_flux=RID();_macro_direction=RID()
-
-func _crop_payload(data: PackedByteArray, sample_size: Vector2i,
-		descriptor: Dictionary, bytes_per_pixel: int) -> PackedByteArray:
-	var core: Rect2i=descriptor["core"];var offset: Vector2i=descriptor["crop_offset"]
-	if core.size==sample_size and offset==Vector2i.ZERO:return data
-	var output:=PackedByteArray()
-	for y in range(core.size.y):
-		var start:=((y+offset.y)*sample_size.x+offset.x)*bytes_per_pixel
-		var length:=core.size.x*bytes_per_pixel
-		output.append_array(data.slice(start,start+length))
+func _read_crop(name: String, bytes_per_cell: int, offset: Vector2i, size: Vector2i) -> PackedByteArray:
+	var entry: Dictionary = _tile_textures[name]
+	var edge := int(entry["edge"])
+	var data := rd.texture_get_data(entry["rid"], 0)
+	if offset == Vector2i.ZERO and size.x == edge and size.y == edge:
+		return data
+	var output := PackedByteArray()
+	var row_bytes := size.x * bytes_per_cell
+	for y in range(size.y):
+		var src := ((y + offset.y) * edge + offset.x) * bytes_per_cell
+		output.append_array(data.slice(src, src + row_bytes))
 	return output
