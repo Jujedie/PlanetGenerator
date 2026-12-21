@@ -2,6 +2,8 @@ extends RefCounted
 
 class_name PGPlanetGeneratorBackend
 
+const LOG_TAG := "PGPlanetGeneratorBackend"
+
 signal finished
 signal generation_progress(phase: String, completed: int, total: int)
 signal generation_cancelled(reason: String)
@@ -114,19 +116,15 @@ func _init_gpu_system() -> void:
 			PGTiledGlobalGenerator.exceeds_preferred_monolithic_budget(global_dimensions)
 		)
 		generation_params["tiled_global_generation"] = false
-		print(
-			"[PGPlanetGeneratorBackend] Authoritative monolithic GPU backend configured: ",
-			global_dimensions,
-			" (large lifecycle=",
-			generation_params["large_monolithic_lifecycle"],
-			")"
-		)
+		PGLog.debug("Backend GPU monolithique configuré : %s (cycle de vie grande carte=%s)" % [
+			global_dimensions, generation_params["large_monolithic_lifecycle"]
+		], LOG_TAG)
 	elif use_tiled_global_generation:
 		_tiled_output_root = cheminSauvegarde.path_join("tiled_dataset")
-		print("[PGPlanetGeneratorBackend] Experimental tiled generation enabled: ", global_dimensions)
+		PGLog.info("Génération tuilée expérimentale activée : %s" % [global_dimensions], LOG_TAG)
 	elif planet_type == 6:
 		use_tiled_global_generation = false
-		print("[PGPlanetGeneratorBackend] Gas giant GPU backend configured: ", generation_params["resolution"])
+		PGLog.debug("Backend GPU géante gazeuse configuré : %s" % [generation_params["resolution"]], LOG_TAG)
 	else:
 		use_tiled_global_generation = false
 		generation_params["tiled_global_generation"] = false
@@ -143,13 +141,13 @@ func generate_planet() -> bool:
 	last_exported_files.clear()
 	last_cancel_reason = ""
 	if _cleaned_up or not use_gpu_acceleration:
-		print("[PGPlanetGeneratorBackend] Cancelling generation: GPU acceleration not available")
+		PGLog.warn("Génération annulée : accélération GPU indisponible", LOG_TAG)
 		return false
 	_generation_request_id += 1
 	_cached_display_maps.clear()
 	_cached_export_files.clear()
 	if use_tiled_global_generation:
-		print("[PGPlanetGeneratorBackend] Queuing tiled global generation on background GPU worker...")
+		PGLog.debug("Génération tuilée mise en file sur le worker GPU", LOG_TAG)
 		tiled_pipeline = PGTiledGlobalSimulationPipeline.new(generation_params, _tiled_output_root)
 		tiled_pipeline.phase_started.connect(_on_tiled_phase_started)
 		tiled_pipeline.tile_progress.connect(_on_tiled_tile_progress)
@@ -168,7 +166,7 @@ func generate_planet() -> bool:
 	_cached_display_maps.clear()
 	_cached_export_files.clear()
 	_monolithic_job_active = true
-	print("[PGPlanetGeneratorBackend] Queuing monolithic GPU generation on background worker...")
+	PGLog.debug("Génération monolithique mise en file sur le worker GPU", LOG_TAG)
 	if not PGGPUGenerationWorker.submit(_run_monolithic_generation_worker.bind(_generation_request_id)):
 		_monolithic_job_active = false
 		push_error("[PGPlanetGeneratorBackend] Unable to queue background GPU generation")
@@ -188,7 +186,7 @@ func _complete_tiled_generation(request_id: int, report: Dictionary) -> void:
 	last_export_metrics = report.duplicate(true)
 	if bool(report.get("ok", false)):
 		last_exported_files = {"tiled_dataset": _tiled_output_root}
-		print("[PGPlanetGeneratorBackend] Experimental tiled dataset complete: ", report.get("manifest", ""))
+		PGLog.info("Jeu de données tuilé terminé : %s" % str(report.get("manifest", "")), LOG_TAG)
 		emit_signal("generation_progress", "complete", 1, 1)
 		emit_signal("finished")
 	elif bool(report.get("cancelled", false)):
@@ -223,7 +221,7 @@ func cancel_generation(reason: String = "user") -> void:
 	_cancel_reason = reason
 	_cancel_mutex.unlock()
 	if first_request:
-		print("[PGPlanetGeneratorBackend] Cancellation requested by caller: ", reason)
+		PGLog.info("Annulation demandée par l'appelant : " + reason, LOG_TAG)
 	if tiled_pipeline != null:
 		tiled_pipeline.cancel(reason)
 
@@ -262,9 +260,7 @@ func _run_monolithic_generation_worker(request_id: int) -> void:
 	orchestrator.cancellation_probe = _worker_cancel_probe
 	orchestrator.phase_started.connect(_on_monolithic_phase_started)
 
-	print("\n" + "=".repeat(60))
-	print("GPU-ACCELERATED PLANET GENERATION (BACKGROUND WORKER)")
-	print("=".repeat(60))
+	PGLog.info("Génération GPU de « %s » (%s) sur le worker" % [nom, generation_params["resolution"]], LOG_TAG)
 	orchestrator.run_simulation()
 
 	var cancel_state := _worker_cancel_probe()
@@ -338,7 +334,7 @@ func _complete_monolithic_generation(request_id: int, ok: bool, display_maps: Ar
 
 func export_to_directory(output_dir: String) -> Dictionary:
 	"""Return/copy completed exports without requiring live GPU resources."""
-	print("[PGPlanetGeneratorBackend] Exporting to: ", output_dir)
+	PGLog.debug("Export vers : " + output_dir, LOG_TAG)
 	if use_tiled_global_generation and tiled_pipeline != null:
 		# Experimental tiled mode keeps only its raw authoritative dataset. It is
 		# deliberately excluded from the production PNG path until its global
@@ -355,7 +351,7 @@ func export_to_directory(output_dir: String) -> Dictionary:
 		last_exported_files = _cached_export_files.duplicate(true)
 	else:
 		push_warning("[PGPlanetGeneratorBackend] Export skipped: generation resources are unavailable")
-	print("[PGPlanetGeneratorBackend] Export complete")
+	PGLog.debug("Export terminé", LOG_TAG)
 	return last_exported_files.duplicate(true)
 
 func _copy_cached_exports(output_dir: String) -> void:

@@ -40,6 +40,19 @@ static func submit(job: Callable) -> bool:
 	return true
 
 
+## Libère explicitement, sur le thread du worker (propriétaire du device),
+## les shaders et pipelines gardés en cache entre deux générations. Le device
+## et le worker restent disponibles ; la génération suivante recompile.
+## Renvoie false si le worker n'a jamais démarré (rien à libérer).
+static func release_gpu_cache() -> bool:
+	_mutex.lock()
+	var running := _thread != null and _accepting_jobs
+	_mutex.unlock()
+	if not running:
+		return false
+	return submit(func() -> void: PGGPUContext.release_persistent_resources())
+
+
 static func shutdown() -> void:
 	_mutex.lock()
 	if _thread == null:
@@ -83,5 +96,6 @@ func _worker_loop() -> void:
 			break
 
 	# The shared local RenderingDevice was created and used on this thread;
-	# destroy it here as well to keep thread ownership consistent.
+	# destroy it here as well to keep thread ownership consistent. This also
+	# releases the persistent shader/pipeline cache before the device.
 	PGGPUContext.shutdown_shared_device()

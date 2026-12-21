@@ -848,11 +848,13 @@ func _run_timed_phase(phase_name: String, phase_callable: Callable) -> bool:
 	_phase_counter += 1
 	emit_signal("phase_started", phase_name, _phase_counter, _phase_total)
 	var started_usec = Time.get_ticks_usec()
+	gpu.begin_phase_timing(phase_name)
 	phase_callable.call()
+	gpu.end_phase_timing()
 	_poll_external_cancel()
 	var elapsed_ms = float(Time.get_ticks_usec() - started_usec) / 1000.0
 	last_phase_timings_ms[phase_name] = elapsed_ms
-	print("[Timing] ", phase_name, ": ", snappedf(elapsed_ms, 0.01), " ms")
+	PGLog.debug("%s : %.2f ms CPU (enfilement + calculs CPU)" % [phase_name, elapsed_ms], "Timing")
 	gpu._sample_memory_peaks()
 	emit_signal("phase_finished", phase_name, _phase_counter, _phase_total, elapsed_ms)
 	# M8 deterministic release-test checkpoint. Normal generations never set this
@@ -884,12 +886,28 @@ func _record_total_simulation_time(started_usec: int) -> void:
 	last_phase_timings_ms["total_simulation"] = float(Time.get_ticks_usec() - started_usec) / 1000.0
 
 func _print_phase_timing_summary() -> void:
-	print("[Timing] --- Simulation phase summary ---")
+	if not PGLog.is_enabled(PGLog.Level.INFO):
+		return
+	var gpu_timing: Dictionary = last_performance_report.get("gpu_timing", {})
+	var gpu_phases: Dictionary = gpu_timing.get("phases_ms", {})
+	var partial: Array = gpu_timing.get("partial_phases", [])
+	PGLog.info("--- Temps par phase : GPU (horodatages) | CPU (enfilement + calculs CPU) ---", "Timing")
 	for phase_name in last_phase_timings_ms:
-		print("[Timing] ", phase_name, " = ", snappedf(float(last_phase_timings_ms[phase_name]), 0.01), " ms")
+		if phase_name == "total_simulation":
+			continue
+		var gpu_text := "n/d"
+		if gpu_phases.has(phase_name):
+			gpu_text = "%.2f ms%s" % [float(gpu_phases[phase_name]), " (partiel)" if partial.has(phase_name) else ""]
+		PGLog.info("%s : GPU %s | CPU %.2f ms" % [
+			phase_name, gpu_text, float(last_phase_timings_ms[phase_name])
+		], "Timing")
 	if not last_performance_report.is_empty():
-		print("[Timing] GPU queue wall = ", snappedf(float(last_performance_report.get("gpu_simulation_wall_ms", 0.0)), 0.01), " ms")
-		print("[Timing] sync/readback = ", snappedf(float(last_performance_report.get("sync_time_ms", 0.0)), 0.01), "/", snappedf(float(last_performance_report.get("readback_time_ms", 0.0)), 0.01), " ms")
+		PGLog.info("total : GPU %.2f ms | mur %.2f ms | sync/readback %.2f/%.2f ms" % [
+			float(gpu_timing.get("total_ms", 0.0)),
+			float(last_performance_report.get("gpu_simulation_wall_ms", 0.0)),
+			float(last_performance_report.get("sync_time_ms", 0.0)),
+			float(last_performance_report.get("readback_time_ms", 0.0)),
+		], "Timing")
 
 func _build_performance_report(started_usec: int, lifecycle_release: Dictionary) -> void:
 	var gpu_metrics := gpu.get_metrics_snapshot()
@@ -897,7 +915,13 @@ func _build_performance_report(started_usec: int, lifecycle_release: Dictionary)
 	last_performance_report["gpu_simulation_wall_ms"] = (
 		float(Time.get_ticks_usec() - started_usec) / 1000.0
 	)
+	# Temps GPU réels par phase (horodatages GPU). Les temps CPU ci-dessous ne
+	# mesurent que l'enfilement des commandes et les calculs CPU des phases.
+	var gpu_timing := gpu.get_gpu_timing_report()
+	last_performance_report["gpu_timing"] = gpu_timing
+	last_performance_report["gpu_phase_ms"] = gpu_timing.get("phases_ms", {}).duplicate(true)
 	last_performance_report["phase_enqueue_and_cpu_ms"] = last_phase_timings_ms.duplicate(true)
+	last_performance_report["pipeline_cache"] = PGGPUContext.get_pipeline_cache_stats()
 	last_performance_report["texture_lifecycle"] = gpu.get_texture_lifecycle()
 	last_performance_report["lifecycle_release"] = lifecycle_release.duplicate(true)
 	last_performance_report["cancelled"] = was_cancelled
