@@ -471,8 +471,8 @@ func _validate_final_map_shader() -> bool:
 	var precipitation_shader := FileAccess.get_file_as_string(
 		"res://addons/planet_generator/runtime/shaders/compute/atmosphere_climat/precipitation.glsl"
 	)
-	var orchestrator_script := FileAccess.get_file_as_string(
-		"res://addons/planet_generator/runtime/gpu/orchestrator.gd"
+	var final_map_phase_script := FileAccess.get_file_as_string(
+		"res://addons/planet_generator/runtime/gpu/phases/final_map_phase.gd"
 	)
 	return (
 		shader.contains("calculateTopoShading")
@@ -483,7 +483,7 @@ func _validate_final_map_shader() -> bool:
 		and shader.contains("mix(fallback_humidity, filtered_humidity, 0.94)")
 		and shader.contains("landColorDither")
 		and precipitation_shader.contains("local_detail * 0.012")
-		and orchestrator_script.contains(
+		and final_map_phase_script.contains(
 			"lerpf(river_threshold, major_river_threshold, 0.35)"
 		)
 		and shader.contains("freshwaterSourceColor")
