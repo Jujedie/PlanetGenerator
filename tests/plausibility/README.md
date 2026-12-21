@@ -30,10 +30,10 @@ Le lot qui corrige un défaut retire donc lui-même son entrée.
 
 | Scène | Contrôles | Défauts de l'audit |
 |---|---|---|
-| `ocean_ratio` | océan obtenu à ±1 point du demandé pour 10, 30, 55, 71 et 90 % | A1 |
+| `ocean_ratio` | océan obtenu à ±1 point du demandé de 0 à 100 % ; fonds marins conservés (médiane <= -3000 m, moins de 10 % de l'océan à moins de 200 m) | A1, R2 |
 | `polar_ocean` | au plus 1 % des cellules sous le niveau de la mer classées terre | A3 |
 | `temperature_latitude` | décroissance équateur → pôles en latitude réelle, moyenne globale = `avg_temperature` ± 2 °C, profil zonal terrestre | A2, R3 |
-| `hypsometry` | terres au-dessus de 3000 m sur Mountain World, profondeur médiane de l'océan terrestre | R2 |
+| `hypsometry` | terres au-dessus de 3000 m sur Mountain World ; planète terrestre : 1 à 5 % des terres au-dessus de 3000 m, océan médian entre -4500 et -3500 m, moins de 10 % de l'océan à moins de 200 m ; chaîne continue de plus de 1000 km à 1000 km de rayon | R2 |
 | `cell_geometry` | `planet_geometry.glslinc` identique à `PGPlanetGridContract`, aire de chaque cellule = 1 km² à 0,1 %, relief isotrope à 10° et 60° de latitude, couture 0°/360° invisible | A2 |
 | `parameter_sensitivity` | déterminisme sur deux exécutions ; chaque curseur du schéma modifie au moins une couche exportée | A4, Q5 |
 

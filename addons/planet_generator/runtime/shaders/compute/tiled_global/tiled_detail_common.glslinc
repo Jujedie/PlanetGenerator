@@ -1,0 +1,116 @@
+// ============================================================================
+// DÉTAIL 1 KM² DES GRANDES PLANÈTES - fonctions communes
+// ============================================================================
+// Les planètes trop grandes pour une passe GPU unique sont simulées par le
+// pipeline monolithique sur une grille grossière (facteur k : une cellule
+// macro couvre k x k cellules de 1 km²), puis chaque tuile 1 km² est dérivée
+// de cette simulation par les shaders tiled_detail_*.glsl.
+//
+// Toutes les grandeurs sont exprimées en km ou en cellules fines (1 km²). Une
+// cellule fine (x, y) appartient à la cellule macro (x / k, y / k) ; le
+// centre de la cellule fine est en (x + 0.5) / k - 0.5 en coordonnées de
+// centres macro. Les deux grilles sont cylindriques équivalentes de même
+// rapport 2:1, la correspondance est donc exacte.
+//
+// Le résultat d'une cellule ne dépend que de ses coordonnées absolues, de la
+// graine et des textures macro : il est indépendant du découpage en tuiles.
+// ============================================================================
+
+#ifndef PG_TILED_DETAIL_COMMON
+#define PG_TILED_DETAIL_COMMON
+
+// Prérequis : inclure planet_geometry.glslinc avant ce fichier (Godot ne
+// résout pas les #include imbriqués).
+
+// Ordre D8 du solveur hydrologique (hydrology_solver.gd NEIGHBOR_DX/DY).
+const int PG_D8_DX[8] = int[8](-1, 0, 1, -1, 1, -1, 0, 1);
+const int PG_D8_DY[8] = int[8](-1, -1, -1, 0, 0, 1, 1, 1);
+const uint PG_NO_FLOW = 255u;
+
+uint pg_hash_u32(uint x) {
+    x ^= x >> 16u; x *= 0x7feb352du;
+    x ^= x >> 15u; x *= 0x846ca68bu;
+    x ^= x >> 16u;
+    return x;
+}
+
+uint pg_hash3(ivec3 c, uint seed) {
+    uint h = pg_hash_u32(uint(c.x) * 0x8da6b343u ^ seed);
+    h = pg_hash_u32(h ^ uint(c.y) * 0xd8163841u);
+    return pg_hash_u32(h ^ uint(c.z) * 0xcb1ab31fu);
+}
+
+vec3 pg_gradient(ivec3 c, uint seed) {
+    uint h = pg_hash3(c, seed);
+    // Direction quasi uniforme sur la sphère (12 bits par composante).
+    vec3 g = vec3(float(h & 4095u), float((h >> 12u) & 4095u), float((h >> 24u) & 255u) * 16.0);
+    return normalize(g / vec3(2047.5, 2047.5, 2047.5) - 1.0 + vec3(1e-4));
+}
+
+// Bruit de gradient 3D (Perlin), valeur dans [-1, 1] environ.
+float pg_gradient_noise(vec3 p, uint seed) {
+    vec3 i = floor(p);
+    vec3 f = p - i;
+    vec3 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+    ivec3 c = ivec3(i);
+    float n000 = dot(pg_gradient(c + ivec3(0, 0, 0), seed), f - vec3(0, 0, 0));
+    float n100 = dot(pg_gradient(c + ivec3(1, 0, 0), seed), f - vec3(1, 0, 0));
+    float n010 = dot(pg_gradient(c + ivec3(0, 1, 0), seed), f - vec3(0, 1, 0));
+    float n110 = dot(pg_gradient(c + ivec3(1, 1, 0), seed), f - vec3(1, 1, 0));
+    float n001 = dot(pg_gradient(c + ivec3(0, 0, 1), seed), f - vec3(0, 0, 1));
+    float n101 = dot(pg_gradient(c + ivec3(1, 0, 1), seed), f - vec3(1, 0, 1));
+    float n011 = dot(pg_gradient(c + ivec3(0, 1, 1), seed), f - vec3(0, 1, 1));
+    float n111 = dot(pg_gradient(c + ivec3(1, 1, 1), seed), f - vec3(1, 1, 1));
+    return 1.6 * mix(
+        mix(mix(n000, n100, u.x), mix(n010, n110, u.x), u.y),
+        mix(mix(n001, n101, u.x), mix(n011, n111, u.x), u.y),
+        u.z
+    );
+}
+
+// Position continue de la cellule fine en unités de centres macro.
+vec2 pg_macro_position(ivec2 fine_cell, uint factor) {
+    return (vec2(fine_cell) + 0.5) / float(factor) - 0.5;
+}
+
+ivec2 pg_macro_wrap(ivec2 c, uint macro_w, uint macro_h) {
+    int w = int(macro_w);
+    return ivec2(((c.x % w) + w) % w, clamp(c.y, 0, int(macro_h) - 1));
+}
+
+// Poids Catmull-Rom (interpolation exacte aux centres, C1).
+vec4 pg_catmull_rom_weights(float t) {
+    float t2 = t * t;
+    float t3 = t2 * t;
+    return vec4(
+        -0.5 * t3 + t2 - 0.5 * t,
+        1.5 * t3 - 2.5 * t2 + 1.0,
+        -1.5 * t3 + 2.0 * t2 + 0.5 * t,
+        0.5 * t3 - 0.5 * t2
+    );
+}
+
+// Point du bruit de détail sur une sphère en km (fréquences en 1/km).
+vec3 pg_fine_sphere_point_km(ivec2 fine_cell, uint fine_w, uint fine_h, float radius_km) {
+    return pg_cell_sphere_point(fine_cell, fine_w, fine_h, radius_km);
+}
+
+// Bruit fractal de détail : longueurs d'onde de 2k km jusqu'à ~1 km, amplitude
+// relative (longueur d'onde / 2k)^hurst. Valeur de moyenne nulle, écart type
+// de l'ordre de 0.3 pour l'octave la plus grande.
+float pg_detail_fbm(vec3 p_km, uint factor, uint seed, float hurst) {
+    float wavelength = 2.0 * float(factor);
+    float top = wavelength;
+    float total = 0.0;
+    for (int octave = 0; octave < 8; octave++) {
+        if (wavelength < 1.0) {
+            break;
+        }
+        float amplitude = pow(wavelength / top, hurst);
+        total += amplitude * pg_gradient_noise(p_km / wavelength, seed + uint(octave) * 0x9e3779b9u);
+        wavelength *= 0.5;
+    }
+    return total;
+}
+
+#endif

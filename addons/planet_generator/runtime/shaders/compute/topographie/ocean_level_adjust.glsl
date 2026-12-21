@@ -9,8 +9,14 @@
 //   en déduit sur le CPU l'altitude t telle que la part demandée des cellules
 //   soit strictement sous t. La grille est équivalente : une part de cellules
 //   est une part de surface.
-// - mode 1 : décale toutes les altitudes de `shift` (= sea_level - t) et
-//   recalcule la colonne d'eau (A). Le relief est conservé à l'identique.
+// - mode 1 : remappe les altitudes par une fonction strictement croissante f
+//   telle que f(t) = sea_level (lot L9). Les cellules au-dessus de t sont
+//   décalées de `shift` (= sea_level - t) ; sous t, le décalage s'atténue
+//   jusqu'à zéro sur `blend_depth` mètres, si bien que la bathymétrie
+//   profonde est conservée (le décalage uniforme de L1 remontait tous les
+//   fonds marins). La fonction étant croissante, la part de cellules sous
+//   le niveau de la mer reste exactement celle demandée. blend_depth >= 3 |shift|
+//   garantit une pente >= 0,5. La colonne d'eau (A) est recalculée.
 // ============================================================================
 
 layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
@@ -30,6 +36,10 @@ layout(push_constant, std430) uniform Params {
     float hist_max;
     float shift;
     float sea_level;
+    float threshold;
+    float blend_depth;
+    float _pad0;
+    float _pad1;
 } params;
 
 void main() {
@@ -47,7 +57,11 @@ void main() {
         return;
     }
 
-    geo.r += params.shift;
+    float w = 1.0;
+    if (geo.r < params.threshold) {
+        w = smoothstep(params.threshold - params.blend_depth, params.threshold, geo.r);
+    }
+    geo.r += params.shift * w;
     geo.a = max(0.0, params.sea_level - geo.r);
     imageStore(geo_texture, pixel, geo);
 }
