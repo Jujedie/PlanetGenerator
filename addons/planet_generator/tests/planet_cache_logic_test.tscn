@@ -1,0 +1,6 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://addons/planet_generator/tests/planet_cache_logic_test.gd" id="1_l18logic"]
+
+[node name="PlanetCacheLogicTest" type="Node"]
+script = ExtResource("1_l18logic")
