@@ -24,6 +24,9 @@ const OUTPUT_EXACT_DIRECTORY := "exact_directory"
 @export var export_runtime_query_data: bool = true
 @export var cartography_grid_alpha: int = 166
 @export var experimental_tiled_generation: bool = false
+## Vrai : simule toutes les phases même si les cartes demandées n'en lisent que
+## quelques-unes (par défaut, seules les phases utiles sont exécutées).
+@export var simulate_all_phases: bool = false
 
 
 static func from_template(value: PlanetGenerationTemplate) -> PlanetGenerationSpec:
@@ -94,6 +97,7 @@ func compile() -> Dictionary:
 	params["export_cartographic_map"] = export_cartographic_map and runtime_profile != PROFILE_SERVER
 	params["export_grid_overlay"] = export_grid_overlay and runtime_profile != PROFILE_SERVER
 	params["export_runtime_query_data"] = export_runtime_query_data
+	params["simulate_all_phases"] = simulate_all_phases
 	params["cartography_palette_path"] = PGCartographicPalette.DEFAULT_PATH
 	params["cartography_view"] = PGCartographicRenderer.VIEW_PLANET
 	params["cartography_grid_alpha"] = clampi(cartography_grid_alpha, 0, 255)
@@ -135,7 +139,23 @@ func duplicate_spec() -> PlanetGenerationSpec:
 	result.export_runtime_query_data = export_runtime_query_data
 	result.cartography_grid_alpha = cartography_grid_alpha
 	result.experimental_tiled_generation = experimental_tiled_generation
+	result.simulate_all_phases = simulate_all_phases
 	return result
+
+
+## Ne demande que ces cartes (clés d'export, ex. `["biome_colored"]`) : la
+## planète est toujours simulée en entier mais seulement jusqu'aux phases dont
+## ces cartes dépendent, et rien d'autre n'est lu ni écrit. Désactive pour cela
+## les couches de requête runtime, les contrôles d'intégrité, la carte
+## cartographique et la grille, sauf si leur clé est listée. Renvoie `self`.
+func only_maps(keys: Array[String]) -> PlanetGenerationSpec:
+	export_preset = "custom"
+	export_enabled_keys = keys.duplicate()
+	export_runtime_query_data = false
+	run_integrity_checks = false
+	export_cartographic_map = keys.has("cartographic")
+	export_grid_overlay = keys.has("grid_overlay")
+	return self
 
 
 func _resolved_export_preset() -> String:

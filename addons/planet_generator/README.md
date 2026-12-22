@@ -1,6 +1,6 @@
 # Planet Generator — Godot Addon
 
-**Version:** `4.0.1` · **API:** `2` · **Godot:** `4.7+`
+**Version:** `4.1.0` · **API:** `2` · **Godot:** `4.7+`
 
 GPU procedural planet-generation addon for use inside other Godot projects.
 

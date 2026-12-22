@@ -10,6 +10,11 @@ This is the complete integration manual for the Godot addon edition of Planet Ge
 The addon runs the generation core directly inside the consuming Godot project. It does not require the standalone Planet Generator UI.
 
 
+## 0.0. What changed in 4.1.0
+
+- **Generate only the maps you need.** `PlanetGenerationSpec.only_maps(["biome_colored"])` still simulates the whole planet, but stops at the last phase the requested maps depend on (a biome map skips the administrative regions, resources and the final map). Maps that are requested come out byte for byte identical to a full generation. See section 12.
+- New spec property `simulate_all_phases` (default `false`) to run every phase anyway.
+
 ## 0.1. What changed in 4.0.0
 
 Version 4.0.0 is the first release where the standalone application and the add-on share one code base and one version number (the `-addon.N` suffix is gone). The public API stays at version 2 and is only extended. Full list: [`CHANGELOG_ADDON.md`](CHANGELOG_ADDON.md) and the repository's `CHANGELOG.md`.
@@ -400,6 +405,7 @@ var spec := PlanetGenerationSpec.from_template(template)
 | `export_grid_overlay` | `true` | Request grid overlay where profile permits. |
 | `export_runtime_query_data` | `true` | Persist exact typed-query data. |
 | `cartography_grid_alpha` | `166` | Grid opacity (`0..255`). |
+| `simulate_all_phases` | `false` | Run every simulation phase even when the requested maps need only some of them (section 12). |
 | `experimental_tiled_generation` | `false` | Forces the tiled pipeline for a planet that would fit the monolithic one (comparisons, tests). Beyond about 1630 km of radius, the tiled pipeline is used automatically. |
 
 Compile without generating:
@@ -495,6 +501,32 @@ spec.export_enabled_keys = [
 ```
 
 Use string keys from the public API. Do not depend on internal `PGExportCatalog` constants.
+
+### Generate a single map
+
+```gdscript
+var spec := PlanetGenerationSpec.from_template(template)
+spec.only_maps(["biome_colored"])
+var job := PlanetGeneratorService.generate_planet(spec)
+```
+
+`only_maps()` selects the `custom` preset with these keys and turns off what would force a full simulation or extra work: the runtime query data, the integrity checks, the cartographic map and the grid overlay (unless their key is listed). The whole planet is still simulated, but only up to the phases the maps depend on; the others are skipped.
+
+| Requested keys | Phases that still run | Phases skipped |
+| --- | --- | --- |
+| `plaques_map` | `base_elevation` | all others |
+| `topographie_map`, `heightmap_16` | relief (`base_elevation`, `crust_age`, `cratering`, `erosion`) | climate and everything after |
+| `temperature_colored`, `precipitation_colored`, `clouds` | relief, `final_climate` | water and everything after |
+| `eaux_map`, `river_map`, `river_type_map` | …, `water` | ice, biomes, regions, resources, final map |
+| `ice_caps` | …, `water`, `ice_caps` | biomes, regions, resources, final map |
+| `biome_colored`, `cartographic` | …, `water`, `biomes` | ice, regions, resources, final map |
+| `region_colored`, `Pays`, `Bassins`… | …, `water`, `land_regions`, `ocean_regions` | ice, biomes, resources, final map |
+| `fer_map`, `petrole_map`… | …, `water`, `resources` | ice, biomes, regions, final map |
+| `final_map` | …, `water`, `ice_caps`, `biomes`, `final_map` | regions, resources |
+
+When several maps are requested, the union of their phases runs. The phases that ran and the ones that were skipped are in `result.performance_report["simulation_phases"]` (`executed` and `skipped`).
+
+The simulation stays complete when `export_runtime_query_data` is `true` (its default: the typed cell queries read height, climate, biomes, water, regions and resources together), when `simulate_all_phases` is `true`, for gas giants, and in the tiled pipeline. With `run_integrity_checks` left on, the checks on layers that were not simulated are reported as `SKIP`.
 
 ---
 

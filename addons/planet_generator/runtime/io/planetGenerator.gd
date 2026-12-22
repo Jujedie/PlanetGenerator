@@ -272,7 +272,11 @@ func _run_monolithic_generation_worker(request_id: int) -> void:
 	orchestrator.phase_started.connect(_on_monolithic_phase_started)
 
 	PGLog.info("Génération GPU de « %s » (%s) sur le worker" % [nom, generation_params["resolution"]], LOG_TAG)
-	orchestrator.run_simulation()
+	# Ne simule que les phases dont les cartes demandées dépendent (toutes si
+	# une sortie lit toutes les couches, voir PGSimulationPlan).
+	var simulation_phases := PGSimulationPlan.phases_for(generation_params)
+	generation_params["simulated_phases"] = simulation_phases.duplicate()
+	orchestrator.run_simulation(simulation_phases)
 
 	var cancel_state := _worker_cancel_probe()
 	if orchestrator.was_cancelled or bool(cancel_state.get("cancelled", false)):
@@ -294,7 +298,8 @@ func _run_monolithic_generation_worker(request_id: int) -> void:
 
 	# Export is part of generation from the user's perspective and used to block
 	# the UI for several additional seconds in getMaps(). Keep it on the worker.
-	call_deferred("_emit_monolithic_progress", "export", 13, 14)
+	var simulated_phase_count := maxi(orchestrator.executed_phases.size(), 1)
+	call_deferred("_emit_monolithic_progress", "export", simulated_phase_count + 1, simulated_phase_count + 2)
 	_prepare_output_directory()
 	var exported_files := orchestrator.export_all_maps(cheminSauvegarde)
 	cancel_state = _worker_cancel_probe()

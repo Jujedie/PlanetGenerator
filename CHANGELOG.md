@@ -2,6 +2,12 @@
 
 All notable changes to Planet Generator (standalone application and Godot add-on, which share one code base under `addons/planet_generator/`). The add-on keeps a more detailed, lot-by-lot history in [`addons/planet_generator/docs/CHANGELOG_ADDON.md`](addons/planet_generator/docs/CHANGELOG_ADDON.md).
 
+## 4.1.0 — Generate a single map on demand
+
+- **Only simulate what the requested maps need.** A planet is still simulated whole, but the simulation now stops at the last phase the requested maps depend on: a biome map skips the administrative regions, the resources and the final map. Requested maps are byte-identical to a full generation. Example (Earth-like, 150 km, software GPU, no native library): full generation 14.1 s, biome map 5.7 s, plate map 0.2 s. The gain grows with the planet: the ocean regions alone took 22 s of 50 s at 2048×1024.
+- **Add-on:** `PlanetGenerationSpec.only_maps(["biome_colored"])` and the `simulate_all_phases` property; the phases that ran or were skipped are reported in `performance_report["simulation_phases"]`. The simulation stays complete when the runtime query data is requested (default), for gas giants and in the tiled pipeline.
+- Generated planets are unchanged (`PGPlanetDescriptor.OUTPUT_REVISION` stays 2).
+
 ## 4.0.1 — Shallow-water rendering fix
 
 - **No more light patches in shallow water.** On the final map, the turquoise flat that covered the continental shelf and ended in a hard edge is gone: the sea colour now follows a smoothed depth, with softer, greyer coastal tints. On `topographie_map`, the lightest bathymetric tiers were tightened so they no longer stand out as flat patches (the viewer still decodes altitude from the exact pixel).
