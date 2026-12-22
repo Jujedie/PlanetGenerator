@@ -116,7 +116,10 @@ func _run() -> void:
 		_check(entry_a2.layers.has("temperature"), "extra layer temperature is loaded")
 	var other_b := entry_b.layer_hash("color")
 	cache.clear_planets()
-	var b_again := await _wait(cache.request_planet(b, ["color"], 0.0)) as PGPlanetCacheEntry
+	# Couches par défaut : une génération limitée à `color` saute les phases
+	# régions/ressources (PGSimulationPlan), dont les pipelines ne seraient alors
+	# pas en cache quand l'étape 4 mesure la mémoire du périphérique.
+	var b_again := await _wait(cache.request_planet(b, PGPlanetCacheEntry.DEFAULT_LAYERS, 0.0)) as PGPlanetCacheEntry
 	_check(b_again != null and b_again.layer_hash("color") == other_b, "another planet is also identical after eviction")
 
 	# 4. Annulation d'une génération en cours : ressources GPU libérées.

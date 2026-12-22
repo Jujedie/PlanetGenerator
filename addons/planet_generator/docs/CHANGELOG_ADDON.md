@@ -1,5 +1,14 @@
 # Planet Generator Addon — Changelog
 
+## 4.1.0
+
+Génération d'une seule carte à la demande. La planète est toujours simulée en entier, mais seulement jusqu'aux phases dont les cartes demandées dépendent : `PGSimulationPlan.phases_for(params)` déduit les phases de l'étape d'export (`PGPlanetExporter.stage_plan_for()`), `PGGPUOrchestrator.run_simulation(only_phases)` saute les autres. Une carte demandée seule est identique octet pour octet à celle d'une génération complète (`tests/simulation_plan_gpu_test`, Earth-like et Mars-like). La simulation reste complète si `export_runtime_query_data` est vrai (défaut), si `simulate_all_phases` est vrai, pour les géantes gazeuses et en génération tuilée.
+
+- API : `PlanetGenerationSpec.only_maps(keys)` (preset `custom` + désactivation des couches runtime, de l'intégrité, de la carte cartographique et de la grille) et propriété `simulate_all_phases`. Les phases exécutées et sautées sont dans `performance_report["simulation_phases"]`.
+- `PGPlanetIntegrityChecker` : la couverture maritime n'est plus un échec quand les régions océaniques n'ont pas été simulées (`simulated_phases` dans les paramètres).
+- Mesures (Earth-like 150 km, lavapipe 4 cœurs, sans bibliothèque native) : complète 14,1 s ; plaques 0,2 s ; relief 5,6 s ; climat 5,5 s ; biomes 5,7 s ; carte finale 6,9 s ; administration 7,6 s.
+- Sorties inchangées : `PGPlanetDescriptor.OUTPUT_REVISION` reste 2.
+
 ## 4.0.1
 
 Correctif de rendu des eaux peu profondes. `PGPlanetDescriptor.OUTPUT_REVISION` passe à 2 : le début du talus sous le plateau continental est plus doux (`base_elevation.glsl`, exposant 0,8 → 1,25 ; part de l'océan à moins de 200 m inchangée). `final_map.glsl` : teinte de la mer calculée sur une profondeur lissée (`smoothedSeaDepth`), turquoise limité au liseré côtier, rampes de profondeur qui se recouvrent. `COULEURS_ELEVATIONS` : paliers bathymétriques de −1 à −800 m resserrés. Résumé : [`../../../CHANGELOG.md`](../../../CHANGELOG.md).

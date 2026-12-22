@@ -61,7 +61,7 @@ static func run(gpu: PGGPUContext, generation_params: Dictionary,
 	var t := Time.get_ticks_usec()
 	_check_raw_sizes(checks, water, land_ids, sea_ids, flow_direction, river_flux, pixel_count)
 	_check_land_water_coverage(checks, metrics, water, land_ids, sea_ids, width, height,
-		planet_type, rows)
+		planet_type, rows, _phase_simulated(generation_params, "ocean_regions"))
 	t = _lap(timings, "coverage", t)
 	_check_department_topology(checks, metrics, "land", land_ids, water, width, height,
 		float(generation_params.get("nb_cases_regions", 50.0)), false, rows)
@@ -201,6 +201,13 @@ static func _check_raw_sizes(checks: Array[Dictionary], water: PackedByteArray,
 	_check_optional_size(checks, "layer.river_flux", flux, pixel_count * 4, "R32F")
 
 
+## Faux seulement quand la simulation a été limitée aux phases utiles aux cartes
+## demandées (PGSimulationPlan) et que `phase` n'en fait pas partie.
+static func _phase_simulated(generation_params: Dictionary, phase: String) -> bool:
+	var simulated: Variant = generation_params.get("simulated_phases", [])
+	return not (simulated is Array) or (simulated as Array).is_empty() or (simulated as Array).has(phase)
+
+
 static func _check_optional_size(checks: Array[Dictionary], check_id: String,
 		data: PackedByteArray, expected: int, format_name: String) -> void:
 	if data.is_empty():
@@ -218,7 +225,7 @@ static func _check_optional_size(checks: Array[Dictionary], check_id: String,
 static func _check_land_water_coverage(checks: Array[Dictionary], metrics: Dictionary,
 		water: PackedByteArray, land_ids: PackedByteArray, sea_ids: PackedByteArray,
 		width: int, height: int, planet_type: int,
-		rows: PackedInt32Array = PackedInt32Array()) -> void:
+		rows: PackedInt32Array = PackedInt32Array(), sea_simulated: bool = true) -> void:
 	var pixels := width * height
 	if water.size() != pixels:
 		_add(checks, "surface.coverage", "SKIP", "water_mask unavailable; coverage cannot be verified.")
@@ -273,6 +280,8 @@ static func _check_land_water_coverage(checks: Array[Dictionary], metrics: Dicti
 	# water must receive a maritime department.
 	if planet_type in [3, 5] or water_pixels == 0:
 		_add(checks, "administration.sea_coverage", "SKIP", "This planet has no maritime administrative domain.")
+	elif not sea_simulated:
+		_add(checks, "administration.sea_coverage", "SKIP", "Maritime regions were not simulated for the requested outputs.")
 	elif has_sea_ids:
 		var sea_ok := sea_missing == 0 and sea_on_land == 0
 		_add(checks, "administration.sea_coverage", "PASS" if sea_ok else "FAIL",

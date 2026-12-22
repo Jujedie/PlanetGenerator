@@ -583,6 +583,21 @@ func _output_requested(output_dir: String, key: String, filename: String) -> boo
 	return PGExportCatalog.should_keep(key, params, output_dir.path_join(filename))
 
 
+## Étapes d'export retenues pour `generation_params` : même décision que celle
+## prise à l'export, utilisée avant la simulation par PGSimulationPlan pour ne
+## simuler que ce que ces étapes liront.
+func stage_plan_for(generation_params: Dictionary, output_dir: String = "") -> Dictionary:
+	params = generation_params
+	return _build_export_stage_plan(output_dir)
+
+
+## Vrai si la sortie `key` (fichier `filename`) survit au preset d'export.
+func is_output_requested(generation_params: Dictionary, key: String,
+		filename: String, output_dir: String = "") -> bool:
+	params = generation_params
+	return _output_requested(output_dir, key, filename)
+
+
 func _any_output_requested(output_dir: String, outputs: Array) -> bool:
 	for output in outputs:
 		if _output_requested(output_dir, str(output[0]), str(output[1])):

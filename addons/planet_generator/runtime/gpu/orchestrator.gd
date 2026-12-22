@@ -29,6 +29,11 @@ var _cancel_reason: String = ""
 var cancellation_probe: Callable = Callable()
 var _phase_counter: int = 0
 var _phase_total: int = 0
+## Phases réellement exécutées par la dernière simulation (vide avant le premier
+## appel) et phases sautées car aucune sortie demandée ne les lit.
+var executed_phases: Array[String] = []
+var skipped_phases: Array[String] = []
+var _planned_phases: Array[String] = []
 
 # The exact hydrology solver already materializes the authoritative R8 water
 # mask on the CPU before uploading it. Land and maritime administration run
@@ -381,7 +386,12 @@ func _init_uniform_sets():
 ## 5. Génération des régions politiques/Voronoi.
 ##
 ## Émet des signaux de progression pour mettre à jour l'UI.
-func run_simulation() -> void:
+##
+## @param only_phases: noms des phases à exécuter (voir [PGSimulationPlan]) ; les
+## autres sont sautées. Vide = toutes les phases, comme avant. Une phase
+## retenue n'est jamais modifiée : elle produit les mêmes octets qu'en
+## génération complète, à condition que ses prérequis soient dans la liste.
+func run_simulation(only_phases: Array[String] = []) -> void:
 	"""
 	Exécute la simulation complète en respectant la résolution de l'instance.
 	"""
@@ -404,7 +414,16 @@ func run_simulation() -> void:
 	was_cancelled = false
 	_cancel_reason = ""
 	_phase_counter = 0
-	_phase_total = 1 if int(generation_params.get("planet_type", 0)) == PGPlanetData.TYPE_GAZEUZE else 12
+	_planned_phases = only_phases.duplicate()
+	executed_phases.clear()
+	skipped_phases.clear()
+	var is_gas_giant := int(generation_params.get("planet_type", 0)) == PGPlanetData.TYPE_GAZEUZE
+	if is_gas_giant:
+		_phase_total = 1
+	elif _planned_phases.is_empty():
+		_phase_total = PGSimulationPlan.PHASE_ORDER.size()
+	else:
+		_phase_total = _planned_phases.size()
 	var simulation_started_usec = Time.get_ticks_usec()
 	
 	print("  Résolution de la simulation : ", w, "x", h)
@@ -434,15 +453,15 @@ func run_simulation() -> void:
 		return
 
 	# === ÉTAPE 0 : GÉNÉRATION TOPOGRAPHIQUE DE BASE ===
-	if not _run_timed_phase("base_elevation", run_base_elevation_phase.bind(generation_params, w, h)):
+	if _phase_planned("base_elevation") and not _run_timed_phase("base_elevation", run_base_elevation_phase.bind(generation_params, w, h)):
 		return
 	
 	# === ÉTAPE 0.5 : ÂGE DE CROÛTE OCÉANIQUE (JFA) ===
-	if not _run_timed_phase("crust_age", run_crust_age_phase.bind(generation_params, w, h)):
+	if _phase_planned("crust_age") and not _run_timed_phase("crust_age", run_crust_age_phase.bind(generation_params, w, h)):
 		return
 	
 	# === ÉTAPE 0.6 : CRATÈRES D'IMPACT (planètes sans atmosphère) ===
-	if not _run_timed_phase("cratering", run_cratering_phase.bind(generation_params, w, h)):
+	if _phase_planned("cratering") and not _run_timed_phase("cratering", run_cratering_phase.bind(generation_params, w, h)):
 		return
 	# geo_temp et flux_temp ne servaient qu'à l'ancienne boucle d'érosion
 	# hydraulique, retirée car elle ne modifiait aucune carte exportée.
@@ -452,34 +471,34 @@ func run_simulation() -> void:
 	
 	# === ÉTAPE 0.8 : ÉROSION FLUVIALE (FastScape, lot L11) ===
 	# Avant le climat, pour que température, lacs et biomes voient les vallées.
-	if not _run_timed_phase("erosion", run_erosion_phase.bind(generation_params, w, h)):
+	if _phase_planned("erosion") and not _run_timed_phase("erosion", run_erosion_phase.bind(generation_params, w, h)):
 		return
 
 	# === ÉTAPE 3 : ATMOSPHÈRE & CLIMAT ===
 	# IMPORTANT: Doit être exécuté AVANT la classification des eaux
 	# car les rivières dépendent des précipitations (climate texture canal G)
-	if not _run_timed_phase("final_climate", run_atmosphere_phase.bind(generation_params, w, h)):
+	if _phase_planned("final_climate") and not _run_timed_phase("final_climate", run_atmosphere_phase.bind(generation_params, w, h)):
 		return
 	
 	# === ÉTAPE 2.5 : CLASSIFICATION DES EAUX & RIVIÈRES ===
-	if not _run_timed_phase("water", run_water_phase.bind(generation_params, w, h)):
+	if _phase_planned("water") and not _run_timed_phase("water", run_water_phase.bind(generation_params, w, h)):
 		return
 	# Legacy JFA/source textures are no longer allocated by the exact hydrology
 	# path, so there is nothing temporary to retire here.
 	
 	# === ÉTAPE 3.5 : BANQUISE (après eau pour vérifier water_colored) ===
-	if not _run_timed_phase("ice_caps", run_ice_caps_phase.bind(generation_params, w, h)):
+	if _phase_planned("ice_caps") and not _run_timed_phase("ice_caps", run_ice_caps_phase.bind(generation_params, w, h)):
 		return
 	
 	# === ÉTAPE 4.1 : BIOMES ===
-	if not _run_timed_phase("biomes", run_biome_phase.bind(generation_params, w, h)):
+	if _phase_planned("biomes") and not _run_timed_phase("biomes", run_biome_phase.bind(generation_params, w, h)):
 		return
 	_retire_large_monolithic_textures(
 		["biome_id_temp", "biome_colored_temp"], "after_biomes"
 	)
 	
 	# === ÉTAPE 4 : RÉGIONS ADMINISTRATIVES ===
-	if not _run_timed_phase("land_regions", run_region_phase.bind(generation_params, w, h)):
+	if _phase_planned("land_regions") and not _run_timed_phase("land_regions", run_region_phase.bind(generation_params, w, h)):
 		return
 	_retire_large_monolithic_textures(
 		["region_map_temp", "region_cost", "region_cost_temp"],
@@ -487,7 +506,7 @@ func run_simulation() -> void:
 	)
 	
 	# === ÉTAPE 4.5 : RÉGIONS OCÉANIQUES ===
-	if not _run_timed_phase("ocean_regions", run_ocean_region_phase.bind(generation_params, w, h)):
+	if _phase_planned("ocean_regions") and not _run_timed_phase("ocean_regions", run_ocean_region_phase.bind(generation_params, w, h)):
 		return
 	_retire_large_monolithic_textures(
 		[
@@ -500,11 +519,11 @@ func run_simulation() -> void:
 	)
 	
 	# === ÉTAPE 5 : RESSOURCES & PÉTROLE ===
-	if not _run_timed_phase("resources", run_resources_phase.bind(generation_params, w, h)):
+	if _phase_planned("resources") and not _run_timed_phase("resources", run_resources_phase.bind(generation_params, w, h)):
 		return
 	
 	# === ÉTAPE 6 : FINAL MAP (COMBINAISON) ===
-	if not _run_timed_phase("final_map", run_final_map_phase.bind(generation_params, w, h)):
+	if _phase_planned("final_map") and not _run_timed_phase("final_map", run_final_map_phase.bind(generation_params, w, h)):
 		return
 	# All previous dispatches are ordered on one controlled local-device queue.
 	# This is the final simulation dependency before CPU export.
@@ -541,6 +560,16 @@ func _retire_large_monolithic_textures(texture_names: Array[String], reason: Str
 			": ",
 			"%.1f MiB" % (float(retired_bytes) / 1024.0 / 1024.0)
 		)
+
+
+## Vrai si la phase doit s'exécuter (liste vide = toutes) ; mémorise le choix
+## pour le rapport de performance.
+func _phase_planned(phase_name: String) -> bool:
+	if _planned_phases.is_empty() or _planned_phases.has(phase_name):
+		executed_phases.append(phase_name)
+		return true
+	skipped_phases.append(phase_name)
+	return false
 
 
 func _run_timed_phase(phase_name: String, phase_callable: Callable) -> bool:
@@ -617,6 +646,12 @@ func _build_performance_report(started_usec: int, lifecycle_release: Dictionary)
 	last_performance_report["gpu_simulation_wall_ms"] = (
 		float(Time.get_ticks_usec() - started_usec) / 1000.0
 	)
+	# Phases exécutées / sautées (voir PGSimulationPlan) : permet de vérifier
+	# qu'une demande limitée à quelques cartes ne simule que ce qu'elle lit.
+	last_performance_report["simulation_phases"] = {
+		"executed": executed_phases.duplicate(),
+		"skipped": skipped_phases.duplicate(),
+	}
 	# Temps GPU réels par phase (horodatages GPU). Les temps CPU ci-dessous ne
 	# mesurent que l'enfilement des commandes et les calculs CPU des phases.
 	var gpu_timing := gpu.get_gpu_timing_report()
