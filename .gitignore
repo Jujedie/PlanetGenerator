@@ -18,6 +18,4 @@ data/img/temp/
 /addons/planet_generator/bin/
 /native/**/*.os
 /native/**/*.o
-/native/**/*.res
-/native/src/version.gen.rc
 /native/.sconsign*.dblite

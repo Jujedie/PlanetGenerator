@@ -8,7 +8,6 @@
 # La bibliothèque et planet_generator_native.gdextension sont copiées dans
 # addons/planet_generator/bin/. Sans elles, l'add-on reste en GDScript.
 import os
-import re
 
 if "target" not in ARGUMENTS:
     ARGUMENTS["target"] = "template_release"
@@ -34,37 +33,6 @@ out_dir = os.path.join("..", "addons", "planet_generator", "bin")
 platform = env["platform"]
 arch = env["arch"]
 prefix = "" if platform == "windows" else "lib"
-
-if platform == "windows":
-    # Nom et version du produit dans la DLL : exigés pour la signature
-    # (tools/release/signpath/), et les mêmes que ceux de l'exécutable exporté.
-    with open(os.path.join("..", "addons", "planet_generator", "plugin.cfg"), encoding="utf-8") as cfg:
-        version = re.search(r'^version="(\d+\.\d+\.\d+)"', cfg.read(), re.M).group(1)
-
-    def write_version_rc(target, source, env):
-        numbers = version.replace(".", ",") + ",0"
-        with open(str(target[0]), "w", encoding="ascii") as rc:
-            rc.write(
-                "1 VERSIONINFO\nFILEVERSION %s\nPRODUCTVERSION %s\nFILEOS 0x40004\nFILETYPE 0x2\n"
-                'BEGIN\n  BLOCK "StringFileInfo"\n  BEGIN\n    BLOCK "040904B0"\n    BEGIN\n'
-                '      VALUE "CompanyName", "Jujedie"\n'
-                '      VALUE "FileDescription", "Planet Generator native library"\n'
-                '      VALUE "FileVersion", "%s"\n'
-                '      VALUE "ProductName", "Planet Generator"\n'
-                '      VALUE "ProductVersion", "%s"\n'
-                '    END\n  END\n  BLOCK "VarFileInfo"\n  BEGIN\n'
-                '    VALUE "Translation", 0x409, 1200\n  END\nEND\n' % (numbers, numbers, version, version)
-            )
-
-    version_rc = env.Command("src/version.gen.rc", env.Value(version), write_version_rc)
-    if env.get("is_msvc", False):
-        sources = sources + env.RES(version_rc)
-    else:
-        windres = env["CXX"].replace("clang++", "windres").replace("g++", "windres")
-        version_object = env.Command("src/version.gen.o", version_rc, windres + " $SOURCE -O coff -o $TARGET")
-        version_object[0].attributes.shared = True
-        sources = sources + version_object
-
 library_path = os.path.join(out_dir, "%spgnative.%s.%s%s" % (prefix, platform, arch, env["SHLIBSUFFIX"]))
 library = env.SharedLibrary(library_path, source=sources, SHLIBPREFIX="")
 manifest = env.InstallAs(
