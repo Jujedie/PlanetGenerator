@@ -2,7 +2,7 @@
 
 All notable changes to Planet Generator (standalone application and Godot add-on, which share one code base under `addons/planet_generator/`). The add-on keeps a more detailed, lot-by-lot history in [`addons/planet_generator/docs/CHANGELOG_ADDON.md`](addons/planet_generator/docs/CHANGELOG_ADDON.md).
 
-## Unreleased
+## 4.4.0 — Faster generation, same planets
 
 Generated planets are unchanged, byte for byte (`PGPlanetDescriptor.OUTPUT_REVISION` stays 4).
 

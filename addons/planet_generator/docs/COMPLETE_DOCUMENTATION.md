@@ -10,6 +10,13 @@ This is the complete integration manual for the Godot addon edition of Planet Ge
 The addon runs the generation core directly inside the consuming Godot project. It does not require the standalone Planet Generator UI.
 
 
+## 0. What changed in 4.4.0
+
+- **Same planets, generated faster.** Outputs are byte for byte those of 4.3.0 (`PGPlanetDescriptor.OUTPUT_REVISION` stays 4): saved planets stay valid. Only runtime clouds on planets wider than 1024 cells differ, imperceptibly.
+- `PlanetGenerationSpec.runtime_query_layers` lists the typed-query layers to write (empty = all); the phases none of them needs are skipped.
+- The `PlanetGeneratorServiceRuntime` autoload loads the generator on the first call. Methods and signals are unchanged.
+- Update the native library too: an older one still works, without the faster erosion and integrity check.
+
 ## 0.0. What changed in 4.3.0
 
 - **Biome maps changed on purpose** (`PGPlanetDescriptor.OUTPUT_REVISION` = 4): borders now follow valleys, ridges and shores, and neighbouring biomes compete for each cell. Relief, climate, water and regions are identical to 4.2.0. Biome ids, names and the public API are unchanged.

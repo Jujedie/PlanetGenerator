@@ -1,6 +1,6 @@
 # Planet Generator Addon — Changelog
 
-## Non publié
+## 4.4.0
 
 Vitesse et mémoire (lot 6 du plan d'optimisation). Toutes les sorties sont identiques à l'octet, `PGPlanetDescriptor.OUTPUT_REVISION` reste 4.
 
