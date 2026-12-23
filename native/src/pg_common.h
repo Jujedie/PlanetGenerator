@@ -83,7 +83,8 @@ inline void sort_priority_keys(std::vector<int64_t> &keys) {
 	for (size_t i = 1; by_cell && i < count; i++) {
 		by_cell = uint32_t(keys[i - 1]) < uint32_t(keys[i]);
 	}
-	const auto digit = [](int64_t key, int pass) {
+	// Capture explicite : MSVC l'exige, même pour des constantes.
+	const auto digit = [=](int64_t key, int pass) {
 		// Bit de signe inversé : l'ordre non signé devient celui des clés.
 		const uint32_t word = pass < 3 ? uint32_t(key) : uint32_t(uint64_t(key) >> 32) ^ 0x80000000u;
 		return size_t(word >> (pass % 3 * BITS)) & (BUCKETS - 1);
