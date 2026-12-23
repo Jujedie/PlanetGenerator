@@ -22,6 +22,10 @@ const OUTPUT_EXACT_DIRECTORY := "exact_directory"
 @export var export_cartographic_map: bool = true
 @export var export_grid_overlay: bool = true
 @export var export_runtime_query_data: bool = true
+## Couches de requête runtime à écrire (noms de `runtime_data_manifest.json`,
+## ex. `["surface_elevation_m", "water_type"]`). Vide = toutes. Les phases de
+## simulation dont aucune couche ni carte demandée ne dépend sont sautées.
+@export var runtime_query_layers: Array[String] = []
 @export var cartography_grid_alpha: int = 166
 @export var experimental_tiled_generation: bool = false
 ## Vrai : simule toutes les phases même si les cartes demandées n'en lisent que
@@ -97,6 +101,7 @@ func compile() -> Dictionary:
 	params["export_cartographic_map"] = export_cartographic_map and runtime_profile != PROFILE_SERVER
 	params["export_grid_overlay"] = export_grid_overlay and runtime_profile != PROFILE_SERVER
 	params["export_runtime_query_data"] = export_runtime_query_data
+	params["runtime_query_layers"] = runtime_query_layers.duplicate()
 	params["simulate_all_phases"] = simulate_all_phases
 	params["cartography_palette_path"] = PGCartographicPalette.DEFAULT_PATH
 	params["cartography_view"] = PGCartographicRenderer.VIEW_PLANET
@@ -120,6 +125,9 @@ func compile() -> Dictionary:
 	var warnings: Array[String] = []
 	for warning_value in validation.get("warnings", []):
 		warnings.append(str(warning_value))
+	for layer in runtime_query_layers:
+		if not PGSimulationPlan.RUNTIME_LAYER_PHASES.has(layer):
+			warnings.append("Unknown runtime query layer: %s" % layer)
 	if runtime_profile == PROFILE_SERVER and DisplayServer.get_name() == "headless":
 		warnings.append("Headless generation still requires a platform/driver that can create a local RenderingDevice.")
 	return {"ok": true, "params": params, "errors": [], "warnings": warnings}
@@ -137,6 +145,7 @@ func duplicate_spec() -> PlanetGenerationSpec:
 	result.export_cartographic_map = export_cartographic_map
 	result.export_grid_overlay = export_grid_overlay
 	result.export_runtime_query_data = export_runtime_query_data
+	result.runtime_query_layers = runtime_query_layers.duplicate()
 	result.cartography_grid_alpha = cartography_grid_alpha
 	result.experimental_tiled_generation = experimental_tiled_generation
 	result.simulate_all_phases = simulate_all_phases

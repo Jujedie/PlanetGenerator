@@ -271,7 +271,7 @@ private:
 	}
 
 	std::vector<int32_t> flood(std::vector<int64_t> &keys, int64_t pending) {
-		std::sort(keys.begin(), keys.end());
+		sort_priority_keys(keys);
 		size_t cursor = 0;
 		std::vector<int32_t> order;
 		order.reserve(keys.size());

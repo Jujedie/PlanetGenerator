@@ -1,6 +1,6 @@
 // Classe exposée à GDScript : PGNativeAdmin.
 // Chaque méthode est l'équivalent natif d'une fonction de
-// department_normalizer.gd ou hierarchy_builder.gd et renvoie exactement les
+// department_normalizer.gd, hierarchy_builder.gd ou planet_integrity_checker.gd et renvoie exactement les
 // mêmes données. Le GDScript l'appelle via PGNative.admin() quand
 // l'extension est chargée, sinon il exécute son propre code.
 #pragma once
@@ -9,6 +9,7 @@
 #include <godot_cpp/variant/array.hpp>
 #include <godot_cpp/variant/dictionary.hpp>
 #include <godot_cpp/variant/packed_byte_array.hpp>
+#include <godot_cpp/variant/packed_int32_array.hpp>
 
 namespace godot {
 
@@ -36,6 +37,9 @@ public:
 			const PackedByteArray &sea_data, const PackedByteArray &land_data, int64_t w, int64_t h,
 			const Dictionary &sea_merge, const Dictionary &land_merge, const Array &land_hierarchy,
 			const PackedByteArray &water_mask_data);
+
+	Dictionary scan_department_topology(const PackedByteArray &ids, const PackedByteArray &water, int64_t w,
+			int64_t h, bool maritime, const PackedInt32Array &start_rows, int64_t min_cells);
 };
 
 } // namespace godot

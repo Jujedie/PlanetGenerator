@@ -38,6 +38,9 @@ signal cyclone_ended(info: Dictionary)
 
 const COMPOSITE_SHADER := "res://addons/planet_generator/runtime/shaders/compute/final_composite_clouds.glsl"
 const SHADER_DIR := "res://addons/planet_generator/runtime/shaders/compute/clouds_runtime/"
+## Taille maximale des champs de la planète avant leur passage en RGBA32F (16
+## octets par case) : la simulation les ramène de toute façon à `sim_size`.
+const SOURCE_SIZE := Vector2i(1024, 512)
 const _Environment := preload("res://addons/planet_generator/runtime/clouds/cloud_environment.gd")
 const _CycloneModel := preload("res://addons/planet_generator/runtime/clouds/cloud_cyclone_model.gd")
 
@@ -187,25 +190,26 @@ func setup_from_result(result: PlanetGenerationResult, user_options: Dictionary 
 			return false
 	var dims := reader.dimensions
 	var sheets: Array[Dictionary] = []
+	var source_size := SOURCE_SIZE.max(user_options.get("sim_size", DEFAULT_OPTIONS["sim_size"]))
 	var wind_bytes := _read_layer(reader, "wind_ms")
 	if wind_bytes.size() != dims.x * dims.y * 8:
 		return false
 	sheets.append({
-		"image": _expand_to_rgbaf(Image.create_from_data(dims.x, dims.y, false, Image.FORMAT_RGF, wind_bytes)),
+		"image": _expand_to_rgbaf(_reduce(Image.create_from_data(dims.x, dims.y, false, Image.FORMAT_RGF, wind_bytes), source_size)),
 		"passes": [{"target": 0, "map": [0, 1, -1, -1], "scale": [1.0, 1.0, 1.0, 1.0]}],
 	})
-	sheets.append(_scalar_sheet(_float_image(reader, "precipitable_water_mm", dims), 0, 2, 0))
-	sheets.append(_scalar_sheet(_float_image(reader, "vertical_motion_cm_s", dims), 0, 3, 0))
-	sheets.append(_scalar_sheet(_float_image(reader, "temperature_c", dims), 1, 0, 0))
-	sheets.append(_scalar_sheet(_float_image(reader, "seasonal_amplitude_c", dims), 1, 1, 0))
+	sheets.append(_scalar_sheet(_reduce(_float_image(reader, "precipitable_water_mm", dims), source_size), 0, 2, 0))
+	sheets.append(_scalar_sheet(_reduce(_float_image(reader, "vertical_motion_cm_s", dims), source_size), 0, 3, 0))
+	sheets.append(_scalar_sheet(_reduce(_float_image(reader, "temperature_c", dims), source_size), 1, 0, 0))
+	sheets.append(_scalar_sheet(_reduce(_float_image(reader, "seasonal_amplitude_c", dims), source_size), 1, 1, 0))
 	if reader.has_layer("water_type"):
 		var water_bytes := _read_layer(reader, "water_type")
 		if water_bytes.size() == dims.x * dims.y:
-			sheets.append(_scalar_sheet(
-				Image.create_from_data(dims.x, dims.y, false, Image.FORMAT_L8, water_bytes), 1, 2, 1))
+			var water_image := Image.create_from_data(dims.x, dims.y, false, Image.FORMAT_L8, water_bytes)
+			sheets.append(_scalar_sheet(_reduce(water_image, source_size, true), 1, 2, 1))
 	var clouds_image := result.load_layer_image("clouds")
 	if clouds_image != null:
-		var converted := clouds_image.duplicate() as Image
+		var converted := _reduce(clouds_image.duplicate() as Image, source_size)
 		converted.convert(Image.FORMAT_RGBAF)
 		sheets.append({
 			"image": converted,
@@ -721,6 +725,23 @@ static func _scalar_sheet(image: Image, target: int, channel: int, mode: int) ->
 		"image": _expand_to_rgbaf(image),
 		"passes": [{"target": target, "map": map, "scale": [1.0, 1.0, 1.0, 1.0], "mode": mode}],
 	}
+
+
+## Ramène une image plus grande que `target` à cette taille : moyennes 2 × 2
+## successives, puis interpolation. `categorical` garde les valeurs exactes (type
+## d'eau : une moyenne entre terre et eau douce donnerait de la mer).
+static func _reduce(image: Image, target: Vector2i, categorical: bool = false) -> Image:
+	if image.get_width() <= target.x and image.get_height() <= target.y:
+		return image
+	var size := image.get_size().min(target)
+	if categorical:
+		image.resize(size.x, size.y, Image.INTERPOLATE_NEAREST)
+		return image
+	while image.get_width() >= size.x * 2 and image.get_height() >= size.y * 2:
+		image.shrink_x2()
+	if image.get_size() != size:
+		image.resize(size.x, size.y, Image.INTERPOLATE_BILINEAR)
+	return image
 
 
 static func _expand_to_rgbaf(image: Image) -> Image:

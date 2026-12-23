@@ -8,6 +8,7 @@ plus lents écrits en GDScript :
 |---|---|
 | `PGDepartmentNormalizer.normalize()` | `src/department_normalizer.cpp` |
 | `PGDepartmentNormalizer.build_surface_mask()` | `src/department_normalizer.cpp` |
+| `PGPlanetIntegrityChecker._scan_department_topology()` | `src/integrity_checker.cpp` |
 | `PGHierarchyBuilder._scan()` | `src/hierarchy_builder.cpp` |
 | `PGHierarchyBuilder.build_land_from_graph()` (après résolution des paramètres) | `src/hierarchy_builder.cpp` |
 | `PGHierarchyBuilder._build_sea_from_info_and_eligible()` | `src/hierarchy_builder.cpp` |

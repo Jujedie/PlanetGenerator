@@ -203,7 +203,7 @@ Dictionary fluvial_erode(const PackedFloat32Array &heights_array, const PackedFl
 				}
 			}
 		}
-		std::sort(keys.begin(), keys.end());
+		sort_priority_keys(keys);
 		const int64_t key_count = int64_t(keys.size());
 
 		std::copy(levels.begin(), levels.end(), filled.begin());
@@ -283,6 +283,8 @@ Dictionary fluvial_erode(const PackedFloat32Array &heights_array, const PackedFl
 
 		// 4. Incision implicite.
 		if (erodibility > 0.0) {
+			// Les crêtes ne drainent que leur propre case : même puissance pour toutes.
+			const double ridge_power = pg_pow(cell_area, area_exponent);
 			for (int64_t offset = 0; offset < order_count; offset++) {
 				const int64_t cell = order[offset];
 				const int64_t receiver = parent[cell];
@@ -305,7 +307,8 @@ Dictionary fluvial_erode(const PackedFloat32Array &heights_array, const PackedFl
 						distance = std::sqrt(row_dx_m[y] * row_dx_m[y] + north_south * north_south);
 					}
 				}
-				const double factor = erodibility_by_cell[cell] * dt * pg_pow(area[cell], area_exponent) / distance;
+				const double power = area[cell] == cell_area ? ridge_power : pg_pow(area[cell], area_exponent);
+				const double factor = erodibility_by_cell[cell] * dt * power / distance;
 				current[cell] = float((cell_height + factor * receiver_height) / (1.0 + factor));
 			}
 		}

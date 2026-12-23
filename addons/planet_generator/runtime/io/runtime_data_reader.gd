@@ -12,7 +12,9 @@ var manifest_path: String = ""
 var manifest: Dictionary = {}
 var dimensions: Vector2i = Vector2i.ZERO
 
+## Fichiers ouverts et taille de cellule, par nom de couche.
 var _files: Dictionary = {}
+var _file_cell_bytes: Dictionary = {}
 var _mutex: Mutex = Mutex.new()
 
 
@@ -137,6 +139,7 @@ func close() -> void:
 		if file != null:
 			file.close()
 	_files.clear()
+	_file_cell_bytes.clear()
 	_mutex.unlock()
 	manifest.clear()
 	dimensions = Vector2i.ZERO
@@ -171,42 +174,41 @@ func _validate_layers() -> bool:
 
 func _read_cell_bytes(layer_key: String, global_cell: Vector2i,
 		expected_bytes_per_cell: int) -> PackedByteArray:
-	if not is_ready():
-		return PackedByteArray()
-	var layers_value: Variant = manifest.get("layers", {})
-	if not layers_value is Dictionary:
-		return PackedByteArray()
-	var layers := layers_value as Dictionary
-	if not layers.has(layer_key):
-		return PackedByteArray()
-	var entry_value: Variant = layers[layer_key]
-	if not entry_value is Dictionary:
-		return PackedByteArray()
-	var entry := entry_value as Dictionary
-	var bytes_per_cell := int(entry.get("bytes_per_cell", 0))
-	if bytes_per_cell != expected_bytes_per_cell:
-		return PackedByteArray()
-	var relative_path := str(entry.get("path", ""))
-	if relative_path.is_empty():
-		return PackedByteArray()
-	var absolute_path := output_root.path_join(relative_path).simplify_path()
 	var cell := canonical_cell(global_cell)
-	var cell_index: int = cell.y * dimensions.x + cell.x
-	var offset: int = cell_index * bytes_per_cell
-
+	var offset: int = (cell.y * dimensions.x + cell.x) * expected_bytes_per_cell
 	_mutex.lock()
-	var file := _files.get(absolute_path) as FileAccess
+	var file := _files.get(layer_key) as FileAccess
 	if file == null:
-		file = FileAccess.open(absolute_path, FileAccess.READ)
-		if file != null:
-			_files[absolute_path] = file
-	if file == null:
-		_mutex.unlock()
-		return PackedByteArray()
-	if offset < 0 or offset + bytes_per_cell > file.get_length():
+		file = _open_layer(layer_key)
+	if (
+		file == null
+		or int(_file_cell_bytes[layer_key]) != expected_bytes_per_cell
+		or offset + expected_bytes_per_cell > file.get_length()
+	):
 		_mutex.unlock()
 		return PackedByteArray()
 	file.seek(offset)
-	var bytes := file.get_buffer(bytes_per_cell)
+	var bytes := file.get_buffer(expected_bytes_per_cell)
 	_mutex.unlock()
 	return bytes
+
+
+## Ouvre le fichier d'une couche et le garde. À appeler sous _mutex.
+func _open_layer(layer_key: String) -> FileAccess:
+	if not is_ready():
+		return null
+	var layers_value: Variant = manifest.get("layers", {})
+	if not layers_value is Dictionary:
+		return null
+	var entry_value: Variant = (layers_value as Dictionary).get(layer_key)
+	if not entry_value is Dictionary:
+		return null
+	var entry := entry_value as Dictionary
+	var relative_path := str(entry.get("path", ""))
+	if relative_path.is_empty():
+		return null
+	var file := FileAccess.open(output_root.path_join(relative_path).simplify_path(), FileAccess.READ)
+	if file != null:
+		_files[layer_key] = file
+		_file_cell_bytes[layer_key] = int(entry.get("bytes_per_cell", 0))
+	return file

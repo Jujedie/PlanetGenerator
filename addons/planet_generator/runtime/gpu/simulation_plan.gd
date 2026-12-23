@@ -14,8 +14,9 @@ extends RefCounted
 ##
 ## Le plan est calculé à partir des mêmes règles que l'export (PGPlanetExporter
 ## décide déjà quelles cartes il écrit) : il ne peut donc pas diverger de ce que
-## l'exporteur lira ensuite. Il reste complet dès qu'une sortie lit toutes les
-## couches (`export_runtime_query_data`) ou que `simulate_all_phases` est vrai.
+## l'exporteur lira ensuite. Il reste complet quand `simulate_all_phases` est
+## vrai, ou quand les couches de requête runtime sont demandées sans préciser
+## lesquelles (`export_runtime_query_data` avec `runtime_query_layers` vide).
 
 ## Phases du pipeline monolithique terrestre, dans l'ordre d'exécution.
 const PHASE_ORDER: Array[String] = [
@@ -49,6 +50,34 @@ const CLIMATE_OUTPUTS := [
 	["ice_caps", "ice_caps_map.png", "ice_caps"],
 ]
 
+## Couche de requête runtime -> phase qui l'écrit.
+const RUNTIME_LAYER_PHASES := {
+	"surface_elevation_m": "erosion",
+	"temperature_c": "final_climate",
+	"precipitation": "final_climate",
+	"wind_ms": "final_climate",
+	"precipitation_mm": "final_climate",
+	"seasonal_amplitude_c": "final_climate",
+	"precipitable_water_mm": "final_climate",
+	"vertical_motion_cm_s": "final_climate",
+	"water_type": "water",
+	"river_biome_id": "water",
+	"biome_id": "biomes",
+	"region_id": "land_regions",
+	"ocean_region_id": "ocean_regions",
+	"resources": "resources",
+	"petroleum": "resources",
+}
+
+
+## Vrai si cette couche de requête runtime doit être écrite. Une liste
+## `runtime_query_layers` vide les demande toutes.
+static func wants_runtime_layer(params: Dictionary, layer_key: String) -> bool:
+	if not bool(params.get("export_runtime_query_data", false)):
+		return false
+	var requested: Array = params.get("runtime_query_layers", [])
+	return requested.is_empty() or requested.has(layer_key)
+
 
 ## Liste ordonnée des phases à exécuter pour ces paramètres de génération.
 ## Tableau vide = pas de restriction (toutes les phases).
@@ -58,14 +87,19 @@ static func phases_for(params: Dictionary) -> Array[String]:
 	var planet_type := int(params.get("planet_type", PGPlanetData.TYPE_TERRAN))
 	if planet_type == PGPlanetData.TYPE_GAZEUZE:
 		return []
-	# Les couches de requête runtime (hauteur, climat, biomes, eau, régions,
-	# ressources) sont lues ensemble : pas de simulation partielle.
+	var needed := {}  # nom de phase -> true
 	if bool(params.get("export_runtime_query_data", false)):
-		return []
+		var runtime_layers: Array = params.get("runtime_query_layers", [])
+		if runtime_layers.is_empty():
+			return []
+		for layer in runtime_layers:
+			# Couche inconnue (ajoutée par un projet) : tout simuler.
+			if not RUNTIME_LAYER_PHASES.has(layer):
+				return []
+			_add_with_requirements(needed, str(RUNTIME_LAYER_PHASES[layer]))
 
 	var exporter := PGPlanetExporter.new()
 	var stages := exporter.stage_plan_for(params)
-	var needed := {}  # nom de phase -> true
 	if bool(stages.get("plates", false)):
 		needed["base_elevation"] = true
 	if bool(stages.get("topography", false)) or bool(stages.get("heightmap", false)):

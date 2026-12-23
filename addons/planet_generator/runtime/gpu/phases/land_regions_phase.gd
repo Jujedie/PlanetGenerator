@@ -208,7 +208,7 @@ func run(params: Dictionary, w: int, h: int) -> void:
 		)
 		var cleanup_convergence_set: RID = cleanup_convergence.get("set", RID())
 		_dispatch_region_cleanup_batch(
-			w, h, groups_x, groups_y, seed_val, sea_level,
+			w, h, groups_x, groups_y, seed_val,
 			growth_executed, cleanup_passes, region_cleanup_sets,
 			cleanup_convergence_set
 		)
@@ -402,7 +402,7 @@ func _create_region_cleanup_texture_set(use_swap: bool) -> RID:
 
 
 func _dispatch_region_cleanup_batch(w: int, h: int, groups_x: int,
-		groups_y: int, seed_val: int, sea_level: float,
+		groups_y: int, seed_val: int,
 		growth_passes: int, cleanup_passes: int,
 		texture_sets: Array[RID], convergence_set: RID) -> void:
 	if not ctx.gpu.shaders.has("region_cleanup") or not ctx.gpu.shaders["region_cleanup"].is_valid():
@@ -413,13 +413,15 @@ func _dispatch_region_cleanup_batch(w: int, h: int, groups_x: int,
 		return
 
 	# Push constants (16 octets) : aucun RID de paramètres par passe.
-	var push := PGGPUContext.pack_push_constants([w, h, seed_val, sea_level])
+	# Le dernier champ est le numéro de passe (voir common/active_tiles.glslinc).
+	var push := PGGPUContext.pack_push_constants([w, h, seed_val, 0])
 	
 	# Toutes les passes de nettoyage dans une seule liste ; les barrières
 	# conservent la visibilité passe par passe du ping-pong.
 	var batch := ctx.gpu.begin_compute()
 	for cleanup_pass in range(cleanup_passes):
 		var use_swap := ((growth_passes + cleanup_pass) % 2 == 1)
+		push.encode_u32(12, cleanup_pass)
 		batch.dispatch("region_cleanup", [texture_sets[1 if use_swap else 0], convergence_set],
 			push, Vector3i(groups_x, groups_y, 1))
 		if cleanup_pass + 1 < cleanup_passes:

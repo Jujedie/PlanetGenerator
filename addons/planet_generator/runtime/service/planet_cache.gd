@@ -630,15 +630,17 @@ func _build_spec(work: Dictionary) -> PlanetGenerationSpec:
 	spec.runtime_profile = PlanetGenerationSpec.PROFILE_RUNTIME
 	spec.export_preset = "custom"
 	var keys: Array[String] = []
-	var needs_runtime_data := false
+	var runtime_layers: Array[String] = []
 	for layer in work["layers"]:
 		var source: Dictionary = PGPlanetCacheEntry.CATALOG[layer]
 		if source.has("export"):
 			keys.append(str(source["export"]))
 		else:
-			needs_runtime_data = true
+			runtime_layers.append(str(source["runtime"]))
 	spec.export_enabled_keys = keys
-	spec.export_runtime_query_data = needs_runtime_data
+	spec.export_runtime_query_data = not runtime_layers.is_empty()
+	# Les régions et les ressources ne sont jamais gardées : ne pas les simuler.
+	spec.runtime_query_layers = runtime_layers
 	spec.run_integrity_checks = false
 	spec.export_cartographic_map = false
 	spec.export_grid_overlay = false

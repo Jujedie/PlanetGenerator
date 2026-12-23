@@ -1,5 +1,18 @@
 # Planet Generator Addon — Changelog
 
+## Non publié
+
+Vitesse et mémoire (lot 6 du plan d'optimisation). Toutes les sorties sont identiques à l'octet, `PGPlanetDescriptor.OUTPUT_REVISION` reste 4.
+
+- Croissance et nettoyage des régions terrestres et maritimes : une tuile dont le voisinage n'a pas changé aux passes précédentes est sautée (`active_tiles.glslinc`). `crust_age_jfa.glsl` et `biome_compete.glsl` évitent des calculs répétés. Le relief conditionné par l'érosion sert directement à la phase `water`, sans relecture. `geo_temp` et `flux_temp` n'existent plus ; `crust_age` est libérée après les cratères à toutes les tailles.
+- `PlanetGenerationSpec.runtime_query_layers` : couches de requête runtime à écrire (vide = toutes). `PGSimulationPlan` n'exécute que leurs phases, réunies à celles des cartes demandées. `PGPlanetCache` ne simule donc plus les régions ni les ressources.
+- `PGNativeAdmin.scan_department_topology()` : parcours des départements du contrôle d'intégrité (5,4 s → 0,1 s à 2048×1024). Une bibliothèque compilée avant cette version reste utilisable, le GDScript prend alors le relais.
+- Érosion, creux et hydrologie natifs : les cases sont triées par base (`sort_priority_keys()`), à ordre identique, et la puissance d'aire des crêtes n'est calculée qu'une fois. Phase d'érosion environ 18 % plus courte.
+- `PGRuntimeDataWriter` extrait ses canaux par conversion d'image au lieu d'une boucle par cellule ; `write_petroleum_from_rgba8()` est ajoutée. `PGRuntimeDataReader` garde l'entrée de chaque couche ouverte, `PlanetGenerationResult` garde les fiches de biomes déjà traduites et ne décode plus `river_map.png` quand la couche `river_biome_id` existe.
+- L'autoload `PlanetGeneratorServiceRuntime` ne charge le générateur (`planet_generator_service_impl.gd`) qu'au premier appel. Ses méthodes et signaux sont inchangés, mais leurs types déclarés sont génériques (`RefCounted`, `Resource`, `Node`).
+- `PGCloudSimulator.setup_from_result()` réduit les champs à 1024×512 (ou à `sim_size` s'il est plus grand) avant leur conversion en RGBA32F.
+- Godot 4.7 peut planter à la fermeture du tout premier `--import` d'un projet qui découvre une extension native, même sans aucun script. L'import est alors complet, le suivant se termine normalement.
+
 ## 4.3.0
 
 Répartition des biomes par sélection naturelle. `PGPlanetDescriptor.OUTPUT_REVISION` passe à 4 : pour une même graine, les biomes changent ; relief, climat, eau et régions sont ceux de la 4.2.0. Identifiants et noms de biomes inchangés, API publique inchangée.

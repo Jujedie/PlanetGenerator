@@ -399,11 +399,13 @@ func _dispatch_ocean_region_cleanup_batch(w: int, h: int, groups_x: int,
 		return
 
 	# Push constants (16 octets) : aucun RID de paramètres par passe.
+	# Le dernier champ est le numéro de passe (voir common/active_tiles.glslinc).
 	var push := PGGPUContext.pack_push_constants([w, h, seed_val, 0])
 	
 	var batch := ctx.gpu.begin_compute()
 	for cleanup_pass in range(cleanup_passes):
 		var use_swap := ((growth_passes + cleanup_pass) % 2 == 1)
+		push.encode_u32(12, cleanup_pass)
 		batch.dispatch("ocean_region_cleanup", [texture_sets[1 if use_swap else 0], convergence_set],
 			push, Vector3i(groups_x, groups_y, 1))
 		if cleanup_pass + 1 < cleanup_passes:

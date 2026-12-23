@@ -97,10 +97,13 @@ func run(params: Dictionary, w: int, h: int) -> void:
 	var fill_and_input_started := Time.get_ticks_usec()
 	_dispatch_water_fill(w, h, groups_x, groups_y, sea_level, 0.0, atmosphere_type)
 
-	# One sync is paid by the first readback; the next two texture_get_data calls
+	# The erosion phase leaves its final relief on the CPU: no readback of geo then.
+	# One sync is paid by the first readback; the following texture_get_data calls
 	# reuse that completed GPU state. Keep the buffers named so their lifetime is
 	# explicit and measurable instead of hiding three huge temporaries in a call.
-	var geo_data := ctx.gpu.readback_texture_raw("geo")
+	var geo_data := ctx.take_conditioned_geo()
+	if geo_data.is_empty():
+		geo_data = ctx.gpu.readback_texture_raw("geo")
 	var climate_data := ctx.gpu.readback_texture_raw("climate")
 	var initial_water_mask := ctx.gpu.readback_texture_raw("water_mask")
 	var fill_and_input_ms := float(Time.get_ticks_usec() - fill_and_input_started) / 1000.0

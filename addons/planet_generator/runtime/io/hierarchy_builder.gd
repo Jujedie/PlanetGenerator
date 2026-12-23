@@ -736,8 +736,17 @@ static func assign_colors(group_ids: Array, first_ordinal: int = 0,
 	pool.resize(count)
 	for index in range(count):
 		pool[index] = first_ordinal + index
+	# Teinte de chaque ordinal du vivier, calculée une fois à son entrée dans la
+	# fenêtre et déplacée avec lui.
+	var pool_labs := PackedVector3Array()
+	pool_labs.resize(count)
+	var labs_ready := 0
 	var chosen_lab: Dictionary = {}
 	for head in range(count):
+		var window_end := mini(head + _ADMIN_NEIGHBOUR_WINDOW, count)
+		while labs_ready < window_end:
+			pool_labs[labs_ready] = _admin_ordinal_lab(pool[labs_ready], family)
+			labs_ready += 1
 		var gid = ordered[head]
 		var neighbour_labs: Array = []
 		var neighbours: Dictionary = adjacency.get(gid, {})
@@ -747,8 +756,8 @@ static func assign_colors(group_ids: Array, first_ordinal: int = 0,
 		var best := head
 		if not neighbour_labs.is_empty():
 			var best_score := -1.0
-			for candidate in range(head, mini(head + _ADMIN_NEIGHBOUR_WINDOW, count)):
-				var lab := _admin_ordinal_lab(pool[candidate], family)
+			for candidate in range(head, window_end):
+				var lab := pool_labs[candidate]
 				var score := INF
 				for other in neighbour_labs:
 					score = minf(score, lab.distance_squared_to(other))
@@ -758,8 +767,11 @@ static func assign_colors(group_ids: Array, first_ordinal: int = 0,
 		var ordinal := pool[best]
 		pool[best] = pool[head]
 		pool[head] = ordinal
+		var ordinal_lab := pool_labs[best]
+		pool_labs[best] = pool_labs[head]
+		pool_labs[head] = ordinal_lab
 		out[gid] = administrative_color_for_ordinal(ordinal, family)
-		chosen_lab[gid] = _admin_ordinal_lab(ordinal, family)
+		chosen_lab[gid] = ordinal_lab
 	return out
 
 

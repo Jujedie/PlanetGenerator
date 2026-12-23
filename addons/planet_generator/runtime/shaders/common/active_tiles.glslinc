@@ -1,0 +1,57 @@
+// ============================================================================
+// Tuiles actives : relaxations itératives en ping-pong (régions terrestres et
+// océaniques, croissance et nettoyage).
+//
+// À inclure APRÈS la déclaration du buffer `convergence.group_stats[]` (uvec2
+// par groupe de travail). Le buffer contient trois segments de n entrées, une
+// entrée par groupe 16×16 :
+//   [0, n)    état lu par le CPU : x = changé, y = cellules non assignées ;
+//   [n, 2n)   groupes changés par la dernière passe paire ;
+//   [2n, 3n)  groupes changés par la dernière passe impaire.
+//
+// Un groupe dont lui-même et ses quatre voisins n'ont pas changé à la passe
+// précédente a la même entrée que deux passes plus tôt : la texture de sortie
+// contient déjà exactement le résultat, le groupe peut sortir sans rien écrire.
+// Valable seulement si le shader ne lit que des voisins 4-connexes et si son
+// calcul ne dépend pas du numéro de passe. La passe 0 traite tout.
+// ============================================================================
+
+uint pg_tile_count() {
+    return gl_NumWorkGroups.x * gl_NumWorkGroups.y;
+}
+
+uint pg_tile_index() {
+    return gl_WorkGroupID.y * gl_NumWorkGroups.x + gl_WorkGroupID.x;
+}
+
+bool pg_tile_active(uint pass_index) {
+    if (pass_index == 0u) {
+        return true;
+    }
+    uvec2 tiles = gl_NumWorkGroups.xy;
+    uvec2 tile = gl_WorkGroupID.xy;
+    uint previous = pg_tile_count() * (1u + ((pass_index + 1u) & 1u));
+    uint row = previous + tile.y * tiles.x;
+    uint changed = convergence.group_stats[row + tile.x].x;
+    // Raccord est-ouest ; pas de voisin au-delà des pôles.
+    changed |= convergence.group_stats[row + (tile.x == 0u ? tiles.x - 1u : tile.x - 1u)].x;
+    changed |= convergence.group_stats[row + (tile.x + 1u == tiles.x ? 0u : tile.x + 1u)].x;
+    if (tile.y > 0u) {
+        changed |= convergence.group_stats[row - tiles.x + tile.x].x;
+    }
+    if (tile.y + 1u < tiles.y) {
+        changed |= convergence.group_stats[row + tiles.x + tile.x].x;
+    }
+    return changed != 0u;
+}
+
+void pg_tile_record(uint pass_index, uint changed, uint unassigned) {
+    convergence.group_stats[pg_tile_index()] = uvec2(changed, unassigned);
+    convergence.group_stats[pg_tile_count() * (1u + (pass_index & 1u)) + pg_tile_index()] = uvec2(changed, 0u);
+}
+
+// Groupe inchangé : son nombre de cellules non assignées reste celui de la
+// dernière passe qui l'a traité.
+void pg_tile_skip(uint pass_index) {
+    pg_tile_record(pass_index, 0u, convergence.group_stats[pg_tile_index()].y);
+}

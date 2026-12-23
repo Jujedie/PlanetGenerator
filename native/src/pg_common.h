@@ -14,6 +14,7 @@
 #include <godot_cpp/variant/utility_functions.hpp>
 #include <godot_cpp/variant/vector2.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <utility>
@@ -63,6 +64,52 @@ inline uint64_t hash_id(Id key) {
 	z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
 	z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
 	return z ^ (z >> 31);
+}
+
+// Trie des clés « altitude sur 32 bits, puis numéro de case sur 32 bits ».
+// Les clés sont toutes différentes, donc le résultat est celui de std::sort.
+// Grandes listes : tri par base, stable, en passes de 11 bits. Trois passes sur
+// l'altitude suffisent quand les cases arrivent déjà dans l'ordre ; sinon trois
+// passes sur leur numéro les précèdent.
+inline void sort_priority_keys(std::vector<int64_t> &keys) {
+	constexpr int BITS = 11;
+	constexpr size_t BUCKETS = size_t(1) << BITS;
+	const size_t count = keys.size();
+	if (count < 4096) {
+		std::sort(keys.begin(), keys.end());
+		return;
+	}
+	bool by_cell = true;
+	for (size_t i = 1; by_cell && i < count; i++) {
+		by_cell = uint32_t(keys[i - 1]) < uint32_t(keys[i]);
+	}
+	// Capture explicite : MSVC l'exige, même pour des constantes.
+	const auto digit = [=](int64_t key, int pass) {
+		// Bit de signe inversé : l'ordre non signé devient celui des clés.
+		const uint32_t word = pass < 3 ? uint32_t(key) : uint32_t(uint64_t(key) >> 32) ^ 0x80000000u;
+		return size_t(word >> (pass % 3 * BITS)) & (BUCKETS - 1);
+	};
+	const int first_pass = by_cell ? 3 : 0;
+	std::vector<size_t> starts(6 * BUCKETS, 0);
+	for (int64_t key : keys) {
+		for (int pass = first_pass; pass < 6; pass++) {
+			starts[pass * BUCKETS + digit(key, pass)]++;
+		}
+	}
+	std::vector<int64_t> sorted(count);
+	for (int pass = first_pass; pass < 6; pass++) {
+		size_t *start = starts.data() + pass * BUCKETS;
+		size_t total = 0;
+		for (size_t bucket = 0; bucket < BUCKETS; bucket++) {
+			const size_t size = start[bucket];
+			start[bucket] = total;
+			total += size;
+		}
+		for (int64_t key : keys) {
+			sorted[start[digit(key, pass)]++] = key;
+		}
+		keys.swap(sorted);
+	}
 }
 
 // Table d'index à adressage ouvert : clé -> position dans un vecteur.

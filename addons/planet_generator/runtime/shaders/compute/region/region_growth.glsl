@@ -17,13 +17,15 @@ layout(set = 1, binding = 0, std430) buffer GrowthConvergence {
     uvec2 group_stats[];
 } convergence;
 
+#include "res://addons/planet_generator/runtime/shaders/common/active_tiles.glslinc"
+
 shared uint workgroup_changed;
 shared uint workgroup_unassigned;
 
 layout(push_constant, std430) uniform GrowthParams {
     uint width;
     uint height;
-    uint step_size;
+    uint pass_index;
     uint seed;
     float sea_level;
     float river_threshold;
@@ -64,6 +66,12 @@ const ivec2 CARDINAL[4] = ivec2[4](
 );
 
 void main() {
+    if (!pg_tile_active(params.pass_index)) {
+        if (gl_LocalInvocationIndex == 0u) {
+            pg_tile_skip(params.pass_index);
+        }
+        return;
+    }
     if (gl_LocalInvocationIndex == 0u) {
         workgroup_changed = 0u;
         workgroup_unassigned = 0u;
@@ -117,7 +125,6 @@ void main() {
 
     barrier();
     if (gl_LocalInvocationIndex == 0u) {
-        uint groupIndex = gl_WorkGroupID.y * gl_NumWorkGroups.x + gl_WorkGroupID.x;
-        convergence.group_stats[groupIndex] = uvec2(workgroup_changed, workgroup_unassigned);
+        pg_tile_record(params.pass_index, workgroup_changed, workgroup_unassigned);
     }
 }

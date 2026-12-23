@@ -14,6 +14,8 @@ layout(set = 1, binding = 0, std430) buffer CleanupConvergence {
     uvec2 group_stats[]; // x=changed, y=unassigned active cells
 } convergence;
 
+#include "res://addons/planet_generator/runtime/shaders/common/active_tiles.glslinc"
+
 shared uint workgroup_changed;
 shared uint workgroup_unassigned;
 
@@ -21,7 +23,7 @@ layout(push_constant, std430) uniform CleanupParams {
     uint width;
     uint height;
     uint seed;
-    float sea_level;
+    uint pass_index;
 } params;
 
 int wrapX(int x, int w) {
@@ -46,6 +48,12 @@ const ivec2 NEIGHBORS[4] = ivec2[4](
 );
 
 void main() {
+    if (!pg_tile_active(params.pass_index)) {
+        if (gl_LocalInvocationIndex == 0u) {
+            pg_tile_skip(params.pass_index);
+        }
+        return;
+    }
     if (gl_LocalInvocationIndex == 0u) {
         workgroup_changed = 0u;
         workgroup_unassigned = 0u;
@@ -108,8 +116,6 @@ void main() {
 
     barrier();
     if (gl_LocalInvocationIndex == 0u) {
-        uint groups_x = (params.width + gl_WorkGroupSize.x - 1u) / gl_WorkGroupSize.x;
-        uint group_index = gl_WorkGroupID.y * groups_x + gl_WorkGroupID.x;
-        convergence.group_stats[group_index] = uvec2(workgroup_changed, workgroup_unassigned);
+        pg_tile_record(params.pass_index, workgroup_changed, workgroup_unassigned);
     }
 }
