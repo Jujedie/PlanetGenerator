@@ -45,6 +45,11 @@ var _administrative_water_mask_size: Vector2i = Vector2i.ZERO
 var _administrative_water_cells: int = -1
 var _administrative_water_mask_cache_hits: int = 0
 
+## Relief final (octets de `geo`) laissé sur le CPU par la phase d'érosion pour
+## la phase d'eau. Une phase intermédiaire qui écrirait `geo` doit le vider avec
+## take_conditioned_geo().
+var _conditioned_geo := PackedByteArray()
+
 # Administrative Bellman-Ford relaxation is exact but usually converges far
 # before max(width, height). Submit a small even batch at a time, then inspect a
 # compact per-workgroup change map. Even batches keep the authoritative result
@@ -411,6 +416,7 @@ func run_simulation(only_phases: Array[String] = []) -> void:
 	last_phase_timings_ms.clear()
 	last_performance_report.clear()
 	_clear_administrative_water_mask_cache()
+	_conditioned_geo = PackedByteArray()
 	was_cancelled = false
 	_cancel_reason = ""
 	_phase_counter = 0
@@ -463,11 +469,10 @@ func run_simulation(only_phases: Array[String] = []) -> void:
 	# === ÉTAPE 0.6 : CRATÈRES D'IMPACT (planètes sans atmosphère) ===
 	if _phase_planned("cratering") and not _run_timed_phase("cratering", run_cratering_phase.bind(generation_params, w, h)):
 		return
-	# geo_temp et flux_temp ne servaient qu'à l'ancienne boucle d'érosion
-	# hydraulique, retirée car elle ne modifiait aucune carte exportée.
-	_retire_large_monolithic_textures(
-		["crust_age", "crust_age_temp", "geo_temp", "flux_temp"], "after_cratering"
-	)
+	# L'âge de croûte (32 octets par cellule) n'est plus lu après le relief. Sans
+	# synchronisation : la mémoire est rendue à la lecture suivante (érosion).
+	gpu.retire_textures(["crust_age", "crust_age_temp"],
+		bool(generation_params.get("large_monolithic_lifecycle", false)), "after_cratering")
 	
 	# === ÉTAPE 0.8 : ÉROSION FLUVIALE (FastScape, lot L11) ===
 	# Avant le climat, pour que température, lacs et biomes voient les vallées.
@@ -766,6 +771,18 @@ func _water_mask_for_administration(w: int, h: int) -> PackedByteArray:
 	return water_mask_data
 
 
+## Garde le relief final sur le CPU jusqu'à la phase d'eau (16 octets/cellule).
+func store_conditioned_geo(geo_data: PackedByteArray) -> void:
+	_conditioned_geo = geo_data
+
+
+## Relief gardé par store_conditioned_geo(), puis oublié. Vide s'il n'y en a pas.
+func take_conditioned_geo() -> PackedByteArray:
+	var geo_data := _conditioned_geo
+	_conditioned_geo = PackedByteArray()
+	return geo_data
+
+
 # ============================================================================
 # EXPORT
 # ============================================================================
@@ -822,6 +839,7 @@ func cleanup() -> void:
 		return
 	_cleaned_up = true
 	_clear_administrative_water_mask_cache()
+	_conditioned_geo = PackedByteArray()
 
 	if not rd:
 		gpu = null

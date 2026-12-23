@@ -52,8 +52,19 @@ const float NEIGHBOR_WEIGHT = 0.42;
 const float DISPERSAL_KM = 1.8;
 const float BARRIER_M = 120.0;
 const int MAX_RIVALS = 6;
+// Trois couronnes de huit voisins.
+const int NEIGHBOR_COUNT = 24;
+
+// Directions des voisins, calculées une fois par groupe de travail.
+shared vec2 neighbor_directions[NEIGHBOR_COUNT];
 
 void main() {
+    if (gl_LocalInvocationIndex < uint(NEIGHBOR_COUNT)) {
+        int k = int(gl_LocalInvocationIndex);
+        float angle = (float(k) + 0.5 * float((k / 8) & 1)) * PG_TAU / 8.0;
+        neighbor_directions[k] = vec2(cos(angle), sin(angle));
+    }
+    barrier();
     ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
     if (pixel.x >= int(width) || pixel.y >= int(height)) {
         return;
@@ -78,14 +89,21 @@ void main() {
         support[0] = 0.6;
         int rival_count = 1;
         float total = 0.6;
-        // Trois couronnes de huit voisins, au moins une cellule d'écart.
-        for (int k = 0; k < 24; k++) {
+        // Sans autre biome autour, le résident reste : ni relief ni aptitude à lire.
+        ivec2 neighbors[NEIGHBOR_COUNT];
+        bool contested = false;
+        // Au moins une cellule d'écart entre deux couronnes.
+        for (int k = 0; k < NEIGHBOR_COUNT; k++) {
             int ring = k / 8;
             float distance_km = max(DISPERSAL_KM * float(ring + 1) / 3.0, grid_km * float(ring + 1));
-            float angle = (float(k) + 0.5 * float(ring & 1)) * PG_TAU / 8.0;
-            vec2 offset = vec2(cos(angle), sin(angle)) * distance_km / cell_km;
+            vec2 offset = neighbor_directions[k] * distance_km / cell_km;
             offset.x = clamp(offset.x, -float(width) * 0.25, float(width) * 0.25);
-            ivec2 q = pg_wrap_cell(pixel + ivec2(round(offset)), width, height);
+            neighbors[k] = pg_wrap_cell(pixel + ivec2(round(offset)), width, height);
+            contested = contested || imageLoad(biome_id_in, neighbors[k]).r != resident;
+        }
+        for (int k = 0; contested && k < NEIGHBOR_COUNT; k++) {
+            int ring = k / 8;
+            ivec2 q = neighbors[k];
             uint q_water = is_waterless_planet_type(atmosphere_type) ? 0u : imageLoad(water_mask, q).r;
             if (q_water != water) continue;
             uint id = imageLoad(biome_id_in, q).r;

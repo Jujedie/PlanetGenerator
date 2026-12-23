@@ -43,7 +43,7 @@ const TEXTURE_LIFECYCLE := {
 		"ocean_region_map", "biome_id", "river_biome_id", "ocean_reachable",
 	],
 	"temporary": [
-		"crust_age", "crust_age_temp", "geo_temp", "flux_temp",
+		"crust_age", "crust_age_temp",
 		"flow_direction",
 		"region_map_temp", "region_cost",
 		"region_cost_temp", "ocean_region_map_temp", "ocean_region_cost",
@@ -89,10 +89,8 @@ const GAS_EXPORT_TEXTURES := ["final_map"]
 static var TextureID : Array[String] = ["geo", "climate", "plates", "crust_age", "crust_age_temp"]
 
 # Textures Étape 2 - Érosion Hydraulique
-# geo_temp : Buffer ping-pong pour GeoTexture pendant l'érosion (RGBA32F)
 # river_flux : Carte de flux pour détection des rivières (R32F)
-# flux_temp : Buffer ping-pong pour flux_accumulation (R32F)
-static var TextureID_Erosion : Array[String] = ["geo_temp", "river_flux", "flux_temp"]
+static var TextureID_Erosion : Array[String] = ["river_flux"]
 
 # Textures Étape 3 - Atmosphère & Climat
 # temperature_colored : (RGBA8) - couleur température pour export direct
@@ -488,18 +486,6 @@ func initialize_erosion_textures() -> void:
 	Appelé par l'orchestrateur avant la phase d'érosion.
 	"""
 	
-	# Format RGBA32F pour geo_temp (ping-pong de GeoTexture)
-	var format_rgba32f := RDTextureFormat.new()
-	format_rgba32f.width = resolution.x
-	format_rgba32f.height = resolution.y
-	format_rgba32f.format = FORMAT_STATE  # RGBA32F
-	format_rgba32f.usage_bits = (
-		RenderingDevice.TEXTURE_USAGE_STORAGE_BIT |
-		RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT |
-		RenderingDevice.TEXTURE_USAGE_CAN_COPY_FROM_BIT |
-		RenderingDevice.TEXTURE_USAGE_CAN_UPDATE_BIT
-	)
-	
 	# Format R32F pour textures de flux
 	var format_r32f := RDTextureFormat.new()
 	format_r32f.width = resolution.x
@@ -513,22 +499,8 @@ func initialize_erosion_textures() -> void:
 		RenderingDevice.TEXTURE_USAGE_CAN_UPDATE_BIT
 	)
 	
-	# Créer geo_temp (RGBA32F - 16 bytes par pixel)
-	if not textures.has("geo_temp"):
-		var data = PackedByteArray()
-		data.resize(resolution.x * resolution.y * 16)  # 16 bytes per pixel (RGBA32F)
-		data.fill(0)
-		
-		var view := RDTextureView.new()
-		var rid := rd.texture_create(format_rgba32f, view, [data])
-		
-		if not rid.is_valid():
-			push_error("❌ Échec création texture geo_temp")
-		else:
-			textures["geo_temp"] = rid
-	
 	# Créer les textures de flux (R32F - 4 bytes par pixel)
-	for tex_id in ["river_flux", "flux_temp"]:
+	for tex_id in TextureID_Erosion:
 		if textures.has(tex_id):
 			continue  # Déjà créée
 		
@@ -545,7 +517,7 @@ func initialize_erosion_textures() -> void:
 			
 		textures[tex_id] = rid
 	
-	PGLog.debug("Textures érosion créées (1x RGBA32F + 2x R32F)", LOG_TAG)
+	PGLog.debug("Textures érosion créées (1x R32F)", LOG_TAG)
 
 # === CRÉATION DES TEXTURES CLIMAT (Étape 3) ===
 func initialize_climate_textures() -> void:
@@ -1251,7 +1223,7 @@ func readback_texture(tex_id: String) -> Image:
 	if tex_id in ["temperature_colored", "precipitation_colored", "clouds", "ice_caps", "petrole", "region_colored"]:
 		img_format = Image.FORMAT_RGBA8
 	# Textures R32F (vapeur, flux)
-	elif tex_id in ["vapor", "vapor_temp", "river_flux", "flux_temp", "water_paths", "water_paths_temp", "region_cost", "region_cost_temp"]:
+	elif tex_id in ["vapor", "vapor_temp", "river_flux", "water_paths", "water_paths_temp", "region_cost", "region_cost_temp"]:
 		img_format = Image.FORMAT_RF
 	# Textures R32UI et RG32I ne peuvent pas être converties directement en Image
 	# Utiliser readback_texture_raw() pour ces formats

@@ -72,9 +72,6 @@ bool isWater(ivec2 p) {
 // jamais rattachées à un océan en sautant par-dessus une bande de terre.
 bool isSmallComponentSeed(ivec2 pixel, int w, int h, uint pixelHash) {
     const int RADIUS = 4;
-    bool touchesWindow = false;
-    uint bestHash = pixelHash;
-    ivec2 bestPixel = pixel;
 
     for (int dy = -RADIUS; dy <= RADIUS; dy++) {
         for (int dx = -RADIUS; dx <= RADIUS; dx++) {
@@ -82,17 +79,18 @@ bool isSmallComponentSeed(ivec2 pixel, int w, int h, uint pixelHash) {
             int ny = clamp(pixel.y + dy, 0, h - 1);
             ivec2 candidate = ivec2(nx, ny);
             if (!isWater(candidate)) continue;
-            if (abs(dx) == RADIUS || abs(dy) == RADIUS) touchesWindow = true;
+            // Composante qui touche le bord de la fenêtre : elle n'est pas petite.
+            if (abs(dx) == RADIUS || abs(dy) == RADIUS) return false;
 
             uint candidateHash = hash3(uint(nx), uint(ny), params.seed);
-            if (candidateHash < bestHash ||
-                    (candidateHash == bestHash && (ny * w + nx) < (bestPixel.y * w + bestPixel.x))) {
-                bestHash = candidateHash;
-                bestPixel = candidate;
+            // Un voisin l'emporte : ce pixel ne sera pas la graine.
+            if (candidateHash < pixelHash ||
+                    (candidateHash == pixelHash && (ny * w + nx) < (pixel.y * w + pixel.x))) {
+                return false;
             }
         }
     }
-    return !touchesWindow && all(equal(bestPixel, pixel));
+    return true;
 }
 
 // === MAIN ===

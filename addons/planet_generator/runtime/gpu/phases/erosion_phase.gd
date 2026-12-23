@@ -29,6 +29,8 @@ const SEDIMENT_DELIVERY := 0.2
 const DRY_TYPES := [PGPlanetData.TYPE_NO_ATMOS, PGPlanetData.TYPE_STERILE, PGPlanetData.TYPE_GAZEUZE]
 
 var ctx: PGGPUOrchestrator
+## Relief érodé déjà connu du CPU : évite de relire `geo` pour combler les creux.
+var _eroded_geo := PackedByteArray()
 
 
 func _init(context: PGGPUOrchestrator) -> void:
@@ -63,7 +65,8 @@ func _erode(params: Dictionary, w: int, h: int) -> PackedByteArray:
 	if result.is_empty():
 		push_error("[Orchestrator] Érosion fluviale en échec, relief conservé")
 		return PackedByteArray()
-	ctx.rd.texture_update(ctx.gpu.textures["geo"], 0, result["geo_data"])
+	_eroded_geo = result["geo_data"]
+	ctx.rd.texture_update(ctx.gpu.textures["geo"], 0, _eroded_geo)
 	var stats: Dictionary = Dictionary(result["stats"]).duplicate()
 	stats["phase_wall_ms"] = float(Time.get_ticks_usec() - started) / 1000.0
 	stats["native"] = PGNative.hydrology() != null
@@ -83,8 +86,9 @@ func _erode(params: Dictionary, w: int, h: int) -> PackedByteArray:
 func _fill_small_hollows(params: Dictionary, w: int, h: int, source_geo: PackedByteArray) -> void:
 	var started := Time.get_ticks_usec()
 	var limits := PGHydrologySolver.lake_limits(params, w, h)
+	var geo_data := _eroded_geo if not _eroded_geo.is_empty() else ctx.gpu.readback_texture_raw("geo")
 	var result := PGDrainageBasins.condition_relief(
-		ctx.gpu.readback_texture_raw("geo"), source_geo, w, h, float(params.get("sea_level", 0.0)),
+		geo_data, source_geo, w, h, float(params.get("sea_level", 0.0)),
 		float(limits["min_depth_m"]), int(limits["min_cells"]),
 		PGHydrologySolver.polar_outlet_rows(h, maxf(float(params.get("planet_radius", 150.0)), 1.0)),
 		SEDIMENT_DELIVERY
@@ -93,6 +97,7 @@ func _fill_small_hollows(params: Dictionary, w: int, h: int, source_geo: PackedB
 		push_error("[Orchestrator] Comblement des creux en échec, relief conservé")
 		return
 	ctx.rd.texture_update(ctx.gpu.textures["geo"], 0, result["geo_data"])
+	ctx.store_conditioned_geo(result["geo_data"])
 	var stats: Dictionary = result["stats"]
 	ctx.last_erosion_stats["hollows"] = stats
 	ctx.last_erosion_stats["hollows_wall_ms"] = float(Time.get_ticks_usec() - started) / 1000.0

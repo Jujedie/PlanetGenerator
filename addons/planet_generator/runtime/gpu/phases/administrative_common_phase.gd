@@ -116,7 +116,9 @@ func _create_growth_convergence_resources(
 		shader_name: String, groups_x: int, groups_y: int) -> Dictionary:
 	var group_count := maxi(groups_x * groups_y, 1)
 	var initial_data := PackedByteArray()
-	initial_data.resize(group_count * 8)
+	# Trois segments d'un uvec2 par groupe : état lu par le CPU, puis groupes
+	# changés aux passes paires et impaires (common/active_tiles.glslinc).
+	initial_data.resize(group_count * 24)
 	initial_data.fill(0)
 	var buffer := ctx.rd.storage_buffer_create(initial_data.size(), initial_data)
 	if not buffer.is_valid():

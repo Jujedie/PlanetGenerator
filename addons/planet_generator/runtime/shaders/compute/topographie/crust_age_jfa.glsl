@@ -83,8 +83,8 @@ int clampY(int y, int height) {
 // Carré de la corde entre deux cellules sur la sphère unité (contrat de
 // grille). Monotone avec la distance géodésique : le JFA retient donc la
 // dorsale réellement la plus proche, y compris près des pôles et à la couture.
-float distanceSquared(ivec2 p1, ivec2 p2) {
-    vec3 d = pg_cell_unit_vector(p1, params.width, params.height)
+float distanceSquared(vec3 unit1, ivec2 p2) {
+    vec3 d = unit1
         - pg_cell_unit_vector(p2, params.width, params.height);
     return dot(d, d);
 }
@@ -166,6 +166,7 @@ void main() {
     float best_dist_sq = current.b;
     
     int stepSize = int(params.step_size);
+    vec3 unit = pg_cell_unit_vector(pixel, params.width, params.height);
     
     // Parcourir les 9 voisins du pattern JFA (3x3 avec pas)
     for (int dy = -1; dy <= 1; dy++) {
@@ -176,13 +177,15 @@ void main() {
             ivec2 neighbor = ivec2(nx, ny);
             vec4 neighbor_data = imageLoad(crust_age_input, neighbor);
             
-            // Le voisin a-t-il un seed valide?
-            if (neighbor_data.r != NO_SEED) {
+            // Le voisin a-t-il un seed valide, autre que le meilleur connu
+            // (dont la distance est déjà calculée) ?
+            if (neighbor_data.r != NO_SEED
+                    && (neighbor_data.r != best_seed_x || neighbor_data.g != best_seed_y)) {
                 // Récupérer la position du seed du voisin
                 ivec2 seed_pos = ivec2(int(neighbor_data.r), int(neighbor_data.g));
                 
                 // Calculer la distance² de ce pixel au seed du voisin
-                float dist_sq = distanceSquared(pixel, seed_pos);
+                float dist_sq = distanceSquared(unit, seed_pos);
                 
                 // Est-ce mieux que notre meilleur actuel?
                 if (dist_sq < best_dist_sq) {
