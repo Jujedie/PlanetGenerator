@@ -141,6 +141,10 @@ jobs:
           SCONS_CACHE="$HOME/.scons_cache" scons -j4 platform=windows arch=x86_64
           ls -la ../addons/planet_generator/bin/
 
+      - name: Signature Windows (certificat jetable)
+        shell: powershell
+        run: ./tools/release/test_sign_windows.ps1 addons/planet_generator/bin/pgnative.windows.x86_64.dll
+
       - name: Bibliothèque native Windows
         uses: actions/upload-artifact@v4
         with:

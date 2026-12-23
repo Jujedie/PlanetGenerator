@@ -31,10 +31,23 @@ Le workflow crée une **release en brouillon** avec le standalone Windows, Linux
 Sur un tag ou un lancement manuel, le workflow atteste l'origine de chaque archive (signature Sigstore, `actions/attest`), sans clé ni secret à gérer. Pour vérifier un fichier téléchargé, avec GitHub CLI :
 
 ```bash
-gh attestation verify PlanetGenerator-X.Y.Z-windows-x86_64.zip --repo Jujedie/PlanetGenerator
+gh attestation verify PlanetGenerator-X.Y.Z-linux-x86_64.tar.gz --repo Jujedie/PlanetGenerator
 ```
 
-Cette attestation n'est pas une signature Authenticode : Windows l'ignore et SmartScreen affiche toujours « éditeur inconnu ». Les releases antérieures n'en ont pas.
+Cette attestation n'est pas une signature Authenticode : Windows l'ignore. Les releases antérieures n'en ont pas.
+
+### Signature Windows
+
+Sur le PC qui a le certificat de signature dans son magasin Windows, télécharger dans un dossier **tous** les fichiers du brouillon de release, puis, dans PowerShell :
+
+```powershell
+Get-ChildItem Cert:\CurrentUser\My -CodeSigningCert          # empreinte du certificat
+.\tools\release\sign_windows.ps1 -Dist C:\chemin\release -Thumbprint EMPREINTE
+```
+
+Le script signe `PlanetGenerator.exe` et la DLL native (standalone et add-on), les remet dans leurs archives et recalcule `SHA256SUMS.txt`. Remplacer ensuite ces trois fichiers dans le brouillon, avant de publier et de pousser sur itch.io. Les archives signées ne correspondent plus à l'attestation GitHub, faite avant : elle reste valable pour les archives Linux.
+
+Un certificat créé soi-même (`New-SelfSignedCertificate -Type CodeSigningCert`) n'est reconnu que sur les PC où il a été installé : ailleurs, Windows affiche toujours un éditeur inconnu.
 
 ## 3. itch.io
 

@@ -307,7 +307,7 @@ jobs:
           - `PlanetGenerator-*-windows-x86_64.zip`, `PlanetGenerator-*-linux-x86_64.tar.gz`, `PlanetGenerator-*-linux-arm64.tar.gz` : application standalone (la bibliothèque native est à côté de l'exécutable).
           - `planet-generator-addon-*.zip` : add-on Godot (`addons/planet_generator/`, avec la bibliothèque native Windows, Linux x86_64 et Linux ARM64), à décompresser à la racine d'un projet Godot 4.7.
 
-          Chaque archive est signée par GitHub (attestation d'origine) : `gh attestation verify <fichier> --repo Jujedie/PlanetGenerator`.
+          Les archives Linux portent une attestation d'origine GitHub : `gh attestation verify <fichier> --repo Jujedie/PlanetGenerator`.
           EOF
           cat notes.md
 
