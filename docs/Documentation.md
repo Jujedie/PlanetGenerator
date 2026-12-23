@@ -129,7 +129,7 @@ Ces paramètres s'appliquent principalement aux planètes **Sans Atmosphère** (
 | **Humidité globale** (`global_humidity`) | 50% | 0–100% | Humidité de base de l'atmosphère. Amplifie ou réduit les précipitations sur toute la planète. |
 | **Probabilité de glace** (`ice_probability`) | 90% | 0–100% | Probabilité qu'une région polaire froide se couvre de glace. `100%` = calottes polaires permanentes garanties. |
 | **Taille max eau douce** (`freshwater_max_size`) | 999 km² | > 0 | Seuil de surface au-dessus duquel un plan d'eau est considéré comme un océan (eau salée). En dessous = lac d'eau douce. |
-| **Seuil de lac** (`lake_threshold`) | 5.0 | > 0 | Accumulation de flux minimale pour qu'une dépression crée un lac plutôt qu'une simple flaque. |
+| **Seuil de lac** (`lake_threshold`) | 20 m | > 0 | Profondeur minimale d'un lac. Les creux moins profonds sont comblés ; les sédiments remplissent déjà la plupart des bassins peu profonds, si bien que les valeurs basses changent peu la carte. |
 | **Itérations de rivières** (`river_iterations`) | 2000 | > 0 | Nombre de pas de simulation du tracé des rivières. Plus d'itérations = réseau fluvial plus long et ramifié. |
 | **Seuil d'affluent** (`river_affluent_threshold`) | 50.0 | > 0 | Accumulation de flux minimale pour qu'un ruisseau soit dessiné comme affluent sur la carte. |
 | **Seuil de rivière** (`river_threshold`) | 200.0 | > 0 | Accumulation minimale pour une rivière principale. |

@@ -39,6 +39,16 @@ static func cell_area_km2(params: Dictionary, width: int, height: int) -> float:
 	return maxf(PGPlanetGridContract.effective_cell_area_km2(radius_km, Vector2i(width, height)), 1e-6)
 
 
+## Profondeur (m) et taille (cellules) minimales d'un lac.
+static func lake_limits(params: Dictionary, width: int, height: int) -> Dictionary:
+	return {
+		"min_depth_m": maxf(float(params.get("lake_threshold", 5.0)), 0.01),
+		"min_cells": maxi(roundi(
+			float(params.get("freshwater_min_size", 32)) / cell_area_km2(params, width, height)
+		), 1),
+	}
+
+
 const NEIGHBORS: Array[Vector2i] = [
 	Vector2i(-1, -1), Vector2i(0, -1), Vector2i(1, -1),
 	Vector2i(-1, 0),                         Vector2i(1, 0),
@@ -64,6 +74,7 @@ func solve_surface_and_water(
 	saltwater_min_cells: int,
 	atmosphere_type: int,
 	polar_rows: int = 2,
+	closed_lakes: PackedByteArray = PackedByteArray(),
 ) -> Dictionary:
 	# Lot L11 : portage natif identique à l'octet (native/src/hydrology.cpp),
 	# environ 15 fois plus rapide. Le GDScript ci-dessous reste la référence et
@@ -73,7 +84,7 @@ func solve_surface_and_water(
 		return native.solve_surface_and_water(
 			geo_data, climate_data, initial_water_mask, width, height, sea_level,
 			min_lake_depth_m, min_lake_cells, saltwater_min_cells, atmosphere_type,
-			polar_rows
+			polar_rows, closed_lakes
 		)
 	var solve_start_usec: int = Time.get_ticks_usec()
 	var pixel_count := width * height
@@ -86,6 +97,13 @@ func solve_surface_and_water(
 	):
 		push_error("[Hydrology] Invalid input sizes for surface solve")
 		return {}
+	var ocean_mask := initial_water_mask
+	if closed_lakes.size() == pixel_count:
+		# Un lac fermé est un terminus du drainage, comme l'océan.
+		initial_water_mask = initial_water_mask.duplicate()
+		for index in range(pixel_count):
+			if initial_water_mask[index] == WATER_NONE and closed_lakes[index] != 0:
+				initial_water_mask[index] = WATER_FRESH
 
 	# Only the original and filled surfaces are required. The previous
 	# routing_surface duplicated another float per pixel solely to manufacture a
@@ -336,9 +354,13 @@ func solve_surface_and_water(
 	var priority_cursor := 0
 	var priority_scanned_cells := 0
 	var seam_children := PackedInt32Array()
-	var deep_fill_cells := PackedInt32Array()
-	deep_fill_cells.resize(pixel_count)
-	var deep_fill_count := 0
+	# Lit de chaque dépression, et part assez profonde pour en faire un lac.
+	var lake_bed_cells := PackedInt32Array()
+	lake_bed_cells.resize(pixel_count)
+	var lake_bed_count := 0
+	var deep_mask := PackedByteArray()
+	deep_mask.resize(pixel_count)
+	deep_mask.fill(0)
 	var filled_cell_count := 0
 	var lake_depth_threshold: float = maxf(min_lake_depth_m, MIN_ROUTING_EPSILON_M)
 	while pending_count > 0 or pit_head < pit_tail:
@@ -393,9 +415,10 @@ func solve_surface_and_water(
 				var fill_depth := current_level - neighbor_level
 				if fill_depth > MIN_ROUTING_EPSILON_M:
 					filled_cell_count += 1
+					lake_bed_cells[lake_bed_count] = neighbor
+					lake_bed_count += 1
 				if fill_depth >= lake_depth_threshold:
-					deep_fill_cells[deep_fill_count] = neighbor
-					deep_fill_count += 1
+					deep_mask[neighbor] = 1
 				pit_queue[pit_tail] = neighbor
 				pit_tail += 1
 			else:
@@ -417,9 +440,10 @@ func solve_surface_and_water(
 				var fill_depth := current_level - neighbor_level
 				if fill_depth > MIN_ROUTING_EPSILON_M:
 					filled_cell_count += 1
+					lake_bed_cells[lake_bed_count] = neighbor
+					lake_bed_count += 1
 				if fill_depth >= lake_depth_threshold:
-					deep_fill_cells[deep_fill_count] = neighbor
-					deep_fill_count += 1
+					deep_mask[neighbor] = 1
 				pit_queue[pit_tail] = neighbor
 				pit_tail += 1
 			else:
@@ -443,9 +467,10 @@ func solve_surface_and_water(
 				var fill_depth := current_level - neighbor_level
 				if fill_depth > MIN_ROUTING_EPSILON_M:
 					filled_cell_count += 1
+					lake_bed_cells[lake_bed_count] = neighbor
+					lake_bed_count += 1
 				if fill_depth >= lake_depth_threshold:
-					deep_fill_cells[deep_fill_count] = neighbor
-					deep_fill_count += 1
+					deep_mask[neighbor] = 1
 				pit_queue[pit_tail] = neighbor
 				pit_tail += 1
 			else:
@@ -469,9 +494,10 @@ func solve_surface_and_water(
 				var fill_depth := current_level - neighbor_level
 				if fill_depth > MIN_ROUTING_EPSILON_M:
 					filled_cell_count += 1
+					lake_bed_cells[lake_bed_count] = neighbor
+					lake_bed_count += 1
 				if fill_depth >= lake_depth_threshold:
-					deep_fill_cells[deep_fill_count] = neighbor
-					deep_fill_count += 1
+					deep_mask[neighbor] = 1
 				pit_queue[pit_tail] = neighbor
 				pit_tail += 1
 			else:
@@ -495,9 +521,10 @@ func solve_surface_and_water(
 				var fill_depth := current_level - neighbor_level
 				if fill_depth > MIN_ROUTING_EPSILON_M:
 					filled_cell_count += 1
+					lake_bed_cells[lake_bed_count] = neighbor
+					lake_bed_count += 1
 				if fill_depth >= lake_depth_threshold:
-					deep_fill_cells[deep_fill_count] = neighbor
-					deep_fill_count += 1
+					deep_mask[neighbor] = 1
 				pit_queue[pit_tail] = neighbor
 				pit_tail += 1
 			else:
@@ -521,9 +548,10 @@ func solve_surface_and_water(
 				var fill_depth := current_level - neighbor_level
 				if fill_depth > MIN_ROUTING_EPSILON_M:
 					filled_cell_count += 1
+					lake_bed_cells[lake_bed_count] = neighbor
+					lake_bed_count += 1
 				if fill_depth >= lake_depth_threshold:
-					deep_fill_cells[deep_fill_count] = neighbor
-					deep_fill_count += 1
+					deep_mask[neighbor] = 1
 				pit_queue[pit_tail] = neighbor
 				pit_tail += 1
 			else:
@@ -545,9 +573,10 @@ func solve_surface_and_water(
 				var fill_depth := current_level - neighbor_level
 				if fill_depth > MIN_ROUTING_EPSILON_M:
 					filled_cell_count += 1
+					lake_bed_cells[lake_bed_count] = neighbor
+					lake_bed_count += 1
 				if fill_depth >= lake_depth_threshold:
-					deep_fill_cells[deep_fill_count] = neighbor
-					deep_fill_count += 1
+					deep_mask[neighbor] = 1
 				pit_queue[pit_tail] = neighbor
 				pit_tail += 1
 			else:
@@ -571,9 +600,10 @@ func solve_surface_and_water(
 				var fill_depth := current_level - neighbor_level
 				if fill_depth > MIN_ROUTING_EPSILON_M:
 					filled_cell_count += 1
+					lake_bed_cells[lake_bed_count] = neighbor
+					lake_bed_count += 1
 				if fill_depth >= lake_depth_threshold:
-					deep_fill_cells[deep_fill_count] = neighbor
-					deep_fill_count += 1
+					deep_mask[neighbor] = 1
 				pit_queue[pit_tail] = neighbor
 				pit_tail += 1
 			else:
@@ -599,28 +629,29 @@ func solve_surface_and_water(
 	candidate_mask.fill(0)
 	var lake_candidate_cells := 0
 
-	# Only cells that were actually raised above the lake-depth threshold can be
-	# candidates. Priority-Flood records them while visiting the depression, so
+	# Only cells that were actually raised can be candidates; the lake then covers
+	# its whole bed up to the spill level, shallow margins included. Priority-Flood records them while visiting the depression, so
 	# climate filtering no longer rescans the complete map.
 	var climate_values := climate_data.to_float32_array()
-	for candidate_index in range(deep_fill_count):
-		var index := int(deep_fill_cells[candidate_index])
+	for candidate_index in range(lake_bed_count):
+		var index := int(lake_bed_cells[candidate_index])
 		var temperature := climate_values[index * 4]
 		if _temperature_allows_surface_fluid(temperature, atmosphere_type):
 			candidate_mask[index] = 1
 			lake_candidate_cells += 1
 	climate_values = PackedFloat32Array()
-	deep_fill_cells = PackedInt32Array()
+	lake_bed_cells = PackedInt32Array()
 	var candidate_ms: float = float(Time.get_ticks_usec() - candidate_start_usec) / 1000.0
 
 	var water_mask := initial_water_mask.duplicate()
 	var lake_components_start_usec: int = Time.get_ticks_usec()
 	var lake_component_stats := _retain_lake_components(
-		candidate_mask, water_mask, width, height, max(min_lake_cells, 1),
+		candidate_mask, deep_mask, water_mask, width, height, max(min_lake_cells, 1),
 		flow_direction,
 	)
 	var lake_components_ms: float = float(Time.get_ticks_usec() - lake_components_start_usec) / 1000.0
 	candidate_mask = PackedByteArray()
+	deep_mask = PackedByteArray()
 
 	# Every initial-water cell came directly from the sea-level shader, so an
 	# eventual component touches the ocean iff it contains at least one cell from
@@ -631,7 +662,7 @@ func solve_surface_and_water(
 	original = PackedFloat32Array()
 	var water_components_start_usec: int = Time.get_ticks_usec()
 	var water_stats := _classify_water_components(
-		water_mask, initial_water_mask, width, height,
+		water_mask, ocean_mask, width, height,
 		max(saltwater_min_cells, 1),
 	)
 	var water_components_ms: float = float(Time.get_ticks_usec() - water_components_start_usec) / 1000.0
@@ -915,7 +946,9 @@ func _accumulate_flow_reverse_priority_order(
 		if local_flux != flux[index]:
 			flux[index] = local_flux
 		if water_mask[index] != WATER_NONE:
-			terminal_flux += local_flux
+			local_precipitation += local_flux
+			if routing_parent[index] < 0:
+				terminal_flux += local_flux
 			continue
 		land_cells += 1
 		local_precipitation += local_flux
@@ -932,16 +965,21 @@ func _accumulate_flow_reverse_priority_order(
 	var processed_land_cells := 0
 	for order_offset in range(routing_order.size() - 1, -1, -1):
 		var current := int(routing_order[order_offset])
-		if current < 0 or current >= pixel_count or water_mask[current] != WATER_NONE:
+		if current < 0 or current >= pixel_count:
 			continue
-		processed_land_cells += 1
-		max_land_flux = maxf(max_land_flux, flux[current])
 		var target := int(routing_parent[current])
-		if target < 0 or target >= pixel_count:
-			terminal_flux += flux[current]
+		if water_mask[current] == WATER_NONE:
+			processed_land_cells += 1
+			max_land_flux = maxf(max_land_flux, flux[current])
+			if target < 0 or target >= pixel_count:
+				terminal_flux += flux[current]
+				continue
+		elif target < 0 or target >= pixel_count:
 			continue
 		flux[target] += flux[current]
-		if water_mask[target] != WATER_NONE:
+		# Un lac plein transmet son débit au déversoir ; l'océan et les lacs
+		# fermés, sans aval, le gardent.
+		if water_mask[target] != WATER_NONE and routing_parent[target] < 0:
 			terminal_flux += flux[current]
 
 	var unresolved_land_cells := land_cells - processed_land_cells
@@ -984,6 +1022,7 @@ func _priority_key_from_bits(raw_bits_signed: int, index: int) -> int:
 
 func _retain_lake_components(
 	candidates: PackedByteArray,
+	deep_mask: PackedByteArray,
 	water_mask: PackedByteArray,
 	width: int,
 	height: int,
@@ -1001,6 +1040,15 @@ func _retain_lake_components(
 	var retained_root := PackedByteArray()
 	retained_root.resize(run_count)
 	retained_root.fill(0)
+	var root_is_deep := PackedByteArray()
+	root_is_deep.resize(run_count)
+	root_is_deep.fill(0)
+	for run_index in range(run_count):
+		var deep_row := run_rows[run_index] * width
+		for x in range(run_starts[run_index], run_ends[run_index] + 1):
+			if deep_mask[deep_row + x] != 0:
+				root_is_deep[root_by_run[run_index]] = 1
+				break
 	var retained_components := 0
 	var retained_cells := 0
 	var removed_cells := 0
@@ -1009,7 +1057,7 @@ func _retain_lake_components(
 		var size := int(root_sizes[root])
 		if size <= 0:
 			continue
-		if size >= minimum_size:
+		if size >= minimum_size and root_is_deep[root] != 0:
 			retained_root[root] = 1
 			retained_components += 1
 			retained_cells += size

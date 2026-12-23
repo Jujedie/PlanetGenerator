@@ -32,6 +32,10 @@ static func admin() -> Object:
 			_admin = ClassDB.instantiate(ADMIN_CLASS)
 		if ClassDB.class_exists(HYDROLOGY_CLASS) and ClassDB.can_instantiate(HYDROLOGY_CLASS):
 			_hydrology = ClassDB.instantiate(HYDROLOGY_CLASS)
+			# Une bibliothèque compilée avant les bassins fermés donnerait des
+			# lacs différents du GDScript : on l'ignore.
+			if not _hydrology.has_method("find_closed_lakes"):
+				_hydrology = null
 	return _admin
 
 

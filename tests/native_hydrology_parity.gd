@@ -2,7 +2,8 @@ extends Node
 
 ## Parité du module natif d'hydrologie et d'érosion (lot L11) avec le GDScript.
 ##
-## PGHydrologySolver.solve_surface_and_water(), son accumulation ordonnée et
+## PGHydrologySolver.solve_surface_and_water(), son accumulation ordonnée,
+## PGDrainageBasins (comblement des creux, lacs sans exutoire) et
 ## PGFluvialErosion.erode()/erode_geo() sont exécutés en natif puis en
 ## GDScript sur des reliefs synthétiques (bruit, plateaux plats, dépressions,
 ## couture en X, cas sans terre) ; les résultats sont comparés octet par octet
@@ -14,6 +15,7 @@ extends Node
 
 var _failures: Array[String] = []
 var _checks := 0
+var _closed_lake_cells := 0
 
 
 func _ready() -> void:
@@ -41,6 +43,8 @@ func _run() -> void:
 		_check_case(case)
 
 	PGNative.set_enabled(true)
+	if _closed_lake_cells == 0:
+		_failures.append("aucun lac fermé dans les cas synthétiques, le bilan d'eau n'est pas couvert")
 	for failure in _failures:
 		print("NATIVE_HYDROLOGY_PARITY MISMATCH: ", failure)
 	var passed := _failures.is_empty()
@@ -83,6 +87,7 @@ func _check_case(case: Dictionary) -> void:
 				int(surface["routing_seam_links"]), surface["routing_order"], lake[3]
 			)
 		)
+		_check_basins(sub, solver, maps, w, h, sea, lake, atmosphere_type)
 
 	var heights := PackedFloat32Array()
 	var bedrock := PackedFloat32Array()
@@ -118,6 +123,43 @@ func _check_case(case: Dictionary) -> void:
 		)
 
 
+## Bassins fermés : comblement (avec et sans sédiments), bilan d'eau des lacs,
+## puis routage avec ces lacs.
+func _check_basins(sub: String, solver: PGHydrologySolver, maps: Dictionary, w: int, h: int,
+		sea: float, lake: Array, atmosphere_type: int) -> void:
+	var geo: PackedByteArray = maps["geo"]
+	var climate: PackedByteArray = maps["climate"]
+	for source in [PackedByteArray(), maps["source_geo"]]:
+		_compare("%s condition_relief sédiments=%s" % [sub, not source.is_empty()], func():
+			return PGDrainageBasins.condition_relief(
+				geo, source, w, h, sea, lake[0], lake[1], lake[3], 0.2
+			)
+		)
+	var relief: PackedByteArray = PGDrainageBasins.condition_relief(
+		geo, maps["source_geo"], w, h, sea, lake[0], lake[1], lake[3], 0.2
+	)["geo_data"]
+	var heights := relief.to_float32_array()
+	var ocean := PackedByteArray()
+	ocean.resize(w * h)
+	for i in range(w * h):
+		ocean[i] = 1 if heights[i * 4] < sea else 0
+	_compare(sub + " find_closed_lakes", func():
+		return PGDrainageBasins.find_closed_lakes(
+			relief, climate, ocean, w, h, lake[0], lake[1], lake[3]
+		)
+	)
+	var closed: PackedByteArray = PGDrainageBasins.find_closed_lakes(
+		relief, climate, ocean, w, h, lake[0], lake[1], lake[3]
+	)["closed_lakes"]
+	_closed_lake_cells += closed.count(1)
+	_compare(sub + " solve_surface_and_water avec lacs fermés", func():
+		return solver.solve_surface_and_water(
+			relief, climate, ocean, w, h, sea, lake[0], lake[1], lake[2],
+			atmosphere_type, lake[3], closed
+		)
+	)
+
+
 ## Relief : bruit continental + plateaux exactement plats + dépressions.
 func _synthetic(w: int, h: int, seed_value: int, sea: float, flat_ratio: float) -> Dictionary:
 	var noise := FastNoiseLite.new()
@@ -127,6 +169,8 @@ func _synthetic(w: int, h: int, seed_value: int, sea: float, flat_ratio: float) 
 	var pixel_count := w * h
 	var geo := PackedFloat32Array()
 	geo.resize(pixel_count * 4)
+	var source_geo := PackedFloat32Array()
+	source_geo.resize(pixel_count * 4)
 	var climate := PackedFloat32Array()
 	climate.resize(pixel_count * 4)
 	var mask := PackedByteArray()
@@ -147,10 +191,13 @@ func _synthetic(w: int, h: int, seed_value: int, sea: float, flat_ratio: float) 
 				elevation -= 300.0  # cuvette ponctuelle
 			geo[i * 4] = elevation
 			geo[i * 4 + 1] = clampf(0.5 + n, 0.0, 1.0)
+			source_geo[i * 4] = elevation + maxf(n, 0.0) * 400.0  # relief avant érosion
+			# Indice de pluie P / (P + 1000 mm), de l'aride au très humide.
+			climate[i * 4 + 1] = clampf(0.35 - n * 0.8, 0.0, 0.9)
 			climate[i * 4] = 40.0 - 80.0 * absf(float(y) / float(h) - 0.5) * 2.0 + n * 400.0
 			mask[i] = 1 if elevation < sea else 0
 			flux[i] = rng.randf_range(-0.1, 2.0)
-	return {"geo": geo.to_byte_array(), "climate": climate.to_byte_array(), "mask": mask, "flux": flux.to_byte_array()}
+	return {"geo": geo.to_byte_array(), "source_geo": source_geo.to_byte_array(), "climate": climate.to_byte_array(), "mask": mask, "flux": flux.to_byte_array()}
 
 
 func _row_geometry(w: int, h: int, radius_km: float) -> Array:

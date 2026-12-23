@@ -2,6 +2,8 @@ extends RefCounted
 ## Phase « ÉROSION FLUVIALE » (lot L11) : FastScape implicite et diffusion de
 ## versant sur l'altitude de la texture geo, entre les cratères et le climat.
 ##
+## Les petits creux restants sont ensuite comblés (PGDrainageBasins).
+##
 ## Le climat est calculé ensuite sur le relief érodé, ce qui garde température,
 ## lacs et biomes cohérents avec les vallées. L'érosion utilise donc une pluie
 ## uniforme : l'aire drainée tient lieu de débit.
@@ -21,6 +23,8 @@ const AREA_EXPONENT := 0.45
 ## Contraste d'érodabilité entre roche tendre (dureté 0) et dure (dureté 1) :
 ## K varie de 1,5 K à 0,5 K selon le canal G de la texture geo.
 const BEDROCK_CONTRAST := 0.5
+## Part de la matière érodée qui se dépose dans les bassins fermés du trajet.
+const SEDIMENT_DELIVERY := 0.2
 ## Types de planète sans écoulement de surface.
 const DRY_TYPES := [PGPlanetData.TYPE_NO_ATMOS, PGPlanetData.TYPE_STERILE, PGPlanetData.TYPE_GAZEUZE]
 
@@ -37,10 +41,15 @@ func run(params: Dictionary, w: int, h: int) -> void:
 	if atmosphere_type in DRY_TYPES:
 		print("[Orchestrator] ⏭️ Érosion fluviale ignorée (pas d'écoulement de surface)")
 		return
+	_fill_small_hollows(params, w, h, _erode(params, w, h))
+
+
+## Renvoie la texture geo d'avant l'érosion, vide si rien n'a été érodé.
+func _erode(params: Dictionary, w: int, h: int) -> PackedByteArray:
 	var config := build_config(params, w, h)
 	if float(config["erodibility"]) <= 0.0 and float(config["hillslope_diffusivity"]) <= 0.0:
 		print("[Orchestrator] ⏭️ Érosion fluviale désactivée")
-		return
+		return PackedByteArray()
 
 	print("[Orchestrator] 🏞️ Érosion fluviale (FastScape, %d pas, %.2f Myr, natif=%s)" % [
 		TIME_STEPS, float(config["duration_yr"]) / 1.0e6, PGNative.hydrology() != null
@@ -53,7 +62,7 @@ func run(params: Dictionary, w: int, h: int) -> void:
 	)
 	if result.is_empty():
 		push_error("[Orchestrator] Érosion fluviale en échec, relief conservé")
-		return
+		return PackedByteArray()
 	ctx.rd.texture_update(ctx.gpu.textures["geo"], 0, result["geo_data"])
 	var stats: Dictionary = Dictionary(result["stats"]).duplicate()
 	stats["phase_wall_ms"] = float(Time.get_ticks_usec() - started) / 1000.0
@@ -64,6 +73,33 @@ func run(params: Dictionary, w: int, h: int) -> void:
 		" -> ", snappedf(float(stats.get("mean_land_height_after_m", 0.0)), 0.1), " m",
 		" | incision max ", snappedf(float(stats.get("max_incision_m", 0.0)), 0.1), " m",
 		" | ", snappedf(float(stats["phase_wall_ms"]), 0.1), " ms",
+	)
+	return geo_data
+
+
+## Comble les creux trop petits pour un lac (sédiments). Fait ici, avant le
+## climat, pour que toutes les cartes lisent le même relief et qu'aucune rivière
+## n'ait à remonter pour sortir d'un creux.
+func _fill_small_hollows(params: Dictionary, w: int, h: int, source_geo: PackedByteArray) -> void:
+	var started := Time.get_ticks_usec()
+	var limits := PGHydrologySolver.lake_limits(params, w, h)
+	var result := PGDrainageBasins.condition_relief(
+		ctx.gpu.readback_texture_raw("geo"), source_geo, w, h, float(params.get("sea_level", 0.0)),
+		float(limits["min_depth_m"]), int(limits["min_cells"]),
+		PGHydrologySolver.polar_outlet_rows(h, maxf(float(params.get("planet_radius", 150.0)), 1.0)),
+		SEDIMENT_DELIVERY
+	)
+	if result.is_empty():
+		push_error("[Orchestrator] Comblement des creux en échec, relief conservé")
+		return
+	ctx.rd.texture_update(ctx.gpu.textures["geo"], 0, result["geo_data"])
+	var stats: Dictionary = result["stats"]
+	ctx.last_erosion_stats["hollows"] = stats
+	ctx.last_erosion_stats["hollows_wall_ms"] = float(Time.get_ticks_usec() - started) / 1000.0
+	print(
+		"    Creux comblés : ", stats["raised_cells"], " cellules, ", snappedf(float(stats["max_raise_m"]), 0.1),
+		" m au plus | bassins gardés : ", stats["basins_kept"], ", ensablés : ", stats["basins_silted"],
+		" | ", snappedf(float(ctx.last_erosion_stats["hollows_wall_ms"]), 0.1), " ms",
 	)
 
 

@@ -6,6 +6,10 @@ extends RefCounted
 ## l'enchaînement, le minutage et l'annulation. Une instance est créée pour
 ## chaque exécution, elle ne conserve donc aucune référence durable.
 
+## Bassin versant (km², au débit moyen de la planète) à partir duquel un cours
+## d'eau apparaît sur la carte ; une rivière en draine 4 fois plus, un fleuve 16.
+const RIVER_CATCHMENT_KM2 := 250.0
+
 var ctx: PGGPUOrchestrator
 
 
@@ -70,7 +74,8 @@ func run(params: Dictionary, w: int, h: int) -> void:
 		print("  ⏭️ Planète sans eau liquide (type=", atmosphere_type, ")")
 		return
 
-	var lake_threshold := maxf(float(params.get("lake_threshold", 5.0)), 0.01)
+	var limits := PGHydrologySolver.lake_limits(params, w, h)
+	var lake_threshold := float(limits["min_depth_m"])
 	var river_precip_scale := maxf(float(params.get("river_precip_scale", 1.0)), 0.0)
 	# Grandeurs physiques (lot L11, pour le pipeline tuilé de L8) : le flux
 	# local vaut précipitation × aire de la cellule en km², et la bande polaire
@@ -79,7 +84,7 @@ func run(params: Dictionary, w: int, h: int) -> void:
 	var cell_area_km2 := PGHydrologySolver.cell_area_km2(params, w, h)
 	# Tailles minimales des masses d'eau en km², converties en cellules.
 	var saltwater_min_size := maxi(roundi(float(params.get("saltwater_min_size", 1000)) / cell_area_km2), 1)
-	var freshwater_min_size := maxi(roundi(float(params.get("freshwater_min_size", 32)) / cell_area_km2), 1)
+	var freshwater_min_size := int(limits["min_cells"])
 	var polar_rows := PGHydrologySolver.polar_outlet_rows(h, radius_km)
 
 	print("  Seed: ", seed_val, " | Sea Level: ", sea_level)
@@ -106,6 +111,17 @@ func run(params: Dictionary, w: int, h: int) -> void:
 	print("  • Priority-Flood convergent et classification des bassins...")
 	var surface_started := Time.get_ticks_usec()
 	var solver := PGHydrologySolver.new()
+	# Bilan d'eau des bassins fermés, là où le fluide est de l'eau de pluie :
+	# un bassin aride ne se remplit pas jusqu'à son seuil.
+	var closed_lakes := PackedByteArray()
+	var basin_stats := {}
+	if atmosphere_type in [PGPlanetData.TYPE_TERRAN, PGPlanetData.TYPE_DEAD]:
+		var basins := PGDrainageBasins.find_closed_lakes(
+			geo_data, climate_data, initial_water_mask, w, h, lake_threshold,
+			freshwater_min_size, polar_rows
+		)
+		closed_lakes = basins.get("closed_lakes", PackedByteArray())
+		basin_stats = basins.get("stats", {})
 	var surface_result := solver.solve_surface_and_water(
 		geo_data,
 		climate_data,
@@ -118,6 +134,7 @@ func run(params: Dictionary, w: int, h: int) -> void:
 		saltwater_min_size,
 		atmosphere_type,
 		polar_rows,
+		closed_lakes,
 	)
 	var surface_wall_ms := float(Time.get_ticks_usec() - surface_started) / 1000.0
 	# Geo/climate are no longer needed on CPU after the exact surface solve.
@@ -147,6 +164,7 @@ func run(params: Dictionary, w: int, h: int) -> void:
 	_dispatch_hydrology_water_color(w, h, groups_x, groups_y, atmosphere_type)
 	var mask_upload_queue_ms := float(Time.get_ticks_usec() - mask_upload_started) / 1000.0
 	ctx.last_hydrology_stats = Dictionary(surface_result["stats"]).duplicate()
+	ctx.last_hydrology_stats.merge(basin_stats, true)
 	ctx.last_hydrology_stats["texture_init_ms"] = texture_init_ms
 	ctx.last_hydrology_stats["initial_fill_and_input_readback_ms"] = fill_and_input_ms
 	ctx.last_hydrology_stats["surface_solver_wall_ms"] = surface_wall_ms
@@ -256,9 +274,17 @@ func run(params: Dictionary, w: int, h: int) -> void:
 	var map_area_km2 := float(logical.x) * float(logical.y)
 	var reference_area_km2 := 2000.0 * 1000.0
 	var density_scale := clampf(sqrt(reference_area_km2 / maxf(map_area_km2, 1.0)), 0.5, 4.0)
-	var river_affluent_threshold := max_flux * 0.005 * density_scale
-	var river_riviere_threshold := max_flux * 0.02 * density_scale
-	var river_fleuve_threshold := max_flux * 0.08 * density_scale
+	# Un lac plein transmet son débit : un seul grand fleuve peut porter une
+	# part énorme du total. Le seuil est donc aussi borné par le débit moyen
+	# d'un bassin versant type, sinon ce fleuve effacerait tous les autres.
+	var mean_flux_per_km2 := (
+		float(ctx.last_hydrology_stats.get("local_precipitation", 0.0)) / maxf(map_area_km2, 1.0)
+	)
+	var river_affluent_threshold := minf(
+		max_flux * 0.005 * density_scale, mean_flux_per_km2 * RIVER_CATCHMENT_KM2
+	)
+	var river_riviere_threshold := river_affluent_threshold * 4.0
+	var river_fleuve_threshold := river_affluent_threshold * 16.0
 	if max_flux <= 0.0:
 		river_affluent_threshold = INF
 		river_riviere_threshold = INF

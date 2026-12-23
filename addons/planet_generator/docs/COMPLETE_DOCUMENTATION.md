@@ -10,7 +10,12 @@ This is the complete integration manual for the Godot addon edition of Planet Ge
 The addon runs the generation core directly inside the consuming Godot project. It does not require the standalone Planet Generator UI.
 
 
-## 0.0. What changed in 4.1.0
+## 0.0. What changed in 4.2.0
+
+- **Outputs changed on purpose** (`PGPlanetDescriptor.OUTPUT_REVISION` = 3): rain within Earth-like records, no river flowing uphill, lakes sized by a water balance, “Oasis” limited to small desert ponds. Regenerate saved planets to benefit; already exported planets still load.
+- The public API is unchanged. Rebuild or update the native library: an older one is ignored and the slower GDScript path is used.
+
+## 0.0.1. What changed in 4.1.0
 
 - **Generate only the maps you need.** `PlanetGenerationSpec.only_maps(["biome_colored"])` still simulates the whole planet, but stops at the last phase the requested maps depend on (a biome map skips the administrative regions, resources and the final map). Maps that are requested come out byte for byte identical to a full generation. See section 12.
 - New spec property `simulate_all_phases` (default `false`) to run every phase anyway.

@@ -112,6 +112,9 @@ const uint FLAG_RIPARIAN = 64u;
 const uint FLAG_WETLAND = 128u;
 const uint FLAG_NOT_ICE = 256u;
 const uint FLAG_MEDITERRANEAN = 512u;
+const uint FLAG_OASIS = 1024u;
+// Une oasis est un point d'eau : au-delà de cette largeur (km), c'est un lac.
+const float OASIS_MAX_WIDTH_KM = 6.0;
 
 // Contexte climatique saisonnier du pixel (rempli dans main).
 struct ClimateContext {
@@ -121,6 +124,7 @@ struct ClimateContext {
     float aridity_limit;  // mm/an (Köppen : 20 T + 280)
     bool riparian;
     bool wetland;
+    bool small_pond;      // eau douce de moins de OASIS_MAX_WIDTH_KM
     bool use_seasons;     // false sans atmosphère ou hors type terrestre
     float ascent;         // cm/s, < 0 sous la subsidence subtropicale
     float westerly;       // composante est du vent de surface (m/s)
@@ -143,6 +147,8 @@ bool climate_flags_allow(uint flags, ClimateContext ctx) {
     if ((flags & FLAG_ARID) != 0u && ctx.precipitation >= ctx.aridity_limit) return false;
     if ((flags & FLAG_HYPERARID) != 0u && ctx.precipitation >= ctx.aridity_limit * 0.5) return false;
     if ((flags & FLAG_TROPICAL) != 0u && ctx.cold_month < 18.0) return false;
+    if ((flags & FLAG_OASIS) != 0u
+        && (!ctx.small_pond || ctx.warm_month < 18.0)) return false;
     // Climat méditerranéen (Cs) : bord polaire de la subsidence subtropicale,
     // hivers doux. Faute de saisonnalité des pluies, la subsidence annuelle
     // sert d'indicateur de l'été sec.
@@ -450,6 +456,22 @@ void main() {
     climate_ctx.aridity_limit = max(20.0 * temp_with_noise + 280.0, 0.0);
     climate_ctx.riparian = false;
     climate_ctx.wetland = false;
+    climate_ctx.small_pond = false;
+    if (climate_ctx.use_seasons && is_freshwater) {
+        // Petit point d'eau : aucune autre eau sur trois anneaux de seize
+        // directions, le premier à OASIS_MAX_WIDTH_KM. Les anneaux suivants
+        // écartent les bras étroits des grands lacs.
+        vec2 pond_cell_km = pg_cell_size_km(pixel, width, height, radius_km);
+        climate_ctx.small_pond = true;
+        for (int k = 0; k < 48 && climate_ctx.small_pond; k++) {
+            float angle = float(k) * 0.39269908;
+            float distance_km = OASIS_MAX_WIDTH_KM * (1.0 + 0.5 * float(k / 16));
+            ivec2 offset = ivec2(round(vec2(cos(angle), sin(angle)) * distance_km
+                / max(pond_cell_km, vec2(0.05))));
+            climate_ctx.small_pond =
+                imageLoad(water_mask, pg_wrap_cell(pixel + offset, width, height)).r == 0u;
+        }
+    }
     climate_ctx.ascent = physics.a;
     climate_ctx.westerly = climate.b;
     climate_ctx.amplitude = physics.g;

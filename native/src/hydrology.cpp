@@ -192,11 +192,21 @@ Runs build_binary_runs_8(const uint8_t *mask, int64_t width, int64_t height) {
 	return runs;
 }
 
-Dictionary retain_lake_components(const uint8_t *candidates, uint8_t *water_mask, int64_t width,
+Dictionary retain_lake_components(const uint8_t *candidates, const uint8_t *deep_mask, uint8_t *water_mask, int64_t width,
 		int64_t height, int64_t minimum_size, uint8_t *flow_direction) {
 	Runs runs = build_binary_runs_8(candidates, width, height);
 	const size_t run_count = runs.starts.size();
 	std::vector<uint8_t> retained_root(run_count, 0);
+	std::vector<uint8_t> root_is_deep(run_count, 0);
+	for (size_t run_index = 0; run_index < run_count; run_index++) {
+		const int64_t row = int64_t(runs.rows[run_index]) * width;
+		for (int64_t x = runs.starts[run_index]; x <= runs.ends[run_index]; x++) {
+			if (deep_mask[row + x] != 0) {
+				root_is_deep[runs.root_by_run[run_index]] = 1;
+				break;
+			}
+		}
+	}
 	int64_t retained_components = 0;
 	int64_t retained_cells = 0;
 	int64_t removed_cells = 0;
@@ -205,7 +215,7 @@ Dictionary retain_lake_components(const uint8_t *candidates, uint8_t *water_mask
 		if (size <= 0) {
 			continue;
 		}
-		if (size >= minimum_size) {
+		if (size >= minimum_size && root_is_deep[root] != 0) {
 			retained_root[root] = 1;
 			retained_components++;
 			retained_cells += size;
@@ -307,7 +317,7 @@ void merge_into(Dictionary &target, const Dictionary &source) {
 Dictionary hydrology_solve_surface_and_water(const PackedByteArray &geo_data, const PackedByteArray &climate_data,
 		const PackedByteArray &initial_water_mask_data, int64_t width, int64_t height, double sea_level,
 		double min_lake_depth_m, int64_t min_lake_cells, int64_t saltwater_min_cells, int64_t atmosphere_type,
-		int64_t polar_rows) {
+		int64_t polar_rows, const PackedByteArray &closed_lakes) {
 	(void)sea_level;
 	const int64_t solve_start_usec = now_usec();
 	const int64_t pixel_count = width * height;
@@ -318,7 +328,19 @@ Dictionary hydrology_solve_surface_and_water(const PackedByteArray &geo_data, co
 	}
 
 	const uint8_t *geo = geo_data.ptr();
-	const uint8_t *initial_water_mask = initial_water_mask_data.ptr();
+	const uint8_t *ocean_mask = initial_water_mask_data.ptr();
+	// Un lac fermé est un terminus du drainage, comme l'océan.
+	PackedByteArray outlet_mask_data = initial_water_mask_data;
+	if (closed_lakes.size() == pixel_count) {
+		uint8_t *outlet_mask = outlet_mask_data.ptrw();
+		const uint8_t *closed = closed_lakes.ptr();
+		for (int64_t index = 0; index < pixel_count; index++) {
+			if (outlet_mask[index] == WATER_NONE && closed[index] != 0) {
+				outlet_mask[index] = WATER_FRESH;
+			}
+		}
+	}
+	const uint8_t *initial_water_mask = outlet_mask_data.ptr();
 
 	std::vector<float> original(pixel_count);
 	PackedInt32Array routing_parent_array;
@@ -449,8 +471,9 @@ Dictionary hydrology_solve_surface_and_water(const PackedByteArray &geo_data, co
 	int64_t priority_cursor = 0;
 	int64_t priority_scanned_cells = 0;
 	std::vector<int32_t> seam_children;
-	std::vector<int32_t> deep_fill_cells;
-	deep_fill_cells.reserve(1024);
+	std::vector<int32_t> lake_bed_cells;
+	lake_bed_cells.reserve(1024);
+	std::vector<uint8_t> deep_mask(pixel_count, 0);
 	int64_t filled_cell_count = 0;
 	const double lake_depth_threshold = maxf(min_lake_depth_m, MIN_ROUTING_EPSILON_M);
 
@@ -508,9 +531,10 @@ Dictionary hydrology_solve_surface_and_water(const PackedByteArray &geo_data, co
 				const double fill_depth = current_level - neighbor_level;
 				if (fill_depth > MIN_ROUTING_EPSILON_M) {
 					filled_cell_count++;
+					lake_bed_cells.push_back(int32_t(neighbor));
 				}
 				if (fill_depth >= lake_depth_threshold) {
-					deep_fill_cells.push_back(int32_t(neighbor));
+					deep_mask[neighbor] = 1;
 				}
 				pit_queue[pit_tail++] = int32_t(neighbor);
 			} else {
@@ -544,24 +568,24 @@ Dictionary hydrology_solve_surface_and_water(const PackedByteArray &geo_data, co
 	std::vector<uint8_t> candidate_mask(pixel_count, 0);
 	int64_t lake_candidate_cells = 0;
 	const uint8_t *climate = climate_data.ptr();
-	for (int32_t index : deep_fill_cells) {
+	for (int32_t index : lake_bed_cells) {
 		const double temperature = read_f32(climate, int64_t(index) * 16);
 		if (temperature_allows_surface_fluid(temperature, atmosphere_type)) {
 			candidate_mask[index] = 1;
 			lake_candidate_cells++;
 		}
 	}
-	std::vector<int32_t>().swap(deep_fill_cells);
+	std::vector<int32_t>().swap(lake_bed_cells);
 	const double candidate_ms = elapsed_ms(candidate_start_usec);
 
-	PackedByteArray water_mask_array = initial_water_mask_data;
+	PackedByteArray water_mask_array = outlet_mask_data;
 	uint8_t *water_mask = water_mask_array.ptrw();
 	// ptrw() a pu copier le tableau (copie sur écriture) : flow_direction est
 	// relu ici pour écrire dans le tampon définitif.
 	flow_direction = flow_direction_array.ptrw();
 	const int64_t lake_components_start_usec = now_usec();
 	Dictionary lake_component_stats = retain_lake_components(
-			candidate_mask.data(), water_mask, width, height, maxi(min_lake_cells, 1), flow_direction);
+			candidate_mask.data(), deep_mask.data(), water_mask, width, height, maxi(min_lake_cells, 1), flow_direction);
 	const double lake_components_ms = elapsed_ms(lake_components_start_usec);
 	std::vector<uint8_t>().swap(candidate_mask);
 
@@ -569,7 +593,7 @@ Dictionary hydrology_solve_surface_and_water(const PackedByteArray &geo_data, co
 	std::vector<float>().swap(original);
 	const int64_t water_components_start_usec = now_usec();
 	Dictionary water_stats = classify_water_components(
-			water_mask, initial_water_mask, width, height, maxi(saltwater_min_cells, 1));
+			water_mask, ocean_mask, width, height, maxi(saltwater_min_cells, 1));
 	const double water_components_ms = elapsed_ms(water_components_start_usec);
 
 	const double surface_total_ms = elapsed_ms(solve_start_usec);
@@ -653,7 +677,10 @@ Dictionary hydrology_accumulate_flow_ordered(const PackedInt32Array &routing_par
 			flux[index] = float(local_flux);
 		}
 		if (water_mask[index] != WATER_NONE) {
-			terminal_flux += local_flux;
+			local_precipitation += local_flux;
+			if (routing_parent[index] < 0) {
+				terminal_flux += local_flux;
+			}
 			continue;
 		}
 		land_cells++;
@@ -674,18 +701,24 @@ Dictionary hydrology_accumulate_flow_ordered(const PackedInt32Array &routing_par
 	int64_t processed_land_cells = 0;
 	for (int64_t order_offset = order_size - 1; order_offset >= 0; order_offset--) {
 		const int64_t current = routing_order[order_offset];
-		if (current < 0 || current >= pixel_count || water_mask[current] != WATER_NONE) {
+		if (current < 0 || current >= pixel_count) {
 			continue;
 		}
-		processed_land_cells++;
-		max_land_flux = maxf(max_land_flux, flux[current]);
 		const int64_t target = routing_parent[current];
-		if (target < 0 || target >= pixel_count) {
-			terminal_flux += flux[current];
+		if (water_mask[current] == WATER_NONE) {
+			processed_land_cells++;
+			max_land_flux = maxf(max_land_flux, flux[current]);
+			if (target < 0 || target >= pixel_count) {
+				terminal_flux += flux[current];
+				continue;
+			}
+		} else if (target < 0 || target >= pixel_count) {
 			continue;
 		}
 		flux[target] = float(double(flux[target]) + double(flux[current]));
-		if (water_mask[target] != WATER_NONE) {
+		// Un lac plein transmet son débit au déversoir ; l'océan et les lacs
+		// fermés, sans aval, le gardent.
+		if (water_mask[target] != WATER_NONE && routing_parent[target] < 0) {
 			terminal_flux += flux[current];
 		}
 	}

@@ -10,8 +10,14 @@ void PGNativeHydrology::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_version"), &PGNativeHydrology::get_version);
 	ClassDB::bind_method(D_METHOD("solve_surface_and_water", "geo_data", "climate_data", "initial_water_mask",
 								 "width", "height", "sea_level", "min_lake_depth_m", "min_lake_cells",
-								 "saltwater_min_cells", "atmosphere_type", "polar_rows"),
+								 "saltwater_min_cells", "atmosphere_type", "polar_rows", "closed_lakes"),
 			&PGNativeHydrology::solve_surface_and_water);
+	ClassDB::bind_method(D_METHOD("condition_relief", "geo_data", "source_geo", "width", "height", "sea_level",
+								 "min_depth_m", "min_cells", "polar_rows", "delivery"),
+			&PGNativeHydrology::condition_relief);
+	ClassDB::bind_method(D_METHOD("find_closed_lakes", "geo_data", "climate_data", "ocean_mask", "width",
+								 "height", "min_depth_m", "min_cells", "polar_rows"),
+			&PGNativeHydrology::find_closed_lakes);
 	ClassDB::bind_method(D_METHOD("accumulate_flow_ordered", "routing_parent", "water_mask", "local_flux_data",
 								 "width", "height", "flow_direction", "seam_links", "routing_order", "polar_rows"),
 			&PGNativeHydrology::accumulate_flow_ordered);
@@ -23,15 +29,31 @@ void PGNativeHydrology::_bind_methods() {
 }
 
 String PGNativeHydrology::get_version() const {
-	return "1";
+	return "2";
 }
 
 Dictionary PGNativeHydrology::solve_surface_and_water(const PackedByteArray &geo_data,
 		const PackedByteArray &climate_data, const PackedByteArray &initial_water_mask, int64_t width,
 		int64_t height, double sea_level, double min_lake_depth_m, int64_t min_lake_cells,
-		int64_t saltwater_min_cells, int64_t atmosphere_type, int64_t polar_rows) {
+		int64_t saltwater_min_cells, int64_t atmosphere_type, int64_t polar_rows,
+		const PackedByteArray &closed_lakes) {
 	return pg::hydrology_solve_surface_and_water(geo_data, climate_data, initial_water_mask, width, height,
-			sea_level, min_lake_depth_m, min_lake_cells, saltwater_min_cells, atmosphere_type, polar_rows);
+			sea_level, min_lake_depth_m, min_lake_cells, saltwater_min_cells, atmosphere_type, polar_rows,
+			closed_lakes);
+}
+
+Dictionary PGNativeHydrology::condition_relief(const PackedByteArray &geo_data, const PackedByteArray &source_geo,
+		int64_t width, int64_t height, double sea_level, double min_depth_m, int64_t min_cells, int64_t polar_rows,
+		double delivery) {
+	return pg::drainage_condition_relief(
+			geo_data, source_geo, width, height, sea_level, min_depth_m, min_cells, polar_rows, delivery);
+}
+
+Dictionary PGNativeHydrology::find_closed_lakes(const PackedByteArray &geo_data,
+		const PackedByteArray &climate_data, const PackedByteArray &ocean_mask, int64_t width, int64_t height,
+		double min_depth_m, int64_t min_cells, int64_t polar_rows) {
+	return pg::drainage_find_closed_lakes(
+			geo_data, climate_data, ocean_mask, width, height, min_depth_m, min_cells, polar_rows);
 }
 
 Dictionary PGNativeHydrology::accumulate_flow_ordered(const PackedInt32Array &routing_parent,

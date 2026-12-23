@@ -2,6 +2,16 @@
 
 All notable changes to Planet Generator (standalone application and Godot add-on, which share one code base under `addons/planet_generator/`). The add-on keeps a more detailed, lot-by-lot history in [`addons/planet_generator/docs/CHANGELOG_ADDON.md`](addons/planet_generator/docs/CHANGELOG_ADDON.md).
 
+## 4.2.0 — Realistic rain, lakes and rivers
+
+**The same seed no longer gives the same planet as 4.1.0** (`PGPlanetDescriptor.OUTPUT_REVISION` = 3): rain, small hollows, lakes, rivers and the biomes that depend on them change.
+
+- **Rain stays within what Earth records.** Ocean evaporation is capped by the available energy, only 30 % of the water condensed by a mountain range falls on it, and local detail redistributes rain instead of adding some. Wettest land cell on a warm, humid 637 km planet: 72.7 → 15.1 m/yr; Earth-like 500 km: 45.1 → 8.4 m/yr, with a global mean of 927 mm/yr (Earth: about 990).
+- **Rivers no longer climb out of hollows.** About 4 to 6 % of river cells used to flow towards a higher cell, by up to 495 m. Hollows too small to hold a lake are now filled at the end of the erosion phase, as are larger basins that receive enough sediment.
+- **Lakes follow a water balance.** An arid basin no longer fills up to its spill point: it keeps a smaller closed lake whose evaporation matches the inflow. A full lake passes its flow on to its outlet. Fresh water covers 11.4 → 6.9 % of the land on the 637 km planet, 3.1 → 2.3 % on the Earth-like one.
+- **`lake_threshold` is now the minimum depth of a lake.** Shallower hollows are filled. Low values change little, because sediment already fills most shallow basins.
+- **“Oasis” means an oasis.** The biome is limited to small water bodies in warm deserts; large lakes in dry climates are now “Lac d'eau douce”.
+
 ## 4.1.0 — Generate a single map on demand
 
 - **Only simulate what the requested maps need.** A planet is still simulated whole, but the simulation now stops at the last phase the requested maps depend on: a biome map skips the administrative regions, the resources and the final map. Requested maps are byte-identical to a full generation. Example (Earth-like, 150 km, software GPU, no native library): full generation 14.1 s, biome map 5.7 s, plate map 0.2 s. The gain grows with the planet: the ocean regions alone took 22 s of 50 s at 2048×1024.

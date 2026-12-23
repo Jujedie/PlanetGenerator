@@ -217,6 +217,7 @@ const CLIMATE_FLAG_RIPARIAN := 64    # bord d'une rivière
 const CLIMATE_FLAG_WETLAND := 128    # grande rivière en plaine (inondation)
 const CLIMATE_FLAG_NOT_ICE := 256    # Tw >= 0 °C
 const CLIMATE_FLAG_MEDITERRANEAN := 512  # subsidence subtropicale, Tc >= -3 °C (Cs)
+const CLIMATE_FLAG_OASIS := 1024     # petit point d'eau douce en climat BW, Tw >= 18 °C
 
 static var BIOME_CLIMATE_FLAGS: Dictionary = {
 	"Calotte Glaciaire": CLIMATE_FLAG_ICE,
@@ -240,6 +241,7 @@ static var BIOME_CLIMATE_FLAGS: Dictionary = {
 	"Désert de Sable": CLIMATE_FLAG_HYPERARID,
 	"Désert Rocheux (Badlands)": CLIMATE_FLAG_ARID,
 	"Désert Extrême": CLIMATE_FLAG_HYPERARID,
+	"Oasis": CLIMATE_FLAG_HYPERARID | CLIMATE_FLAG_OASIS,
 	"Ripisylve": CLIMATE_FLAG_RIPARIAN,
 	"Plaine Inondable": CLIMATE_FLAG_WETLAND,
 }

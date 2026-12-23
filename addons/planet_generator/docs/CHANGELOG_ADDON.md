@@ -1,5 +1,19 @@
 # Planet Generator Addon — Changelog
 
+## 4.2.0
+
+Pluies, creux, lacs et rivières. `PGPlanetDescriptor.OUTPUT_REVISION` passe à 3 : une même graine ne redonne pas la planète de la 4.1.0. API publique inchangée.
+
+- `climate_moisture.glsl` : évaporation océanique plafonnée par l'énergie disponible, efficacité orographique de 30 %, évapotranspiration bornée par l'aridité, subsidence subtropicale plus sèche, échanges turbulents bornés par la saturation. `precipitation.glsl` : le détail local redistribue la pluie de la maille grossière (écart logarithmique borné à 0,9).
+- `PGDrainageBasins` (nouveau, `runtime/gpu/drainage_basins.gd`, jumeau natif `native/src/drainage.cpp`) : décomposition en bassins emboîtés. `condition_relief()` comble les petits creux et les bassins ensablés à la fin de la phase `erosion` ; `find_closed_lakes()` fait le bilan d'eau des lacs dans la phase `water` (types Terran et Mort).
+- `PGHydrologySolver.solve_surface_and_water()` : argument facultatif `closed_lakes` ; un lac couvre tout son lit jusqu'au seuil et, plein, transmet son débit à son exutoire. `lake_limits()` donne la profondeur et la taille minimales d'un lac.
+- Seuils des rivières : au plus le débit moyen d'un bassin de 250 km² (rivière × 4, fleuve × 16), pour qu'un seul grand fleuve n'efface pas les autres.
+- Biome « Oasis » réservé aux petits points d'eau des déserts chauds (`CLIMATE_FLAG_OASIS`).
+- Limites : un lac sans exutoire reste typé eau douce (2) dans `water_type`, l'eau salée (1) désignant la mer. Le pipeline tuilé garde son propre routage macro.
+- Bibliothèque native à recompiler : une ancienne version est ignorée et le repli GDScript, identique mais plus lent, prend le relais.
+- `PGPlanetCache` : un chargement pouvait rester bloqué, le dictionnaire de travail étant modifié pendant sa lecture par le thread de chargement.
+- Tests : `tests/plausibility/water_cycle`, parité native étendue aux bassins.
+
 ## 4.1.0
 
 Génération d'une seule carte à la demande. La planète est toujours simulée en entier, mais seulement jusqu'aux phases dont les cartes demandées dépendent : `PGSimulationPlan.phases_for(params)` déduit les phases de l'étape d'export (`PGPlanetExporter.stage_plan_for()`), `PGGPUOrchestrator.run_simulation(only_phases)` saute les autres. Une carte demandée seule est identique octet pour octet à celle d'une génération complète (`tests/simulation_plan_gpu_test`, Earth-like et Mars-like). La simulation reste complète si `export_runtime_query_data` est vrai (défaut), si `simulate_all_phases` est vrai, pour les géantes gazeuses et en génération tuilée.
