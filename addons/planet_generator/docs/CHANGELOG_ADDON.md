@@ -1,5 +1,10 @@
 # Planet Generator Addon — Changelog
 
+## Non publié
+
+- `PGPlanetGeneratorBackend` : une génération tuilée qui échoue émet `generation_cancelled(reason)`, comme le chemin monolithique. Le job passe en `FAILED` avec la cause dans `error["code"]`, et `PGPlanetCache` traite les planètes suivantes. Test : `tests/tiled_failure_test`.
+- `PGParameterSchema` : pas de `obliquity_deg` ramené de 0,5 à 0,01, pour que le curseur puisse prendre la valeur par défaut de 23,44°. Planètes de l'add-on inchangées, `PGPlanetDescriptor.OUTPUT_REVISION` reste 4.
+
 ## 4.3.0
 
 Répartition des biomes par sélection naturelle. `PGPlanetDescriptor.OUTPUT_REVISION` passe à 4 : pour une même graine, les biomes changent ; relief, climat, eau et régions sont ceux de la 4.2.0. Identifiants et noms de biomes inchangés, API publique inchangée.

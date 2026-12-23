@@ -100,7 +100,7 @@ const DEFINITIONS := [
 	# vaut 0 (la moyenne suit avg_temperature) ou 1 (moyenne calculée depuis le
 	# flux stellaire et l'effet de serre ; avg_temperature est alors ignoré).
 	{"key":"physical_mean_temperature", "advanced":true, "category":"CLIMAT", "kind":"option", "label":"CLIMATE_MEAN_MODE", "default":0, "options":[["CLIMATE_MEAN_FIXED",0],["CLIMATE_MEAN_PHYSICAL",1]], "randomize":false},
-	{"key":"obliquity_deg", "category":"CLIMAT", "kind":"slider", "label":"CLIMATE_OBLIQUITY", "unit":"°", "default":23.44, "min":0.0, "max":90.0, "step":0.5},
+	{"key":"obliquity_deg", "category":"CLIMAT", "kind":"slider", "label":"CLIMATE_OBLIQUITY", "unit":"°", "default":23.44, "min":0.0, "max":90.0, "step":0.01},
 	{"key":"rotation_period_hours", "category":"CLIMAT", "kind":"slider", "label":"CLIMATE_ROTATION_PERIOD", "unit":" h", "default":24.0, "min":4.0, "max":240.0, "step":1.0},
 	{"key":"stellar_flux", "advanced":true, "category":"CLIMAT", "kind":"slider", "label":"CLIMATE_STELLAR_FLUX", "unit":"%", "display_scale":100.0, "default":1.0, "min":0.5, "max":2.0, "step":0.01},
 	{"key":"greenhouse_factor", "advanced":true, "category":"CLIMAT", "kind":"slider", "label":"CLIMATE_GREENHOUSE", "unit":"%", "display_scale":100.0, "default":1.0, "min":0.1, "max":10.0, "step":0.05},

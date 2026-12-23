@@ -38,6 +38,11 @@ env:
   GODOT_VERSION: "4.7"
   GODOT_RELEASE: "4.7-stable"
 
+# `shell: bash` ajoute pipefail : sans lui, `commande | tee` masque l'échec.
+defaults:
+  run:
+    shell: bash
+
 jobs:
   perf:
     name: Performance (Vulkan logiciel)

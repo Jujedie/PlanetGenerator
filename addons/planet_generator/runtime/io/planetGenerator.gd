@@ -204,7 +204,10 @@ func _complete_tiled_generation(request_id: int, report: Dictionary) -> void:
 		last_cancel_reason = str(report.get("reason", "user"))
 		emit_signal("generation_cancelled", last_cancel_reason)
 	else:
-		push_error("[PGPlanetGeneratorBackend] Tiled generation failed: %s" % report.get("reason", "unknown"))
+		var failure_reason := str(report.get("reason", "unknown"))
+		last_cancel_reason = failure_reason
+		push_error("[PGPlanetGeneratorBackend] Tiled generation failed: %s" % failure_reason)
+		emit_signal("generation_cancelled", failure_reason)
 
 func _on_monolithic_phase_started(phase: String, index: int, total: int) -> void:
 	# Orchestrator signals are emitted on the GPU worker. Bounce caller-facing
