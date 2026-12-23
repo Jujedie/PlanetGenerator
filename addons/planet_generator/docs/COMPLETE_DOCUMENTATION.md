@@ -287,7 +287,7 @@ Optional keys that are not in the schema but are read by the generator when pres
 | Key | Default | Valid range | Step | Unit / meaning | Advanced |
 | --- | ---: | ---: | ---: | --- | :---: |
 | `physical_mean_temperature` | 0 | 0 … 1 | — | 0: the mean follows `avg_temperature`; 1: computed from `stellar_flux` and `greenhouse_factor` (`avg_temperature` is then ignored) | yes |
-| `obliquity_deg` | 23.44 | 0.0 … 90.0 | 0.5 | ° axial tilt: seasons, polar ice |  |
+| `obliquity_deg` | 23.44 | 0.0 … 90.0 | 0.01 | ° axial tilt: seasons, polar ice |  |
 | `rotation_period_hours` | 24.0 | 4.0 … 240.0 | 1.0 | h; sets heat transport and the Hadley-cell limit |  |
 | `stellar_flux` | 1.0 | 0.5 … 2.0 | 0.01 | fraction of the Earth's insolation (1.0 = 100 %) | yes |
 | `greenhouse_factor` | 1.0 | 0.1 … 10.0 | 0.05 | fraction (1.0 = Earth) | yes |

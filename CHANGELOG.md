@@ -2,6 +2,12 @@
 
 All notable changes to Planet Generator (standalone application and Godot add-on, which share one code base under `addons/planet_generator/`). The add-on keeps a more detailed, lot-by-lot history in [`addons/planet_generator/docs/CHANGELOG_ADDON.md`](addons/planet_generator/docs/CHANGELOG_ADDON.md).
 
+## Unreleased
+
+- **Standalone: the five physical climate settings now work.** Obliquity, rotation period, mean-temperature mode, stellar flux and greenhouse factor were never sent to the generator, so their sliders did nothing. **A standalone preset where one of them was moved now gives a different planet**, the one the add-on already gave. With the default values, planets are unchanged. Presets saved earlier hold an obliquity of 23.5° instead of 23.44° (slider rounding): their planet changes very slightly (0.04 °C at most and 0.12 % of biome cells on the reference planet). The obliquity slider now moves in steps of 0.01°.
+- **A tiled generation that fails now ends.** Above a radius of about 1630 km, a failure (full disk, read-only folder, missing GPU memory) left the job running forever, blocked the planet cache and kept the standalone buttons disabled. The failure is now reported with its cause.
+- **CI:** a failing command piped to `tee` now fails its step, so the performance check can block a regression.
+
 ## 4.2.0 — Realistic rain, lakes and rivers
 
 **The same seed no longer gives the same planet as 4.1.0** (`PGPlanetDescriptor.OUTPUT_REVISION` = 3): rain, small hollows, lakes, rivers and the biomes that depend on them change.

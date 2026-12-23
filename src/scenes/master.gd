@@ -1431,11 +1431,12 @@ func _compile_generation_params() -> Dictionary:
 	if planet_type < 0:
 		planet_type = 0
 
-	var generation_params := {
+	# Tous les réglages du schéma partent au moteur ; seules les valeurs dérivées
+	# ou normalisées sont remplacées ensuite.
+	var generation_params: Dictionary = ui.duplicate(true)
+	generation_params.merge({
 		"seed": generation_seed,
-		"export_worker_count": ui["export_worker_count"],
 		"planet_radius": planet_radius_km,
-		"planet_density": ui["planet_density"],
 		"planet_type": planet_type,
 		"resolution": canonical_resolution,
 		"global_dimensions": canonical_resolution,
@@ -1451,69 +1452,19 @@ func _compile_generation_params() -> Dictionary:
 		"cartography_grid_alpha": 166,
 		"run_integrity_checks": true,
 		"export_preset": _parameter_workspace.get_export_preset() if _parameter_workspace != null else PGExportCatalog.PRESET_STANDARD,
-		"avg_temperature": ui["avg_temperature"],
 
 		"gas_giant_num_bands": int(ui["gas_giant_num_bands"]),
-		"gas_giant_jet_strength": ui["gas_giant_jet_strength"],
-		"gas_giant_eddy_strength": ui["gas_giant_eddy_strength"],
-		"gas_giant_advection_dt": ui["gas_giant_advection_dt"],
 		"gas_giant_advection_iterations": int(ui["gas_giant_advection_iterations"]),
-		"gas_giant_target_sharpen": ui["gas_giant_target_sharpen"],
 
-		"terrain_scale": ui["terrain_scale"],
-		"spreading_rate": ui["spreading_rate"],
-		"max_crust_age": ui["max_crust_age"],
-		"subsidence_coeff": ui["subsidence_coeff"],
-		"fluvial_erodibility": ui["fluvial_erodibility"],
-		"erosion_duration": ui["erosion_duration"],
-		"hillslope_diffusion": ui["hillslope_diffusion"],
-
-		"crater_density": ui["crater_density"],
-		# Crater radii are physical values in kilometres. They must not depend on
-		# the render/canonical resolution; the cratering phase converts them to
-		# the appropriate footprint for the current equirectangular texture.
-		"crater_min_radius": ui["crater_min_radius"],
-		"crater_max_radius": ui["crater_max_radius"],
-		"crater_depth_ratio": ui["crater_depth_ratio"],
-		"crater_ejecta_extent": ui["crater_ejecta_extent"],
-		"crater_ejecta_decay": ui["crater_ejecta_decay"],
-		"crater_azimuth_var": ui["crater_azimuth_var"],
-
-		"cloud_coverage": ui["cloud_coverage"],
-		"cloud_density": ui["cloud_density"],
-		"ice_probability": ui["ice_probability"],
-
-		"ocean_ratio": ui["ocean_ratio"],
-		"global_humidity": ui["global_humidity"],
-		"sea_level": ui["sea_level"],
 		"saltwater_min_size": float(ui["freshwater_max_size"]) + 1.0,
-		"freshwater_max_size": ui["freshwater_max_size"],
-		"lake_threshold": ui["lake_threshold"],
-
-		"nb_cases_regions": ui["nb_cases_regions"],
-		"region_cost_flat": ui["region_cost_flat"],
-		"region_cost_hill": ui["region_cost_hill"],
-		"region_cost_river": ui["region_cost_river"],
-		"region_river_threshold": ui["region_river_threshold"],
-		"region_budget_variation": ui["region_budget_variation"],
-		"region_noise_strength": ui["region_noise_strength"],
 		"region_iterations": max(canonical_resolution.x, canonical_resolution.y) * 2,
+		"ocean_iterations": max(canonical_resolution.x, canonical_resolution.y) * 2,
 
 		"admin_country_enclave_cleanup": true,
 		"admin_country_enclave_max_fraction": 0.30,
 		"admin_country_enclave_dominance": 0.60,
 		"admin_country_enclave_proximity_factor": 0.35,
-
-		"nb_cases_ocean_regions": ui["nb_cases_ocean_regions"],
-		"ocean_cost_flat": ui["ocean_cost_flat"],
-		"ocean_cost_deeper": ui["ocean_cost_deeper"],
-		"ocean_noise_strength": ui["ocean_noise_strength"],
-		"ocean_iterations": max(canonical_resolution.x, canonical_resolution.y) * 2,
-
-		"petrole_probability": ui["petrole_probability"],
-		"petrole_deposit_size": ui["petrole_deposit_size"],
-		"global_richness": ui["global_richness"],
-	}
+	}, true)
 
 	print("[PGPlanetGeneratorBackend] Parameters compiled:")
 	print("  Seed: ", generation_params["seed"])

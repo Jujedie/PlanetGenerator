@@ -14,6 +14,11 @@ env:
   GODOT_VERSION: "4.7"
   GODOT_RELEASE: "4.7-stable"
 
+# `shell: bash` ajoute pipefail : sans lui, `commande | tee` masque l'échec.
+defaults:
+  run:
+    shell: bash
+
 jobs:
   godot-tests:
     name: Godot (Vulkan logiciel)
@@ -76,6 +81,11 @@ jobs:
             echo "::error::Erreurs d'analyse pendant l'import"
             exit 1
           fi
+
+      - name: Garde-fous des workflows
+        run: |
+          python3 -m pip install --quiet pyyaml
+          python3 tools/ci/test_workflows.py
 
       - name: Suite de tests complète
         env:

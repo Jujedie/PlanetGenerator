@@ -1,5 +1,10 @@
 # Planet Generator Addon — Changelog
 
+## Non publié
+
+- `PGPlanetGeneratorBackend` : une génération tuilée qui échoue émet `generation_cancelled(reason)`, comme le chemin monolithique. Le job passe en `FAILED` avec la cause dans `error["code"]`, et `PGPlanetCache` traite les planètes suivantes. Test : `tests/tiled_failure_test`.
+- `PGParameterSchema` : pas de `obliquity_deg` ramené de 0,5 à 0,01, pour que le curseur puisse prendre la valeur par défaut de 23,44°. Planètes de l'add-on inchangées, `PGPlanetDescriptor.OUTPUT_REVISION` reste 3.
+
 ## 4.2.0
 
 Pluies, creux, lacs et rivières. `PGPlanetDescriptor.OUTPUT_REVISION` passe à 3 : une même graine ne redonne pas la planète de la 4.1.0. API publique inchangée.
