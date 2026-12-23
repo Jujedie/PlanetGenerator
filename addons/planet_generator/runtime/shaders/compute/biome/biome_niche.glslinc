@@ -1,0 +1,283 @@
+// ============================================================================
+// NICHES ÉCOLOGIQUES DES BIOMES
+// ============================================================================
+// Table des biomes, contraintes saisonnières de Köppen et aptitude d'un biome
+// dans un habitat. Partagé par biome_classify.glsl (premier occupant) et
+// biome_compete.glsl (concurrence entre voisins). À inclure après
+// planet_geometry.glslinc.
+// ============================================================================
+
+#ifndef PG_BIOME_NICHE_GLSLINC
+#define PG_BIOME_NICHE_GLSLINC
+
+// === SET 2 : SSBO BIOMES DATA ===
+// Structure alignée std430 (64 bytes par biome)
+struct BiomeData {
+    vec4 color;              // RGB + alpha (couleur du biome) - 16 bytes
+    float temp_min;          // Température minimale (°C) - 4 bytes
+    float temp_max;          // Température maximale (°C) - 4 bytes
+    float humid_min;         // Humidité minimale (0-1) - 4 bytes
+    float humid_max;         // Humidité maximale (0-1) - 4 bytes
+    float elev_min;          // Élévation minimale (m) - 4 bytes
+    float elev_max;          // Élévation maximale (m) - 4 bytes
+    uint water_need;         // 0=pas d'eau, 1=eau salée, 2=eau douce - 4 bytes
+    uint planet_type_mask;   // Bitmask des types de planètes valides - 4 bytes
+    uint is_freshwater_only; // 1 si biome eau douce uniquement - 4 bytes
+    uint is_saltwater_only;  // 1 si biome eau salée uniquement - 4 bytes
+    uint climate_flags;      // Contraintes Köppen (PGPlanetData.CLIMATE_FLAG_*) - 4 bytes
+    uint padding2;           // Alignement - 4 bytes
+    // Total: 64 bytes
+};
+
+layout(set = 2, binding = 0, std430) readonly buffer BiomeLUT {
+    uint biome_count;
+    uint padding1;
+    uint padding2;
+    uint padding3;
+    BiomeData biomes[];
+};
+
+// === CONSTANTES ===
+const uint TYPE_TERRAN = 0u;
+const uint TYPE_TOXIC = 1u;
+const uint TYPE_VOLCANIC = 2u;
+const uint TYPE_NO_ATMOS = 3u;
+const uint TYPE_DEAD = 4u;
+const uint TYPE_STERILE = 5u;
+const uint TYPE_GAZEUZE = 6u;
+
+// Types de planètes sans eau liquide
+// Sans atmosphère = pas de pression pour maintenir l'eau liquide
+// Stérile = planète rocheuse morte, pas d'eau
+// Gazeuse = pas de surface solide
+bool is_waterless_planet_type(uint ptype) {
+    return (ptype == TYPE_NO_ATMOS) || (ptype == TYPE_STERILE) || (ptype == TYPE_GAZEUZE);
+}
+
+// Types de planètes sans atmosphère (affecte l'humidité)
+bool is_airless_planet_type(uint ptype) {
+    return (ptype == TYPE_NO_ATMOS) || (ptype == TYPE_STERILE) || (ptype == TYPE_GAZEUZE);
+}
+
+const float ALTITUDE_MAX = 25000.0;
+
+const uint FLAG_TREES = 1u;
+const uint FLAG_ICE = 2u;
+const uint FLAG_TUNDRA = 4u;
+const uint FLAG_ARID = 8u;
+const uint FLAG_HYPERARID = 16u;
+const uint FLAG_TROPICAL = 32u;
+const uint FLAG_RIPARIAN = 64u;
+const uint FLAG_WETLAND = 128u;
+const uint FLAG_NOT_ICE = 256u;
+const uint FLAG_MEDITERRANEAN = 512u;
+const uint FLAG_OASIS = 1024u;
+const uint FLAG_COASTAL = 2048u;
+const uint FLAG_HUMID = 4096u;
+// Une oasis est un point d'eau : au-delà de cette largeur (km), c'est un lac.
+const float OASIS_MAX_WIDTH_KM = 6.0;
+
+// Contexte climatique saisonnier du pixel (rempli dans main).
+struct ClimateContext {
+    float warm_month;     // °C
+    float cold_month;     // °C
+    float precipitation;  // mm/an
+    float aridity_limit;  // mm/an (Köppen : 20 T + 280)
+    bool riparian;
+    bool wetland;
+    bool small_pond;      // eau douce de moins de OASIS_MAX_WIDTH_KM
+    bool use_seasons;     // false sans atmosphère ou hors type terrestre
+    bool coastal;         // rivage marin à moins de BEACH_REACH_KM
+    bool mediterranean;   // subsidence d'été, vents d'ouest, hivers doux
+};
+
+// Retourne false si le biome viole une contrainte saisonnière de Köppen.
+bool climate_flags_allow(uint flags, ClimateContext ctx) {
+    if (flags == 0u || !ctx.use_seasons) {
+        return (flags & (FLAG_RIPARIAN | FLAG_WETLAND)) == 0u || ctx.use_seasons;
+    }
+    if ((flags & FLAG_RIPARIAN) != 0u && !ctx.riparian) return false;
+    if ((flags & FLAG_WETLAND) != 0u && !ctx.wetland) return false;
+    if ((flags & FLAG_TREES) != 0u
+        && (ctx.warm_month < 10.0 || ctx.precipitation < ctx.aridity_limit)) return false;
+    if ((flags & FLAG_ICE) != 0u && ctx.warm_month >= 0.0) return false;
+    if ((flags & FLAG_NOT_ICE) != 0u && ctx.warm_month < 0.0) return false;
+    if ((flags & FLAG_TUNDRA) != 0u
+        && (ctx.warm_month < 0.0 || ctx.warm_month >= 10.0)) return false;
+    if ((flags & FLAG_ARID) != 0u && ctx.precipitation >= ctx.aridity_limit) return false;
+    if ((flags & FLAG_HYPERARID) != 0u && ctx.precipitation >= ctx.aridity_limit * 0.5) return false;
+    if ((flags & FLAG_TROPICAL) != 0u && ctx.cold_month < 18.0) return false;
+    if ((flags & FLAG_OASIS) != 0u
+        && (!ctx.small_pond || ctx.warm_month < 18.0)) return false;
+    if ((flags & FLAG_HUMID) != 0u && ctx.precipitation < ctx.aridity_limit * 1.7) return false;
+    if ((flags & FLAG_COASTAL) != 0u && !ctx.coastal) return false;
+    if ((flags & FLAG_MEDITERRANEAN) != 0u
+        && (!ctx.mediterranean || ctx.cold_month < -3.0)) return false;
+    return true;
+}
+
+// Marge de tolérance d'un biome établi au-delà des limites de sa niche.
+const float NICHE_SLACK_C = 1.2;
+const float NICHE_SLACK_HUMIDITY = 0.030;
+const float NICHE_SLACK_ELEVATION_M = 4.0;
+
+// Milieux particuliers d'une cellule, codés dans biome_habitat.b.
+const uint HABITAT_RIPARIAN = 1u;
+const uint HABITAT_WETLAND = 2u;
+const uint HABITAT_POND = 4u;
+const uint HABITAT_COASTAL = 8u;
+const uint HABITAT_MEDITERRANEAN = 16u;
+
+// Contexte saisonnier d'un habitat. `amplitude` = demi-amplitude annuelle (°C).
+ClimateContext habitat_context(float temperature, float humidity, float amplitude,
+        uint habitat_flags, bool use_seasons) {
+    ClimateContext ctx;
+    ctx.use_seasons = use_seasons;
+    ctx.warm_month = temperature + amplitude;
+    ctx.cold_month = temperature - amplitude;
+    // Précipitation déduite de l'indice d'humidité de l'habitat, pour rester
+    // cohérente avec la recherche dans la table des biomes.
+    float h = clamp(humidity, 0.0, 0.995);
+    ctx.precipitation = 1000.0 * h / (1.0 - h);
+    ctx.aridity_limit = max(20.0 * temperature + 280.0, 0.0);
+    ctx.riparian = (habitat_flags & HABITAT_RIPARIAN) != 0u;
+    ctx.wetland = (habitat_flags & HABITAT_WETLAND) != 0u;
+    ctx.small_pond = (habitat_flags & HABITAT_POND) != 0u;
+    ctx.coastal = (habitat_flags & HABITAT_COASTAL) != 0u;
+    ctx.mediterranean = (habitat_flags & HABITAT_MEDITERRANEAN) != 0u;
+    return ctx;
+}
+
+// Aptitude d'un biome dans un habitat donné : 0 s'il ne peut pas y vivre,
+// d'autant plus grande que l'habitat est proche du cœur de sa niche.
+// `slack` (0 à 1) ouvre une marge de tolérance hors de la niche, où l'aptitude
+// décroît jusqu'à zéro : un biome établi peut déborder un peu chez son voisin.
+float biome_fitness(
+    BiomeData biome,
+    float temperature,
+    float humidity,
+    float elevation,
+    bool is_water,
+    bool is_freshwater,
+    bool is_saltwater,
+    uint planet_type,
+    ClimateContext climate_ctx,
+    float slack
+) {
+    // Vérifier le type de planète (bitmask)
+    uint planet_bit = 1u << planet_type;
+    if ((biome.planet_type_mask & planet_bit) == 0u) {
+        return 0.0;
+    }
+    if (!climate_flags_allow(biome.climate_flags, climate_ctx)) {
+        return 0.0;
+    }
+    // Ripisylves et plaines inondables : milieux azonaux qui priment sur le
+    // biome zonal dès que le réseau fluvial les justifie.
+    if ((biome.climate_flags & (FLAG_RIPARIAN | FLAG_WETLAND)) != 0u && !is_water) {
+        if (temperature < biome.temp_min || temperature > biome.temp_max
+            || elevation < biome.elev_min || elevation > biome.elev_max) {
+            return 0.0;
+        }
+        return (biome.climate_flags & FLAG_WETLAND) != 0u ? 60.0 : 50.0;
+    }
+    
+    // === GESTION EAU DOUCE / EAU SALÉE ===
+    // water_need: 0=pas d'eau, 1=eau salée préférée, 2=eau douce préférée
+    bool biome_needs_water = (biome.water_need > 0u);
+    bool biome_prefers_freshwater = (biome.is_freshwater_only == 1u);
+    bool biome_prefers_saltwater = (biome.is_saltwater_only == 1u);
+    
+    // Si le biome nécessite de l'eau mais le pixel n'en a pas
+    if (biome_needs_water && !is_water) {
+        return 0.0;
+    }
+    
+    // ⚠️ CORRECTION CRITIQUE : Si le biome NE nécessite PAS d'eau mais que le pixel EN a
+    // Les biomes terrestres (désert, forêt, etc.) ne doivent JAMAIS être placés sur l'eau
+    if (!biome_needs_water && is_water) {
+        return 0.0;
+    }
+    
+    // LOGIQUE STRICTE : Un biome d'eau DOIT correspondre au type d'eau du pixel
+    if (biome_needs_water && is_water) {
+        // Si le biome est marqué eau douce uniquement
+        if (biome_prefers_freshwater) {
+            // Le pixel DOIT être eau douce
+            if (!is_freshwater) {
+                return 0.0;  // Pixel eau salée sur biome eau douce → REJET
+            }
+        }
+        // Si le biome est marqué eau salée uniquement
+        else if (biome_prefers_saltwater) {
+            // Le pixel DOIT être eau salée
+            if (is_freshwater) {
+                return 0.0;  // Pixel eau douce sur biome eau salée → REJET
+            }
+        }
+        // Si le biome n'a ni flag freshwater ni saltwater
+        // C'est un biome "générique" qui accepte les deux types d'eau
+        // (cas rare, normalement tous les biomes d'eau devraient avoir un flag)
+    }
+    
+    // Écart hors de la niche, en fraction de la marge de tolérance.
+    float temp_out = max(max(biome.temp_min - temperature, temperature - biome.temp_max), 0.0);
+    float humid_out = max(max(biome.humid_min - humidity, humidity - biome.humid_max), 0.0);
+    float elev_out = max(max(biome.elev_min - elevation, elevation - biome.elev_max), 0.0);
+    float overshoot = 0.0;
+    if (temp_out + humid_out + elev_out > 0.0) {
+        if (slack <= 0.0) {
+            return 0.0;
+        }
+        float elev_bound = elevation < biome.elev_min ? biome.elev_min : biome.elev_max;
+        overshoot = (temp_out / NICHE_SLACK_C
+            + humid_out / NICHE_SLACK_HUMIDITY
+            + elev_out / (NICHE_SLACK_ELEVATION_M + 0.03 * abs(elev_bound))) / slack;
+        if (overshoot >= 1.0) {
+            return 0.0;
+        }
+    }
+    
+    // Calculer un score basé sur la proximité du centre des plages
+    float temp_center = (biome.temp_min + biome.temp_max) * 0.5;
+    float humid_center = (biome.humid_min + biome.humid_max) * 0.5;
+    float elev_center = (biome.elev_min + biome.elev_max) * 0.5;
+    
+    float temp_range = max(biome.temp_max - biome.temp_min, 1.0);
+    float humid_range = max(biome.humid_max - biome.humid_min, 0.01);
+    float elev_range = max(biome.elev_max - biome.elev_min, 1.0);
+    
+    // Distance normalisée au centre (0 = parfait, 1 = aux bords)
+    float temp_dist = min(1.0, abs(temperature - temp_center) / (temp_range * 0.5));
+    float humid_dist = min(1.0, abs(humidity - humid_center) / (humid_range * 0.5));
+    float elev_dist = min(1.0, abs(elevation - elev_center) / (elev_range * 0.5));
+    
+    // Score inversé (plus proche du centre = meilleur score)
+    float score = 3.0 - (temp_dist + humid_dist + elev_dist);
+    
+    // Bonus pour correspondance exacte du type d'eau
+    if (biome_needs_water && is_water) {
+        score += 0.5;
+        // Bonus supplémentaire si le type d'eau correspond exactement
+        if (biome_prefers_freshwater && is_freshwater) {
+            score += 1.0;  // Gros bonus pour eau douce sur biome eau douce
+        } else if (biome_prefers_saltwater && is_saltwater) {
+            score += 1.0;  // Gros bonus pour eau salée sur biome eau salée
+        }
+    }
+    
+    // SPÉCIFICITÉ MULTIPLICATIVE : favorise les biomes aux plages étroites
+    // sans écraser les biomes généralistes à 0.001
+    // Chaque facteur tend vers 1.0 pour les plages étroites et vers 0 pour
+    // les plages très larges, mais le produit ne tombe jamais à zéro.
+    float specificity = 1.0;
+    specificity *= 15.0 / (15.0 + temp_range);       // 200° → 0.07, 30° → 0.33, 5° → 0.75
+    specificity *= 1.5 / (1.5 + humid_range * 5.0);  // 1.0 → 0.23, 0.3 → 0.56, 0.1 → 0.75
+    specificity *= 8000.0 / (8000.0 + elev_range);    // 50000 → 0.14, 1000 → 0.89, 50 → 0.99
+    
+    score *= specificity * (1.0 - overshoot);
+    
+    return max(score, 0.001);  // Toujours > 0 si on arrive ici
+}
+
+#endif
