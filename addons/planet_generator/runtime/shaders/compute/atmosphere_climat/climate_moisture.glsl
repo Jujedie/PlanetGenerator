@@ -64,7 +64,7 @@ layout(push_constant, std430) uniform Params {
     float temperature_offset; // décalage global (°C) appliqué au profil zonal
 } params;
 
-const float TAU_EVAPORATION_S = 1.5 * 86400.0;
+const float TAU_EVAPORATION_S = 0.9 * 86400.0;
 const float TAU_PRECIPITATION_S = 4.0 * 86400.0;
 const float CONTINENTALITY_LENGTH_M = 1.5e6;
 const float VAPOUR_SCALE_HEIGHT_M = 2500.0;
@@ -80,6 +80,14 @@ const float PET_25C_MM = 1400.0;
 const float FU_OMEGA = 2.6;
 const float LAND_RECYCLING_MIN = 0.40;
 const float LAND_RECYCLING_MAX = 0.95;
+// Énergie disponible pour l'évaporation océanique (mm/an) : le rayonnement net
+// borne le flux de chaleur latente quelle que soit la sécheresse de l'air.
+// Plafond asymptotique : ~3100 mm/an à 27 °C, ~1900 à 15 °C, ~650 à 0 °C.
+const float OCEAN_ENERGY_LIMIT_30C_MM = 3400.0;
+// Part de l'eau condensée par le soulèvement qui atteint le sol : écoulement
+// bloqué ou dévié, gouttes réévaporées, eau emportée au-delà de la crête. Les
+// taux d'assèchement mesurés sur les grandes chaînes sont de 10 à 40 %.
+const float OROGRAPHIC_EFFICIENCY = 0.30;
 // Diffusivité des tourbillons transitoires (m²/s) : transport méridien de
 // l'humidité par les perturbations des latitudes moyennes (Terre ~1e6).
 const float EDDY_DIFFUSIVITY = 2.2e6;
@@ -116,7 +124,9 @@ float landRecycling(float temperature_c, float rain_mm_year) {
     float pet = PET_25C_MM * pow(clamp((temperature_c + 5.0) / 30.0, 0.0, 1.4), 1.5);
     float phi = pet / max(rain_mm_year, 1.0);
     float et_ratio = 1.0 + phi - pow(1.0 + pow(phi, FU_OMEGA), 1.0 / FU_OMEGA);
-    return clamp(et_ratio, LAND_RECYCLING_MIN, LAND_RECYCLING_MAX);
+    // L'évapotranspiration ne dépasse jamais l'énergie disponible (phi) : sans
+    // cette borne, une région très arrosée se réalimentait elle-même sans fin.
+    return min(clamp(et_ratio, LAND_RECYCLING_MIN, LAND_RECYCLING_MAX), phi);
 }
 
 void main() {
@@ -173,7 +183,9 @@ void main() {
         ring_ocean *= 0.25;
         float alpha = clamp(4.0 * EDDY_DIFFUSIVITY * params.dt_seconds
             / (EDDY_SAMPLE_DISTANCE_M * EDDY_SAMPLE_DISTANCE_M), 0.0, 0.5);
-        q = mix(q, max(ring, 0.0), alpha);
+        // Seule la part de colonne située au-dessus du relief s'échange : l'air
+        // humide des plaines voisines ne « pompe » pas de pluie sur un plateau.
+        q = mix(q, clamp(ring, 0.0, max(qs, q)), alpha);
     }
     float m = upstream.g;
     float accumulated = params.iteration == 0u ? 0.0 : imageLoad(state_in, c).a;
@@ -190,6 +202,11 @@ void main() {
     float open_water = ocean * mix(0.3, 1.0, smoothstep(0.2, 0.6, ring_ocean));
     float evaporation = open_water * max(target - q, 0.0) * params.evaporation_scale
         * (dt / TAU_EVAPORATION_S);
+    float energy_limit = OCEAN_ENERGY_LIMIT_30C_MM
+        * pow(clamp((temperature + 10.0) / 40.0, 0.0, 1.2), 1.2)
+        * dt / (86400.0 * 365.25);
+    evaporation = energy_limit > 0.0
+        ? energy_limit * (1.0 - exp(-evaporation / energy_limit)) : 0.0;
     q += evaporation;
 
     // --- Précipitations ---------------------------------------------------
@@ -198,7 +215,7 @@ void main() {
     // Une mer froide (upwelling) stabilise la basse atmosphère : brouillards
     // côtiers mais peu de pluie (Atacama, Namib).
     float stability = smoothstep(0.0, -3.0, wind.a) * ocean;
-    float dynamics = (ascent > 0.0 ? 1.0 + 1.6 * ascent : max(0.3, 1.0 + 0.9 * ascent))
+    float dynamics = (ascent > 0.0 ? 1.0 + 1.6 * ascent : max(0.25, 1.0 + 1.4 * ascent))
         * (1.0 - 0.6 * stability);
     float background = q * (dt / TAU_PRECIPITATION_S) * smoothstep(0.30, 1.0, rh) * dynamics;
     // Niveau atteint par la colonne : seule une montée au-dessus du niveau
@@ -214,18 +231,23 @@ void main() {
     // pleuvoir ; un versant humide (HR ~ 0,8, z_lcl ~ 350 m) si.
     float lcl_m = log(1.0 / clamp(rh, 0.05, 1.0)) / LCL_SATURATION_PER_M;
     float lcl_factor = exp(-lcl_m / LCL_DAMPING_M);
-    float orographic = q * (1.0 - exp(-lift / VAPOUR_SCALE_HEIGHT_M)) * lcl_factor;
+    float orographic = q * (1.0 - exp(-lift / VAPOUR_SCALE_HEIGHT_M)) * lcl_factor
+        * OROGRAPHIC_EFFICIENCY;
     float rain = min(background + orographic, q);
     float remaining = q - rain;
     float condensation = max(remaining - qs, 0.0);
-    rain += condensation;
+    // Sursaturation : par refroidissement lent, tout tombe ; quand c'est le
+    // relief qui force l'air à monter, l'excédent est surtout dévié.
+    float forced = smoothstep(0.0, 300.0, lift);
+    rain += condensation * mix(1.0, OROGRAPHIC_EFFICIENCY, forced);
+    float diverted = condensation * forced * (1.0 - OROGRAPHIC_EFFICIENCY);
     // Recyclage continental : l'évapotranspiration des terres rend à l'air
     // une fraction ET / P de la pluie, donnée par la courbe de Budyko (Fu)
     // selon l'aridité PET / P. Climat chaud et sec : presque toute la pluie
     // repart ; climat froid ou très humide : une bonne part ruisselle.
     float rain_mm_year = rain * 86400.0 * 365.25 / dt;
     float recycled = rain * landRecycling(temperature, rain_mm_year) * (1.0 - ocean);
-    q = max(q - rain + recycled, 0.0);
+    q = max(q - rain - diverted + recycled, 0.0);
 
     float rain_mm_day = rain * 86400.0 / dt;
     if (params.iteration >= params.accumulate_from) {

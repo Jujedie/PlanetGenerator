@@ -743,6 +743,9 @@ func _cache_root() -> String:
 func _spawn_load(work: Dictionary, directory: String, from_disk: bool) -> void:
 	# Les noms protégés de l'éviction disque sont lus ici, sur le thread principal.
 	var task := _load_task.bind(work, directory, from_disk, disk_cache_enabled, _protected_directory_names())
+	# La clé existe avant le lancement : l'ajouter ensuite réorganisait le
+	# dictionnaire pendant que le thread de travail le lisait (chargement perdu).
+	work["task"] = -1
 	work["task"] = WorkerThreadPool.add_task(task, false, "PGPlanetCache.load")
 
 

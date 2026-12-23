@@ -22,12 +22,13 @@ Le lot L11 ajoute la classe `PGNativeHydrology` (`PGNative.hydrology()`) :
 |---|---|
 | `PGHydrologySolver.solve_surface_and_water()` (Priority-Flood, lacs, composantes d'eau) | `src/hydrology.cpp` |
 | `PGHydrologySolver.accumulate_flow()` avec ordre Priority-Flood | `src/hydrology.cpp` |
+| `PGDrainageBasins.condition_relief()` / `find_closed_lakes()` (creux comblés, lacs sans exutoire) | `src/drainage.cpp` |
 | `PGFluvialErosion.erode()` / `erode_geo()` (FastScape + diffusion) | `src/erosion.cpp` |
 
 L'érosion GDScript n'existe que comme référence et repli : elle donne les mêmes
 octets (génération complète 2507×1254 vérifiée) mais tourne environ 30 fois
 plus lentement : 78 s contre 2,5 s à 2507×1254. Le test `tests/native_hydrology_parity.tscn` compare les deux
-chemins sur des reliefs synthétiques (80 comparaisons).
+chemins sur des reliefs synthétiques (140 comparaisons).
 
 ## Chargement facultatif
 

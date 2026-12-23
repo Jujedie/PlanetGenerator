@@ -68,6 +68,10 @@ layout(push_constant, std430) uniform Params {
 } params;
 
 const float PRECIPITATION_INDEX_REFERENCE_MM = 1000.0;
+// Écart maximal (log) entre la pluie d'une cellule et celle de sa maille
+// grossière. Les facteurs locaux redistribuent la pluie, ils n'en créent pas :
+// multipliés entre eux sans borne, ils atteignaient sept fois la moyenne.
+const float LOCAL_REDISTRIBUTION_LOG = 0.9;
 
 // ============================================================================
 // HASH FUNCTIONS
@@ -394,6 +398,7 @@ void main() {
     vec4 wind = bilinear(1, cpos);
     float coarse_surface = bilinear(2, cpos).r;
     float precipitation = max(state.a / max(params.accumulation_count, 1.0), 0.0) * 365.25;
+    float regional_precipitation = precipitation;
 
     // --- Orographie locale (km réels) -------------------------------------
     // La grille grossière porte déjà le relief moyen ; on ne redistribue ici
@@ -446,6 +451,11 @@ void main() {
 
     // --- Méso-échelle : détail jusqu'à la cellule, limites dentelées -------
     precipitation *= exp(mesoscaleNoise(n, 1.2 * coarse_cell_ref_km, cell_ref_km) * params.mesoscale);
+    if (regional_precipitation > 0.0) {
+        float departure = log(max(precipitation / regional_precipitation, 1e-6));
+        precipitation = regional_precipitation
+            * exp(LOCAL_REDISTRIBUTION_LOG * tanh(departure / LOCAL_REDISTRIBUTION_LOG));
+    }
     precipitation = max(precipitation, 0.0);
 
     float index = precipitation / (precipitation + PRECIPITATION_INDEX_REFERENCE_MM);

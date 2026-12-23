@@ -27,9 +27,13 @@ const INTERNAL_LAYERS := ["geo.state"]
 ## dépasse l'âge par défaut (200 Ma), ce qui dépend de la géographie tirée
 ## (dorsales proches partout : âge maximal 193 Ma sur la graine de test). Un
 ## plafond abaissé modifie toujours les fonds anciens.
+## lake_threshold est la profondeur minimale d'un lac : les sédiments comblent
+## déjà les bassins peu profonds, et les 9 bassins gardés de la graine de test
+## ont tous plus de 60 m. Le maximum du curseur en retire un.
 const VALUE_OVERRIDES := {
 	"planet_density": 10.0,
 	"max_crust_age": 100.0,
+	"lake_threshold": 100.0,
 }
 ## Curseurs testés sur une autre famille que celle de leur catégorie, avec le
 ## contexte où leur effet existe. La densité ne fixe que la gravité, qui ne
