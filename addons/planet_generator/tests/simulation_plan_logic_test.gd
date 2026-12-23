@@ -32,6 +32,10 @@ func _expect(keys: Array[String], expected: Array, label: String, overrides: Dic
 		"%s : attendu %s, obtenu %s" % [label, str(expected), str(actual)])
 
 
+func _expect_runtime(layers: Array[String], expected: Array, label: String) -> void:
+	_expect([], expected, label, {"export_runtime_query_data": true, "runtime_query_layers": layers})
+
+
 func _run() -> void:
 	print("[PLAN] START")
 	_expect(["plaques_map"], ["base_elevation"], "plaques")
@@ -60,6 +64,23 @@ func _run() -> void:
 	standard.export_runtime_query_data = false
 	var complete: Array[String] = PGSimulationPlan.phases_for(standard.compile()["params"])
 	_check(complete == PGSimulationPlan.PHASE_ORDER, "preset complet : toutes les phases (%s)" % str(complete))
+
+	# Couches de requête runtime choisies : leurs phases s'ajoutent à celles des cartes.
+	_expect_runtime(["surface_elevation_m"], RELIEF, "altitude seule")
+	_expect_runtime(["surface_elevation_m", "water_type", "biome_id"],
+		RELIEF + ["final_climate", "water", "biomes"], "couches du cache de planètes")
+	_expect_runtime(["region_id"], RELIEF + ["final_climate", "water", "land_regions"], "régions terrestres")
+	_expect_runtime(["petroleum"], RELIEF + ["final_climate", "water", "resources"], "pétrole")
+	_expect_runtime(["couche_inconnue"], [], "couche inconnue : simulation complète")
+	var layered := PlanetGenerationSpec.from_template(PlanetGenerationTemplate.from_preset("Earth-like"))
+	layered.runtime_query_layers = ["water_type", "couche_inconnue"]
+	var layered_compiled := layered.compile()
+	_check(str(layered_compiled["warnings"]).contains("couche_inconnue"), "couche inconnue signalée")
+	_check(PGSimulationPlan.wants_runtime_layer(layered_compiled["params"], "water_type"), "couche demandée")
+	_check(not PGSimulationPlan.wants_runtime_layer(layered_compiled["params"], "biome_id"), "couche non demandée")
+	_check(layered.duplicate_spec().runtime_query_layers == layered.runtime_query_layers, "duplicate_spec copie runtime_query_layers")
+	layered.runtime_query_layers = []
+	_check(PGSimulationPlan.wants_runtime_layer(layered.compile()["params"], "biome_id"), "liste vide : toutes les couches")
 
 	# Ordre et noms valides.
 	for phase in PGSimulationPlan.REQUIRES:

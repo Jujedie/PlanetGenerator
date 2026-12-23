@@ -127,6 +127,8 @@ func _run() -> void:
 			print("[PLAN-GPU] %s / %s : %d cartes comparées, %.1f s, phases sautées : %s" % [
 				preset, group_name, compared,
 				float(result.performance_report.get("gpu_simulation_wall_ms", 0.0)) / 1000.0, str(_skipped(result))])
+		if is_terran:
+			await _check_runtime_layers(reference)
 	# Contrôles d'intégrité laissés actifs (valeur par défaut de la spécification)
 	# avec une simulation partielle : les couches absentes sont ignorées (SKIP),
 	# jamais signalées comme défaillantes.
@@ -146,6 +148,29 @@ func _run() -> void:
 			_check(int(summary.get("failed", -1)) == 0, "intégrité partielle sans échec : %s %s" % [str(summary), str(failed_checks)])
 			print("[PLAN-GPU] intégrité partielle : %s" % str(summary))
 	_finish()
+
+
+## Seules les couches de requête demandées sont écrites, avec les mêmes octets
+## que celles d'une génération complète.
+func _check_runtime_layers(reference: PlanetGenerationResult) -> void:
+	var spec := _spec("Earth-like", ["eaux_map"])
+	spec.export_runtime_query_data = true
+	spec.runtime_query_layers = ["surface_elevation_m", "wind_ms", "precipitation_mm", "water_type"]
+	var result := await _generate(spec, OUTPUT_ROOT.path_join("couches_runtime"))
+	if result == null:
+		return
+	var written := result.get_runtime_data_layers()
+	written.sort()
+	var expected := spec.runtime_query_layers.duplicate()
+	expected.sort()
+	_check(written == expected, "couches runtime écrites : %s" % str(written))
+	var layers: Dictionary = result.get_runtime_data_manifest().get("layers", {})
+	for key in layers:
+		var path := str(layers[key]["path"])
+		_check(FileAccess.get_sha256(result.output_root.path_join(path))
+			== FileAccess.get_sha256(reference.output_root.path_join(path)), "couche runtime %s identique" % key)
+	_check(_skipped(result) == ["ice_caps", "biomes", "land_regions", "ocean_regions", "resources", "final_map"],
+		"phases sautées avec des couches runtime : %s" % str(_skipped(result)))
 
 
 func _finish() -> void:

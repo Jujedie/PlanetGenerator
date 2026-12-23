@@ -46,10 +46,7 @@ func write_height_from_geo(geo_rgba32f: PackedByteArray) -> bool:
 	if geo_rgba32f.size() != pixel_count * 16:
 		push_warning("[PGRuntimeDataWriter] Invalid geo payload; height runtime layer skipped")
 		return false
-	var output := PackedByteArray()
-	output.resize(pixel_count * 4)
-	for index in range(pixel_count):
-		output.encode_float(index * 4, geo_rgba32f.decode_float(index * 16))
+	var output := _channel_f32(geo_rgba32f, 0)
 	return _write_layer(
 		"surface_elevation_m",
 		"surface_elevation.r32f",
@@ -66,14 +63,8 @@ func write_climate_from_rgba32f(climate_rgba32f: PackedByteArray) -> bool:
 	if climate_rgba32f.size() != pixel_count * 16:
 		push_warning("[PGRuntimeDataWriter] Invalid climate payload; climate runtime layers skipped")
 		return false
-	var temperature := PackedByteArray()
-	var precipitation := PackedByteArray()
-	temperature.resize(pixel_count * 4)
-	precipitation.resize(pixel_count * 4)
-	for index in range(pixel_count):
-		var source_offset := index * 16
-		temperature.encode_float(index * 4, climate_rgba32f.decode_float(source_offset))
-		precipitation.encode_float(index * 4, climate_rgba32f.decode_float(source_offset + 4))
+	var temperature := _channel_f32(climate_rgba32f, 0)
+	var precipitation := _channel_f32(climate_rgba32f, 1)
 	var temperature_ok := _write_layer(
 		"temperature_c",
 		"temperature.r32f",
@@ -103,40 +94,33 @@ func write_climate_physics_from_rgba32f(climate_rgba32f: PackedByteArray,
 	if climate_rgba32f.size() != pixel_count * 16 or physics_rgba32f.size() != pixel_count * 16:
 		push_warning("[PGRuntimeDataWriter] Invalid climate physics payload; physical climate layers skipped")
 		return false
-	var climate := climate_rgba32f.to_float32_array()
-	var physics := physics_rgba32f.to_float32_array()
-	var wind := PackedFloat32Array()
-	wind.resize(pixel_count * 2)
-	# Les Packed*Array sont copiés à l'affectation : on les crée et les
-	# dimensionne directement (pas via un dictionnaire).
-	var precipitation_mm := PackedFloat32Array()
-	var amplitude := PackedFloat32Array()
-	var water := PackedFloat32Array()
-	var vertical := PackedFloat32Array()
-	precipitation_mm.resize(pixel_count)
-	amplitude.resize(pixel_count)
-	water.resize(pixel_count)
-	vertical.resize(pixel_count)
-	for index in range(pixel_count):
-		var base := index * 4
-		# Repère image (+y vers le sud) -> composantes est / nord.
-		wind[index * 2] = climate[base + 2]
-		wind[index * 2 + 1] = -climate[base + 3]
-		precipitation_mm[index] = physics[base]
-		amplitude[index] = physics[base + 1]
-		water[index] = physics[base + 2]
-		vertical[index] = physics[base + 3]
+	# Repère image (+y vers le sud) -> composantes est / nord.
+	var wind := _channel_image(climate_rgba32f, 2, Image.FORMAT_RGF).get_data().to_float32_array()
+	for index in range(1, wind.size(), 2):
+		wind[index] = -wind[index]
 	var ok := _write_layer("wind_ms", "wind.rg32f", wind.to_byte_array(), 8,
 		"RG32F surface wind m/s: R = eastward, G = northward")
-	ok = _write_layer("precipitation_mm", "precipitation_mm.r32f", precipitation_mm.to_byte_array(), 4,
+	ok = _write_layer("precipitation_mm", "precipitation_mm.r32f", _channel_f32(physics_rgba32f, 0), 4,
 		"R32F annual precipitation in mm/year") and ok
-	ok = _write_layer("seasonal_amplitude_c", "seasonal_amplitude.r32f", amplitude.to_byte_array(), 4,
+	ok = _write_layer("seasonal_amplitude_c", "seasonal_amplitude.r32f", _channel_f32(physics_rgba32f, 1), 4,
 		"R32F seasonal half-amplitude in degrees Celsius (warmest month = temperature + amplitude)") and ok
-	ok = _write_layer("precipitable_water_mm", "precipitable_water.r32f", water.to_byte_array(), 4,
+	ok = _write_layer("precipitable_water_mm", "precipitable_water.r32f", _channel_f32(physics_rgba32f, 2), 4,
 		"R32F column precipitable water in mm") and ok
-	ok = _write_layer("vertical_motion_cm_s", "vertical_motion.r32f", vertical.to_byte_array(), 4,
+	ok = _write_layer("vertical_motion_cm_s", "vertical_motion.r32f", _channel_f32(physics_rgba32f, 3), 4,
 		"R32F large-scale vertical motion in cm/s, positive = ascent") and ok
 	return ok
+
+
+## Couche `petroleum` : l'opacité de la carte de pétrole (RGBA8).
+func write_petroleum_from_rgba8(petroleum_rgba8: PackedByteArray) -> bool:
+	if not _started or petroleum_rgba8.size() != _dimensions.x * _dimensions.y * 4:
+		return false
+	var shifted := petroleum_rgba8.slice(3)
+	shifted.resize(petroleum_rgba8.size())
+	var image := Image.create_from_data(_dimensions.x, _dimensions.y, false, Image.FORMAT_RGBA8, shifted)
+	image.convert(Image.FORMAT_R8)
+	return _write_layer("petroleum", "petroleum.r8ui", image.get_data(), 1,
+		"R8UI petroleum intensity 0..255, 0 = none")
 
 
 func write_u32_layer(layer_key: String, filename: String, payload: PackedByteArray,
@@ -228,10 +212,31 @@ func finish() -> String:
 	return path
 
 
+## Un canal d'un tableau RGBA32F, en R32F.
+func _channel_f32(rgba32f: PackedByteArray, channel: int) -> PackedByteArray:
+	return _channel_image(rgba32f, channel, Image.FORMAT_RF).get_data()
+
+
+## Canaux d'un tableau RGBA32F à partir de `channel`, au format `format` (RF ou
+## RGF). Le tableau est décalé pour que ce canal prenne la place du rouge, puis
+## converti par le moteur : mêmes octets qu'une boucle par cellule, sans elle.
+func _channel_image(rgba32f: PackedByteArray, channel: int, format: Image.Format) -> Image:
+	var shifted := rgba32f
+	if channel > 0:
+		shifted = rgba32f.slice(channel * 4)
+		shifted.resize(rgba32f.size())
+	var image := Image.create_from_data(_dimensions.x, _dimensions.y, false, Image.FORMAT_RGBAF, shifted)
+	image.convert(format)
+	return image
+
+
 func _write_layer(layer_key: String, filename: String, payload: PackedByteArray,
 		bytes_per_cell: int, format_description: String) -> bool:
 	if payload.is_empty():
 		return false
+	var requested: Array = _params.get("runtime_query_layers", [])
+	if not requested.is_empty() and not requested.has(layer_key):
+		return true
 	var path := _data_root.path_join(filename)
 	var file := FileAccess.open(path, FileAccess.WRITE)
 	if file == null:

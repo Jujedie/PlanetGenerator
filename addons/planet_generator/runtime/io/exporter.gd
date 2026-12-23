@@ -709,71 +709,77 @@ func _export_runtime_query_data(gpu: PGGPUContext, output_dir: String,
 	# Height is the authoritative geo.r value. The reader subtracts the
 	# configured sea level for get_height_at(), while get_surface_elevation_at()
 	# exposes the unshifted value.
-	if gpu.textures.has("geo") and gpu.textures["geo"].is_valid():
+	if _wants_runtime_layers(["surface_elevation_m"]) and _has_texture(gpu, "geo"):
 		writer.write_height_from_geo(_read_texture(gpu, "geo"))
 
 	# Climate RGBA32F stores temperature in R and normalized
 	# humidity/precipitation in G. Only those two public channels are persisted.
-	if gpu.textures.has("climate") and gpu.textures["climate"].is_valid():
-		var climate_data := _read_texture(gpu, "climate")
-		if not writer.write_climate_from_rgba32f(climate_data):
-			push_error("[Exporter] Runtime query-data climate export failed; temperature_c/precipitation will be unavailable")
-		# Champs physiques du lot L10 (vent, mm/an, saisons, humidité de colonne).
-		if gpu.textures.has("climate_physics") and gpu.textures["climate_physics"].is_valid():
-			writer.write_climate_physics_from_rgba32f(climate_data, _read_texture(gpu, "climate_physics"))
-		climate_data = PackedByteArray()
-	else:
-		push_error("[Exporter] Authoritative climate texture is unavailable during runtime query-data export")
+	var wants_physics := _wants_runtime_layers(["wind_ms", "precipitation_mm", "seasonal_amplitude_c",
+		"precipitable_water_mm", "vertical_motion_cm_s"])
+	if wants_physics or _wants_runtime_layers(["temperature_c", "precipitation"]):
+		if _has_texture(gpu, "climate"):
+			var climate_data := _read_texture(gpu, "climate")
+			if not writer.write_climate_from_rgba32f(climate_data):
+				push_error("[Exporter] Runtime query-data climate export failed; temperature_c/precipitation will be unavailable")
+			# Champs physiques du lot L10 (vent, mm/an, saisons, humidité de colonne).
+			if wants_physics and _has_texture(gpu, "climate_physics"):
+				writer.write_climate_physics_from_rgba32f(climate_data, _read_texture(gpu, "climate_physics"))
+			climate_data = PackedByteArray()
+		else:
+			push_error("[Exporter] Authoritative climate texture is unavailable during runtime query-data export")
 
-	if gpu.textures.has("biome_id") and gpu.textures["biome_id"].is_valid():
+	if _wants_runtime_layers(["biome_id"]) and _has_texture(gpu, "biome_id"):
 		writer.write_u32_layer(
 			"biome_id", "biome_id.r32ui", _read_texture(gpu, "biome_id"),
 			"R32UI ground biome id; index into manifest.biomes"
 		)
-	if gpu.textures.has("river_biome_id") and gpu.textures["river_biome_id"].is_valid():
+	if _wants_runtime_layers(["river_biome_id"]) and _has_texture(gpu, "river_biome_id"):
 		writer.write_u32_layer(
 			"river_biome_id", "river_biome_id.r32ui", _read_texture(gpu, "river_biome_id"),
 			"R32UI river biome id; 0xFFFFFFFF means no river; index into manifest.river_biomes"
 		)
-	if gpu.textures.has("water_mask") and gpu.textures["water_mask"].is_valid():
+	if _wants_runtime_layers(["water_type"]) and _has_texture(gpu, "water_mask"):
 		writer.write_u8_layer(
 			"water_type", "water_type.r8ui", _read_texture(gpu, "water_mask"),
 			"R8UI 0=land 1=saltwater 2=freshwater"
 		)
-	if gpu.textures.has("region_map") and gpu.textures["region_map"].is_valid():
+	if _wants_runtime_layers(["region_id"]) and _has_texture(gpu, "region_map"):
 		writer.write_u32_layer(
 			"region_id", "region_id.r32ui", _read_texture(gpu, "region_map"),
 			"R32UI base land administrative region id; 0xFFFFFFFF=no-data"
 		)
-	if gpu.textures.has("ocean_region_map") and gpu.textures["ocean_region_map"].is_valid():
+	if _wants_runtime_layers(["ocean_region_id"]) and _has_texture(gpu, "ocean_region_map"):
 		writer.write_u32_layer(
 			"ocean_region_id", "ocean_region_id.r32ui", _read_texture(gpu, "ocean_region_map"),
 			"R32UI base ocean administrative region id; 0xFFFFFFFF=no-data"
 		)
 	# Ressources (lot L12) : jusqu'à quatre gisements par cellule, plus le
 	# pétrole. Lus par PlanetGenerationResult.get_resources_at().
-	if gpu.textures.has("resources_multi") and gpu.textures["resources_multi"].is_valid():
+	if _wants_runtime_layers(["resources"]) and _has_texture(gpu, "resources_multi"):
 		writer.write_raw_layer(
 			"resources", "resources.rgba16ui", _read_texture(gpu, "resources_multi"), 8,
 			"RGBA16UI 4 slots sorted by grade, each (resource_id << 8) | grade, grade 0 = empty; index into manifest.resources"
 		)
 		writer.set_extra("resources", PGRuntimeDataWriter.build_resource_table())
-	if gpu.textures.has("petrole") and gpu.textures["petrole"].is_valid():
-		var petrole := _read_texture(gpu, "petrole")
-		var petroleum := PackedByteArray()
-		petroleum.resize(width * height)
-		if petrole.size() == width * height * 4:
-			for i in range(width * height):
-				petroleum[i] = petrole[i * 4 + 3]
-			writer.write_u8_layer(
-				"petroleum", "petroleum.r8ui", petroleum,
-				"R8UI petroleum intensity 0..255, 0 = none"
-			)
+	if _wants_runtime_layers(["petroleum"]) and _has_texture(gpu, "petrole"):
+		writer.write_petroleum_from_rgba8(_read_texture(gpu, "petrole"))
 
 	var manifest_path := writer.finish()
 	if not manifest_path.is_empty():
 		print("[Exporter] ✅ Runtime query data: ", manifest_path)
 	return manifest_path
+
+## Vrai si au moins une de ces couches de requête runtime est demandée.
+func _wants_runtime_layers(layer_keys: Array) -> bool:
+	for layer_key in layer_keys:
+		if PGSimulationPlan.wants_runtime_layer(params, layer_key):
+			return true
+	return false
+
+
+static func _has_texture(gpu: PGGPUContext, texture_name: String) -> bool:
+	return gpu.textures.has(texture_name) and gpu.textures[texture_name].is_valid()
+
 
 func _read_texture(gpu: PGGPUContext, texture_name: String) -> PackedByteArray:
 	if _CACHEABLE_EXPORT_TEXTURES.has(texture_name) and _readback_cache.has(texture_name):
