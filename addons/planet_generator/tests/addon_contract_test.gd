@@ -3,6 +3,7 @@ extends Node
 var _failures: Array[String] = []
 
 func _ready() -> void:
+    _test_lazy_autoload()
     _check(PlanetGeneratorService.get_api_version() == 2, "API version must be 2")
     _check(PlanetGeneratorService.is_runtime_available(), "PlanetGeneratorServiceRuntime autoload must be available")
     _check(PlanetGeneratorService.get_runtime() != null, "public PlanetGeneratorService facade must resolve its runtime")
@@ -85,6 +86,8 @@ func _ready() -> void:
         _check(bool(params.get("export_runtime_query_data", false)), "runtime query data enabled by default")
 
     _test_runtime_query_contract()
+    _test_runtime_channel_extraction()
+    _test_cloud_source_reduction()
 
     var shader_paths := [
         "res://addons/planet_generator/runtime/shaders/compute/topographie/base_elevation.glsl",
@@ -103,6 +106,105 @@ func _ready() -> void:
             push_error("[Planet Generator Addon] " + failure)
         get_tree().quit(1)
 
+
+
+## The autoload must not load the generator before its first use, and must
+## forward every public method and signal of the implementation.
+func _test_lazy_autoload() -> void:
+    var runtime := PlanetGeneratorService.get_runtime()
+    _check(runtime != null, "runtime autoload")
+    if runtime == null:
+        return
+    _check(not runtime.is_implementation_loaded(), "generator not loaded at startup")
+    var received: Array = []
+    var on_failed := func(job: PlanetGenerationJob, error: Dictionary) -> void: received.append([job.id, error])
+    runtime.job_failed.connect(on_failed)
+    _check(runtime.get_job("absent") == null, "first call reaches the implementation")
+    _check(runtime.is_implementation_loaded(), "generator loaded by the first call")
+    var implementation: Node = runtime.get_child(0)
+    implementation.job_failed.emit(PlanetGenerationJob.new(), {"code": "test"})
+    _check(received.size() == 1 and received[0][1] == {"code": "test"}, "implementation signals are forwarded")
+    runtime.job_failed.disconnect(on_failed)
+
+    var shell_methods := {}
+    for method in (runtime.get_script() as Script).get_script_method_list():
+        shell_methods[method["name"]] = method
+    for method in (implementation.get_script() as Script).get_script_method_list():
+        var method_name := str(method["name"])
+        if method_name.begins_with("_") or method_name.begins_with("@"):
+            continue
+        _check(shell_methods.has(method_name), "autoload forwards %s()" % method_name)
+        if shell_methods.has(method_name):
+            _check((shell_methods[method_name]["args"] as Array).size() == (method["args"] as Array).size()
+                and (shell_methods[method_name]["default_args"] as Array).size() == (method["default_args"] as Array).size(),
+                "autoload %s() has the same arguments" % method_name)
+    for signal_info in (implementation.get_script() as Script).get_script_signal_list():
+        _check(runtime.has_signal(signal_info["name"]), "autoload forwards signal %s" % signal_info["name"])
+
+
+## Each raw layer holds the exact bytes of its source channel.
+func _test_runtime_channel_extraction() -> void:
+    var root := "user://planet_generator_addon_channel_contract"
+    PGRuntimeDataWriter.remove_existing(root)
+    DirAccess.make_dir_recursive_absolute(root)
+    var values := PackedFloat32Array([0.0, -0.0, 1.0e-30, -273.15, 12345.678, 1.0e-42, 0.1, -7.25])
+    var dimensions := Vector2i(7, 3)
+    var cells := dimensions.x * dimensions.y
+    var climate := PackedFloat32Array()
+    var physics := PackedFloat32Array()
+    var petroleum := PackedByteArray()
+    for index in range(cells * 4):
+        climate.append(values[(index * 5) % values.size()] * float(1 + index % 3))
+        physics.append(values[(index * 3 + 1) % values.size()] * float(1 + index % 5))
+        petroleum.append((index * 37) % 256)
+    var writer := PGRuntimeDataWriter.new()
+    _check(writer.begin(root, dimensions, {"runtime_query_layers": [
+        "wind_ms", "precipitation_mm", "seasonal_amplitude_c", "precipitable_water_mm",
+        "vertical_motion_cm_s", "temperature_c", "petroleum",
+    ]}), "channel writer begin")
+    _check(writer.write_climate_from_rgba32f(climate.to_byte_array()), "climate channels")
+    _check(writer.write_climate_physics_from_rgba32f(climate.to_byte_array(), physics.to_byte_array()), "physics channels")
+    _check(writer.write_petroleum_from_rgba8(petroleum), "petroleum channel")
+    var manifest: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(writer.finish()))
+    var layers: Dictionary = manifest["layers"]
+    _check(not layers.has("precipitation"), "a layer that was not requested is not written")
+    var wind := PackedFloat32Array()
+    var alpha := PackedByteArray()
+    for index in range(cells):
+        wind.append(climate[index * 4 + 2])
+        wind.append(-climate[index * 4 + 3])
+        alpha.append(petroleum[index * 4 + 3])
+    var expected := {"wind_ms": wind.to_byte_array(), "petroleum": alpha,
+        "temperature_c": _channel(climate, 0)}
+    var physics_keys := ["precipitation_mm", "seasonal_amplitude_c", "precipitable_water_mm", "vertical_motion_cm_s"]
+    for channel in range(4):
+        expected[physics_keys[channel]] = _channel(physics, channel)
+    for key in expected:
+        _check(layers.has(key) and FileAccess.get_file_as_bytes(root.path_join(str(layers[key]["path"]))) == expected[key],
+            "exact bytes of layer %s" % key)
+    PGRuntimeDataWriter.remove_existing(root)
+
+
+func _channel(values: PackedFloat32Array, channel: int) -> PackedByteArray:
+    var result := PackedFloat32Array()
+    for index in range(channel, values.size(), 4):
+        result.append(values[index])
+    return result.to_byte_array()
+
+
+func _test_cloud_source_reduction() -> void:
+    var water := Image.create_empty(64, 32, false, Image.FORMAT_L8)
+    for y in range(32):
+        for x in range(64):
+            water.set_pixel(x, y, Color8([0, 2][(x + y) % 2], 0, 0))
+    var reduced := PGCloudSimulator._reduce(water, Vector2i(20, 10), true)
+    _check(reduced.get_size() == Vector2i(20, 10), "water type reduced to the requested size")
+    _check(not reduced.get_data().has(1), "land and fresh water never average to sea")
+    var field := Image.create_empty(64, 32, false, Image.FORMAT_RF)
+    field.fill(Color(12.5, 0.0, 0.0))
+    var small := PGCloudSimulator._reduce(field, Vector2i(20, 10))
+    _check(small.get_size() == Vector2i(20, 10) and is_equal_approx(small.get_pixel(3, 3).r, 12.5), "continuous field reduced")
+    _check(PGCloudSimulator._reduce(small, Vector2i(1024, 512)) == small, "a small field is kept as is")
 
 
 func _test_real_standalone_preset_contract() -> void:
