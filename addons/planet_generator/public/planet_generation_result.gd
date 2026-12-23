@@ -34,6 +34,10 @@ var warnings: Array[String] = []
 var _image_cache: Dictionary = {}
 var _runtime_reader: PGRuntimeDataReader = null
 var _runtime_reader_attempted: bool = false
+## Fiches de biome déjà préparées pour `_biome_info_locale`, par identifiant.
+var _biome_infos: Dictionary = {}
+var _biome_info_locale: String = ""
+var _biome_info_mutex: Mutex = Mutex.new()
 
 
 static func from_generation(id: String, root: String, params: Dictionary,
@@ -320,7 +324,7 @@ func get_ground_biome_at(global_cell: Vector2i) -> Dictionary:
 	if reader != null:
 		var biome_id := get_biome_id_at(global_cell)
 		if biome_id >= 0:
-			return _decorate_biome_info(reader.get_biome_info(biome_id, false))
+			return _cached_biome_info(reader, biome_id, false)
 
 	# Compatibility fallback for older generated projects: biome PNG color can
 	# recover the categorical biome name, but it does not provide exact climate
@@ -341,7 +345,11 @@ func get_river_biome_at(global_cell: Vector2i) -> Dictionary:
 	if reader != null:
 		var biome_id := get_river_biome_id_at(global_cell)
 		if biome_id >= 0:
-			return _decorate_biome_info(reader.get_biome_info(biome_id, true))
+			return _cached_biome_info(reader, biome_id, true)
+		# La couche existe : -1 veut dire « pas de rivière », inutile de décoder
+		# river_map.png. Seuls les projets sans cette couche passent par l'image.
+		if reader.has_layer("river_biome_id"):
+			return {}
 
 	var color := sample_layer_color("river_map", global_cell)
 	if color.a <= 0.0:
@@ -566,6 +574,9 @@ func clear_runtime_data_cache() -> void:
 		_runtime_reader.close()
 	_runtime_reader = null
 	_runtime_reader_attempted = false
+	_biome_info_mutex.lock()
+	_biome_infos.clear()
+	_biome_info_mutex.unlock()
 
 
 func clear_caches() -> void:
@@ -635,6 +646,22 @@ func _read_runtime_id(layer_key: String, global_cell: Vector2i) -> int:
 		return INVALID_ID
 	var raw_id := int(value)
 	return INVALID_ID if raw_id == PGRuntimeDataReader.NO_DATA_U32 else raw_id
+
+
+## Copie de la fiche décorée d'un biome (valeurs simples : une copie de surface
+## suffit). Les fiches sont refaites quand la langue change.
+func _cached_biome_info(reader: PGRuntimeDataReader, biome_id: int, river: bool) -> Dictionary:
+	var key := biome_id * 2 + int(river)
+	var locale := TranslationServer.get_locale()
+	_biome_info_mutex.lock()
+	if locale != _biome_info_locale:
+		_biome_infos.clear()
+		_biome_info_locale = locale
+	if not _biome_infos.has(key):
+		_biome_infos[key] = _decorate_biome_info(reader.get_biome_info(biome_id, river))
+	var info: Dictionary = (_biome_infos[key] as Dictionary).duplicate()
+	_biome_info_mutex.unlock()
+	return info
 
 
 func _decorate_biome_info(info: Dictionary) -> Dictionary:
