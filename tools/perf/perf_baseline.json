@@ -1,25 +1,25 @@
 {
   "adapter": "llvmpipe (LLVM 20.1.2, 256 bits)",
-  "environment": "runner GitHub ubuntu-24.04, Mesa lavapipe, extension native (mesures structurelles : main 068cee2, runner du 2026-12-23 ; temps 752\u00d7376 et 2048\u00d71024 : runner du 2026-12-21 ; temps 4096\u00d72048 non suivis)",
+  "environment": "runner GitHub ubuntu-24.04, Mesa lavapipe, extension native (mesures structurelles : main 068cee2, runner du 2026-12-23, moins les deux lectures supprim\u00e9es par le lot 6 ; temps 752\u00d7376 et 2048\u00d71024 : runner du 2026-12-21 ; temps 4096\u00d72048 non suivis)",
   "godot": "4.7-stable (official)",
   "schema": 1,
   "sizes": {
     "2048x1024": {
       "gpu_total_ms": 15143.0,
       "queued_compute_lists": 44,
-      "readback_count": 29,
+      "readback_count": 27,
       "simulation_ms": 17755.1,
       "sync_count": 25
     },
     "4096x2048": {
       "queued_compute_lists": 48,
-      "readback_count": 33,
+      "readback_count": 31,
       "sync_count": 29
     },
     "752x376": {
       "gpu_total_ms": 1632.3,
       "queued_compute_lists": 36,
-      "readback_count": 21,
+      "readback_count": 19,
       "simulation_ms": 1973.6,
       "sync_count": 17
     }

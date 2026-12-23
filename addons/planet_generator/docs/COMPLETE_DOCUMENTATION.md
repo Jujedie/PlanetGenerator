@@ -413,6 +413,7 @@ var spec := PlanetGenerationSpec.from_template(template)
 | `export_cartographic_map` | `true` | Request cartographic map where profile permits. |
 | `export_grid_overlay` | `true` | Request grid overlay where profile permits. |
 | `export_runtime_query_data` | `true` | Persist exact typed-query data. |
+| `runtime_query_layers` | `[]` | Exact typed-query layers to write, e.g. `["surface_elevation_m", "water_type"]`; empty writes them all. Phases no requested layer or map depends on are skipped (section 12). |
 | `cartography_grid_alpha` | `166` | Grid opacity (`0..255`). |
 | `simulate_all_phases` | `false` | Run every simulation phase even when the requested maps need only some of them (section 12). |
 | `experimental_tiled_generation` | `false` | Forces the tiled pipeline for a planet that would fit the monolithic one (comparisons, tests). Beyond about 1630 km of radius, the tiled pipeline is used automatically. |
@@ -535,7 +536,7 @@ var job := PlanetGeneratorService.generate_planet(spec)
 
 When several maps are requested, the union of their phases runs. The phases that ran and the ones that were skipped are in `result.performance_report["simulation_phases"]` (`executed` and `skipped`).
 
-The simulation stays complete when `export_runtime_query_data` is `true` (its default: the typed cell queries read height, climate, biomes, water, regions and resources together), when `simulate_all_phases` is `true`, for gas giants, and in the tiled pipeline. With `run_integrity_checks` left on, the checks on layers that were not simulated are reported as `SKIP`.
+The simulation stays complete when `export_runtime_query_data` is `true` (its default) and `runtime_query_layers` is empty: the typed cell queries then read height, climate, biomes, water, regions and resources together. Listing the layers you need keeps the simulation partial. It also stays complete when `simulate_all_phases` is `true`, for gas giants, and in the tiled pipeline. With `run_integrity_checks` left on, the checks on layers that were not simulated are reported as `SKIP`.
 
 ---
 
