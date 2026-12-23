@@ -2,6 +2,7 @@
 
 #include "department_normalizer.h"
 #include "hierarchy_builder.h"
+#include "integrity_checker.h"
 
 #include <godot_cpp/core/class_db.hpp>
 
@@ -26,6 +27,9 @@ void PGNativeAdmin::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("eligible_sea_units", "sea_units", "sea_adjacency", "sea_data", "land_data", "w",
 								 "h", "sea_merge", "land_merge", "land_hierarchy", "water_mask_data"),
 			&PGNativeAdmin::eligible_sea_units);
+	ClassDB::bind_method(D_METHOD("scan_department_topology", "ids", "water", "w", "h", "maritime", "start_rows",
+								 "min_cells"),
+			&PGNativeAdmin::scan_department_topology);
 }
 
 String PGNativeAdmin::get_version() const {
@@ -68,6 +72,11 @@ Array PGNativeAdmin::eligible_sea_units(const Array &sea_units, const Dictionary
 		const PackedByteArray &water_mask_data) {
 	return pg::hierarchy_eligible_sea_units(sea_units, sea_adjacency, sea_data, land_data, w, h, sea_merge,
 			land_merge, land_hierarchy, water_mask_data);
+}
+
+Dictionary PGNativeAdmin::scan_department_topology(const PackedByteArray &ids, const PackedByteArray &water,
+		int64_t w, int64_t h, bool maritime, const PackedInt32Array &start_rows, int64_t min_cells) {
+	return pg::scan_department_topology(ids, water, w, h, maritime, start_rows, min_cells);
 }
 
 } // namespace godot

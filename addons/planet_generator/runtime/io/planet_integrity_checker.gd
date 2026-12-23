@@ -300,45 +300,20 @@ static func _check_department_topology(checks: Array[Dictionary], metrics: Dicti
 	if ids.size() != pixels * 4 or water.size() != pixels:
 		_add(checks, "administration.%s_topology" % domain_name, "SKIP", "Required raw layers are unavailable.")
 		return
-	var visited := PackedByteArray()
-	visited.resize(pixels)
-	visited.fill(0)
-	var component_count_by_id: Dictionary = {}
-	var area_by_id: Dictionary = {}
-	var neighbor_ids: Dictionary = {}
-	var flood_state := {"seam_contacts": 0}
-	for row in _row_list(start_rows, height):
-		for start in range(int(row) * width, int(row) * width + width):
-			_flood_department(start, ids, water, width, height, maritime, visited,
-				component_count_by_id, area_by_id, neighbor_ids, flood_state)
-	if not start_rows.is_empty():
-		# Sampled mode: an undersized department is judged against its
-		# neighbours' areas, so explore any neighbour the row sample missed.
-		var target_for_neighbors := maxf(target_cells, 1.0)
-		var min_cells_for_neighbors := maxi(2, int(ceil(target_for_neighbors * 0.45)))
-		var pending: Array = area_by_id.keys()
-		while not pending.is_empty():
-			var raw_id = pending.pop_back()
-			if int(area_by_id[raw_id]) >= min_cells_for_neighbors:
-				continue
-			var neighbors: Dictionary = neighbor_ids.get(raw_id, {})
-			for neighbor_id in neighbors.keys():
-				if area_by_id.has(neighbor_id):
-					continue
-				_flood_department(int(neighbors[neighbor_id]), ids, water, width, height,
-					maritime, visited, component_count_by_id, area_by_id, neighbor_ids,
-					flood_state)
-				if area_by_id.has(neighbor_id):
-					pending.append(neighbor_id)
-	var seam_contacts := int(flood_state["seam_contacts"])
+	var target := maxf(target_cells, 1.0)
+	var min_cells := maxi(2, int(ceil(target * 0.45)))
+	var max_cells := maxi(min_cells + 1, int(ceil(target * 1.85)))
+	var topology := _scan_department_topology(ids, water, width, height, maritime,
+		start_rows, min_cells)
+	var component_count_by_id: Dictionary = topology["components"]
+	var area_by_id: Dictionary = topology["areas"]
+	var neighbor_ids: Dictionary = topology["neighbors"]
+	var seam_contacts := int(topology["seam_contacts"])
 
 	var disconnected: Array = []
 	for raw_id in component_count_by_id:
 		if int(component_count_by_id[raw_id]) > 1:
 			disconnected.append(raw_id)
-	var target := maxf(target_cells, 1.0)
-	var min_cells := maxi(2, int(ceil(target * 0.45)))
-	var max_cells := maxi(min_cells + 1, int(ceil(target * 1.85)))
 	var undersized_mergeable := 0
 	var undersized_topological := 0
 	var undersized_locally_consistent := 0
@@ -413,6 +388,55 @@ static func _check_department_topology(checks: Array[Dictionary], metrics: Dicti
 		"undersized_blocked_by_maximum": undersized_blocked_by_maximum,
 		"oversized_soft_limit": oversized,
 		"sampled": not start_rows.is_empty(),
+	}
+
+
+## Parcourt les départements (tous, ou ceux que `start_rows` touche) et renvoie
+## {components, areas, neighbors, seam_contacts} : nombre de composantes et
+## surface par identifiant, et pour chaque département plus petit que `min_cells`
+## l'une des cases de chaque voisin.
+static func _scan_department_topology(ids: PackedByteArray, water: PackedByteArray,
+		width: int, height: int, maritime: bool, start_rows: PackedInt32Array,
+		min_cells: int) -> Dictionary:
+	var native := PGNative.admin()
+	# has_method : une bibliothèque compilée avant ce portage reste utilisable.
+	if native != null and native.has_method("scan_department_topology"):
+		return native.scan_department_topology(ids, water, width, height, maritime,
+			start_rows, min_cells)
+	var visited := PackedByteArray()
+	visited.resize(width * height)
+	var component_count_by_id: Dictionary = {}
+	var area_by_id: Dictionary = {}
+	var neighbor_ids: Dictionary = {}
+	var flood_state := {"seam_contacts": 0}
+	for row in _row_list(start_rows, height):
+		for start in range(int(row) * width, int(row) * width + width):
+			_flood_department(start, ids, water, width, height, maritime, visited,
+				component_count_by_id, area_by_id, neighbor_ids, flood_state)
+	if not start_rows.is_empty():
+		# Sampled mode: an undersized department is judged against its
+		# neighbours' areas, so explore any neighbour the row sample missed.
+		var pending: Array = area_by_id.keys()
+		while not pending.is_empty():
+			var raw_id = pending.pop_back()
+			if int(area_by_id[raw_id]) >= min_cells:
+				continue
+			var neighbors: Dictionary = neighbor_ids.get(raw_id, {})
+			for neighbor_id in neighbors.keys():
+				if area_by_id.has(neighbor_id):
+					continue
+				_flood_department(int(neighbors[neighbor_id]), ids, water, width, height,
+					maritime, visited, component_count_by_id, area_by_id, neighbor_ids,
+					flood_state)
+				if area_by_id.has(neighbor_id):
+					pending.append(neighbor_id)
+	var undersized_neighbors: Dictionary = {}
+	for raw_id in area_by_id:
+		if int(area_by_id[raw_id]) < min_cells and neighbor_ids.has(raw_id):
+			undersized_neighbors[raw_id] = neighbor_ids[raw_id]
+	return {
+		"components": component_count_by_id, "areas": area_by_id,
+		"neighbors": undersized_neighbors, "seam_contacts": flood_state["seam_contacts"],
 	}
 
 

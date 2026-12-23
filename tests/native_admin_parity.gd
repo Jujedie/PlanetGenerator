@@ -104,6 +104,16 @@ func _check_synthetic(case: Dictionary) -> void:
 	)["data"]
 	PGNative.set_enabled(true)
 
+	# Contrôle d'intégrité : cartes brutes (identifiants réutilisés, trous) et
+	# normalisées, parcours complet puis limité à quelques lignes.
+	for rows in [PackedInt32Array(), PGPlanetIntegrityChecker.sample_rows(h), PackedInt32Array([h / 3])]:
+		for layer in [["terre brute", land_raw, false], ["mer brute", sea_raw, true],
+				["terre", land_ids, false], ["mer", sea_ids, true]]:
+			_compare(label + " topologie(%s, %d lignes)" % [layer[0], rows.size()], func():
+				return PGPlanetIntegrityChecker._scan_department_topology(
+					layer[1], water, w, h, layer[2], rows, 9)
+			)
+
 	_compare(label + " _scan(terre)", func():
 		return PGHierarchyBuilder._scan(land_ids, w, h, {})
 	)
