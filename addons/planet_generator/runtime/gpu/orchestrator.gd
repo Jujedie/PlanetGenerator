@@ -196,7 +196,7 @@ func _compile_all_shaders() -> bool:
 		{"path": "res://addons/planet_generator/runtime/shaders/compute/ocean_region/ocean_region_finalize.glsl", "name": "ocean_region_finalize", "critical": false},
 		# Shaders Biomes (Étape 4.1)
 		{"path": "res://addons/planet_generator/runtime/shaders/compute/biome/biome_classify.glsl", "name": "biome_classify", "critical": false},
-		{"path": "res://addons/planet_generator/runtime/shaders/compute/biome/biome_smooth.glsl", "name": "biome_smooth", "critical": false},
+		{"path": "res://addons/planet_generator/runtime/shaders/compute/biome/biome_compete.glsl", "name": "biome_compete", "critical": false},
 		# Shaders Final Map (Étape 6)
 		{"path": "res://addons/planet_generator/runtime/shaders/compute/final_map.glsl", "name": "final_map", "critical": false},
 		# Shader Gas Giant Final Map (Type 6 - Gazeuse)
@@ -494,7 +494,7 @@ func run_simulation(only_phases: Array[String] = []) -> void:
 	if _phase_planned("biomes") and not _run_timed_phase("biomes", run_biome_phase.bind(generation_params, w, h)):
 		return
 	_retire_large_monolithic_textures(
-		["biome_id_temp", "biome_colored_temp"], "after_biomes"
+		["biome_id_temp", "biome_habitat"], "after_biomes"
 	)
 	
 	# === ÉTAPE 4 : RÉGIONS ADMINISTRATIVES ===

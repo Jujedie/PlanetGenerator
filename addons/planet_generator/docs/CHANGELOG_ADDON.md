@@ -1,5 +1,17 @@
 # Planet Generator Addon — Changelog
 
+## 4.3.0
+
+Répartition des biomes par sélection naturelle. `PGPlanetDescriptor.OUTPUT_REVISION` passe à 4 : pour une même graine, les biomes changent ; relief, climat, eau et régions sont ceux de la 4.2.0. Identifiants et noms de biomes inchangés, API publique inchangée.
+
+- `biome_classify.glsl` calcule l'habitat de chaque cellule (texture temporaire `biome_habitat`, RGBA16F) : position dans le relief à quatre échelles (1,5 à 24 km), eau des vallées d'après le débit d'amont, drainage des pentes, exposition. Les bruits climatiques à l'échelle du globe et les « territoires » aléatoires sont supprimés ; reste une faible variation des sols, fractale jusqu'à la cellule.
+- `biome_compete.glsl` (remplace `biome_smooth.glsl`) : quatre générations de concurrence entre biomes voisins, aptitude à l'habitat + soutien du voisinage, dispersion freinée par le dénivelé. Réglages : `NEIGHBOR_WEIGHT`, `DISPERSAL_KM`, `BARRIER_M`.
+- `biome_niche.glslinc` : table des biomes, contraintes de Köppen et aptitude, communes aux deux passes.
+- Ripisylve et Plaine Inondable : largeur selon le débit et le dénivelé au-dessus du lit ; la ripisylve s'efface en climat forestier humide.
+- `CLIMATE_FLAG_COASTAL` (« Littoral / Plage » : mer à moins de 1,3 km environ, une cellule au minimum) et `CLIMATE_FLAG_HUMID` (« Forêt Humide » : pluie ≥ 1,7 fois le seuil d'aridité ; sa température maximale passe de 30 à 36 °C).
+- Limite : le pipeline tuilé hérite des biomes de la simulation grossière.
+- Tests : `tests/plausibility/biome_territories`.
+
 ## 4.2.0
 
 Pluies, creux, lacs et rivières. `PGPlanetDescriptor.OUTPUT_REVISION` passe à 3 : une même graine ne redonne pas la planète de la 4.1.0. API publique inchangée.

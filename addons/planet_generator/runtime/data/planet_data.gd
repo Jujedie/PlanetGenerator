@@ -52,7 +52,7 @@ static var BIOMES = [
 	# --- TERRES : CLIMATS TEMPÉRÉS ---
 	PGBiome.new("Forêt Tempérée (Décidue)", Color.hex(0x72a938FF), Color.hex(0x587447FF), [4, 20], [0.375, 0.667], [-ALTITUDE_MAX, ALTITUDE_MAX], false, [TYPE_TERRAN]),
 	PGBiome.new("Forêt de Séquoias", Color.hex(0x3f813dFF), Color.hex(0x405e45FF), [5, 18], [0.6, 0.833], [-ALTITUDE_MAX, ALTITUDE_MAX], false, [TYPE_TERRAN]),
-	PGBiome.new("Forêt Humide (Rainforest)", Color.hex(0x1f6f3aFF), Color.hex(0x31563bFF), [15, 30], [0.545, 0.714], [-ALTITUDE_MAX, ALTITUDE_MAX], false, [TYPE_TERRAN]),
+	PGBiome.new("Forêt Humide (Rainforest)", Color.hex(0x1f6f3aFF), Color.hex(0x31563bFF), [15, 36], [0.545, 0.714], [-ALTITUDE_MAX, ALTITUDE_MAX], false, [TYPE_TERRAN]),
 	PGBiome.new("Prairie Verdoyante", Color.hex(0xd5df45FF), Color.hex(0x83985bFF), [3, 22], [0.231, 0.474], [-ALTITUDE_MAX, ALTITUDE_MAX], false, [TYPE_TERRAN]),
 	PGBiome.new("Maquis Méditerranéen", Color.hex(0x7c647bFF), Color.hex(0x8c825dFF), [12, 22], [0.231, 0.474], [-ALTITUDE_MAX, ALTITUDE_MAX], false, [TYPE_TERRAN]),
 	PGBiome.new("Steppes sèches", Color.hex(0xc5a934FF), Color.hex(0xb59a61FF), [-5, 22], [0.13, 0.286], [-ALTITUDE_MAX, ALTITUDE_MAX], false, [TYPE_TERRAN]),
@@ -218,8 +218,11 @@ const CLIMATE_FLAG_WETLAND := 128    # grande rivière en plaine (inondation)
 const CLIMATE_FLAG_NOT_ICE := 256    # Tw >= 0 °C
 const CLIMATE_FLAG_MEDITERRANEAN := 512  # subsidence subtropicale, Tc >= -3 °C (Cs)
 const CLIMATE_FLAG_OASIS := 1024     # petit point d'eau douce en climat BW, Tw >= 18 °C
+const CLIMATE_FLAG_COASTAL := 2048   # rivage marin proche
+const CLIMATE_FLAG_HUMID := 4096     # P >= 1,7 Pth : la chaleur relève le besoin en eau
 
 static var BIOME_CLIMATE_FLAGS: Dictionary = {
+	"Littoral / Plage": CLIMATE_FLAG_COASTAL,
 	"Calotte Glaciaire": CLIMATE_FLAG_ICE,
 	"Désert Polaire": CLIMATE_FLAG_NOT_ICE,
 	"Toundra": CLIMATE_FLAG_TUNDRA,
@@ -229,7 +232,7 @@ static var BIOME_CLIMATE_FLAGS: Dictionary = {
 	"Forêt de montagne": CLIMATE_FLAG_TREES,
 	"Forêt Tempérée (Décidue)": CLIMATE_FLAG_TREES,
 	"Forêt de Séquoias": CLIMATE_FLAG_TREES,
-	"Forêt Humide (Rainforest)": CLIMATE_FLAG_TREES,
+	"Forêt Humide (Rainforest)": CLIMATE_FLAG_TREES | CLIMATE_FLAG_HUMID,
 	"Prairie Verdoyante": CLIMATE_FLAG_NOT_ICE,
 	"Maquis Méditerranéen": CLIMATE_FLAG_MEDITERRANEAN,
 	"Steppes sèches": CLIMATE_FLAG_ARID,

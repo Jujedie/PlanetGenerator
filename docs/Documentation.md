@@ -283,7 +283,12 @@ Sur la grille grossière, l'évapotranspiration des terres rend à l'air une fra
 Les biomes sont déterminés par le **Diagramme de Whittaker** :  
 chaque pixel est classé selon sa **température (°C)**, son **humidité (0–1)** et son **élévation (m)**.
 
-Le shader sélectionne le biome dont le centre de plage est le plus proche des valeurs climatiques du pixel (score de proximité). Les perturbations de température et d'humidité sont continues et exprimées en coordonnées angulaires, donc indépendantes de la résolution. La sélection est déterministe, couvre chaque pixel et respecte strictement terre, eau douce et eau salée. Deux passes conservatrices retirent seulement les pixels isolés sans homogénéiser les écorégions.
+La répartition fonctionne comme une sélection naturelle, en deux temps :
+
+1. **Habitat et premier occupant** (`biome_classify.glsl`). Le climat de la cellule est corrigé par le terrain : les creux et les fonds de vallée sont plus humides, les crêtes et les pentes raides plus sèches, les versants tournés vers l'équateur plus chauds. Le biome dont la niche convient le mieux à cet habitat s'y installe (score de proximité au centre des plages, contraintes saisonnières de Köppen).
+2. **Concurrence** (`biome_compete.glsl`, quatre générations). Les biomes voisins se disputent chaque cellule : l'aptitude à l'habitat décide, le nombre de voisins départage les cas serrés, un fort dénivelé freine la dispersion.
+
+Les distances sont en kilomètres, donc indépendantes de la résolution. La sélection est déterministe, couvre chaque pixel et respecte strictement terre, eau douce et eau salée.
 
 ---
 
@@ -305,7 +310,7 @@ Le shader sélectionne le biome dont le centre de plage est le plus proche des v
 | **Récif Corallien** | +24 à +35°C | 0.0 – 1.0 | −50 à 0 m | Eaux chaudes tropicales peu profondes |
 | **Lagon Tropical** | +24 à +35°C | 0.0 – 1.0 | −20 à 0 m | Baie fermée chaude et peu profonde |
 | **Fjord Glacé** | −20 à +5°C | 0.0 – 1.0 | −200 à 0 m | Bras de mer froid d'origine glaciaire |
-| **Littoral / Plage** | +10 à +35°C | 0.0 – 1.0 | −50 à +5 m | Zone côtière sableuse (eau salée) |
+| **Littoral / Plage** | +10 à +35°C | 0.0 – 1.0 | −50 à +5 m | Rivage sableux, au bord de la mer seulement |
 | **Mangrove (Salée)** | +25 à +40°C | 0.6 – 1.0 | −20 à +5 m | Forêt de palétuvier littorale tropicale |
 | **Delta Fluvial** | +15 à +35°C | 0.7 – 1.0 | −50 à +5 m | Embouchure de rivière, eaux mélangées |
 
@@ -327,7 +332,7 @@ Le shader sélectionne le biome dont le centre de plage est le plus proche des v
 |-------|:-----------:|:--------:|:---------:|-------------|
 | **Forêt Tempérée (Décidue)** | +5 à +25°C | 0.3 – 0.8 | Toute | Feuillus à feuilles caduques |
 | **Forêt de Séquoias** | +5 à +25°C | 0.5 – 0.8 | Toute | Conifères géants, humidité modérée-forte |
-| **Forêt Humide (Rainforest)** | +5 à +30°C | 0.5 – 1.0 | Toute | Forêt pluviale dense |
+| **Forêt Humide (Rainforest)** | +15 à +36°C | 0.5 – 1.0 | Toute | Forêt pluviale dense |
 | **Prairie Verdoyante** | +10 à +25°C | 0.3 – 0.6 | Toute | Prairies tempérées, type Europe |
 | **Maquis Méditerranéen** | +30 à +45°C | 0.4 – 0.7 | Toute | Garrigue chaleureuse, été sec |
 | **Steppes sèches** | −5 à +20°C | 0.0 – 0.3 | Toute | Herbes rases, peu de pluie |

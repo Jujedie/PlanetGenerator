@@ -2,6 +2,16 @@
 
 All notable changes to Planet Generator (standalone application and Godot add-on, which share one code base under `addons/planet_generator/`). The add-on keeps a more detailed, lot-by-lot history in [`addons/planet_generator/docs/CHANGELOG_ADDON.md`](addons/planet_generator/docs/CHANGELOG_ADDON.md).
 
+## 4.3.0 — Natural selection of biomes
+
+**Biomes are no longer those of 4.2.0 for the same seed** (`PGPlanetDescriptor.OUTPUT_REVISION` = 4). Relief, climate, water and regions are unchanged; the final map only changes through its light biome tint. Biome ids and names are unchanged.
+
+- **The terrain draws the borders, not a noise field.** Each cell gets its own habitat: hollows and valley floors are wetter, ridges and steep slopes drier, slopes facing the equator warmer. Forests now climb up the valley network and grassland stays on the divides. At equal rainfall, woodland covers 47 % of hollows and 26 % of ridges on the reference planet (29 % and 37 % before).
+- **Neighbouring biomes compete.** Each biome present around a cell tries to settle there; the one best suited to the habitat wins, and neighbours tip close calls. Cliffs and ridges slow the spread.
+- **Riverbanks follow the river.** The riparian strip of constant width is gone: it widens with the flow, stops at the foot of the slopes and blends into the forest in wet climates.
+- **Beaches only by the sea.** “Littoral / Plage” no longer covers low plains far inland.
+- **Rainforest no longer stops at 30 °C.** That limit drew smooth outlines on hot planets; the rainfall it needs now rises with temperature.
+
 ## 4.2.0 — Realistic rain, lakes and rivers
 
 **The same seed no longer gives the same planet as 4.1.0** (`PGPlanetDescriptor.OUTPUT_REVISION` = 3): rain, small hollows, lakes, rivers and the biomes that depend on them change.

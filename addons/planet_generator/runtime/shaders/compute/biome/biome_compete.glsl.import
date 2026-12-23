@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://brln7paxp6bik"
+path="res://.godot/imported/biome_compete.glsl-f2d6199ebfe16f15f6e27cc8d4dd4be9.res"
+
+[deps]
+
+source_file="res://addons/planet_generator/runtime/shaders/compute/biome/biome_compete.glsl"
+dest_files=["res://.godot/imported/biome_compete.glsl-f2d6199ebfe16f15f6e27cc8d4dd4be9.res"]
+
+[params]
+

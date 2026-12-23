@@ -31,6 +31,7 @@ const FORMAT_RGBA8 = RenderingDevice.DATA_FORMAT_R8G8B8A8_UNORM
 const FORMAT_RGBA8UI = RenderingDevice.DATA_FORMAT_R8G8B8A8_UINT
 const FORMAT_R32F = RenderingDevice.DATA_FORMAT_R32_SFLOAT
 const FORMAT_R32UI = RenderingDevice.DATA_FORMAT_R32_UINT
+const FORMAT_RGBA16F = RenderingDevice.DATA_FORMAT_R16G16B16A16_SFLOAT
 const FORMAT_RG32I = RenderingDevice.DATA_FORMAT_R32G32_SINT
 
 # Milestone 3 lifecycle contract. Textures are grouped by their last kind of
@@ -46,7 +47,7 @@ const TEXTURE_LIFECYCLE := {
 		"flow_direction",
 		"region_map_temp", "region_cost",
 		"region_cost_temp", "ocean_region_map_temp", "ocean_region_cost",
-		"ocean_region_cost_temp", "administrative_edge_cost", "biome_id_temp", "biome_colored_temp",
+		"ocean_region_cost_temp", "administrative_edge_cost", "biome_id_temp", "biome_habitat",
 		"gas_velocity", "gas_dye_a", "gas_dye_b",
 		"climate_coarse_geo", "climate_coarse_wind", "climate_coarse_state_a", "climate_coarse_state_b",
 	],
@@ -123,10 +124,10 @@ static var TextureID_Region : Array[String] = ["region_map", "region_cost", "reg
 
 # Textures Étape 4.1 - Biomes
 # biome_id : (R32UI) - ID du biome par pixel
-# biome_id_temp : (R32UI) - Buffer ping-pong pour lissage
+# biome_id_temp : (R32UI) - Buffer ping-pong de la concurrence entre biomes
 # biome_colored : (RGBA8) - Couleur finale du biome pour export/final_map
-# biome_colored_temp : (RGBA8) - Buffer ping-pong pour lissage
-static var TextureID_Biome : Array[String] = ["biome_id", "biome_id_temp", "biome_colored", "biome_colored_temp"]
+# biome_habitat : (RGBA16F) - Habitat de la cellule (°C, indice d'humidité, milieux)
+static var TextureID_Biome : Array[String] = ["biome_id", "biome_id_temp", "biome_colored", "biome_habitat"]
 
 # Textures Étape 6 - Final Map & Water Colored
 # final_map : (RGBA8) - Carte finale combinée (biome + rivières + relief + cryosphère)
@@ -399,7 +400,7 @@ func _bytes_per_pixel(data_format: int) -> int:
 	match data_format:
 		FORMAT_STATE:
 			return 16
-		FORMAT_RG32I, RenderingDevice.DATA_FORMAT_R16G16B16A16_UINT:
+		FORMAT_RG32I, FORMAT_RGBA16F, RenderingDevice.DATA_FORMAT_R16G16B16A16_UINT:
 			return 8
 		FORMAT_RGBA8, FORMAT_RGBA8UI, FORMAT_R32F, FORMAT_R32UI:
 			return 4
@@ -973,9 +974,9 @@ func initialize_biome_textures() -> void:
 	
 	Textures créées:
 	- biome_id (R32UI) : ID du biome par pixel
-	- biome_id_temp (R32UI) : Buffer ping-pong pour lissage
+	- biome_id_temp (R32UI) : Buffer ping-pong de la concurrence entre biomes
 	- biome_colored (RGBA8) : Couleur finale du biome pour export
-	- biome_colored_temp (RGBA8) : Buffer ping-pong pour lissage
+	- biome_habitat (RGBA16F) : Habitat (température, humidité, milieux)
 	"""
 	
 	# Format R32UI pour IDs de biome (4 bytes par pixel)
@@ -1017,20 +1018,27 @@ func initialize_biome_textures() -> void:
 			else:
 				push_error("❌ Échec création texture " + tex_id)
 	
-	# Créer biome_colored et biome_colored_temp (RGBA8 - 4 bytes par pixel)
-	for tex_id in ["biome_colored", "biome_colored_temp"]:
+	# Format RGBA16F pour l'habitat (8 bytes par pixel)
+	var format_rgba16f := RDTextureFormat.new()
+	format_rgba16f.width = resolution.x
+	format_rgba16f.height = resolution.y
+	format_rgba16f.format = FORMAT_RGBA16F
+	format_rgba16f.usage_bits = format_rgba8.usage_bits
+	
+	var color_formats := {"biome_colored": format_rgba8, "biome_habitat": format_rgba16f}
+	for tex_id: String in color_formats:
 		if not textures.has(tex_id):
 			var data = PackedByteArray()
-			data.resize(resolution.x * resolution.y * 4)
+			data.resize(resolution.x * resolution.y * (4 if tex_id == "biome_colored" else 8))
 			data.fill(0)
 			var view := RDTextureView.new()
-			var rid := rd.texture_create(format_rgba8, view, [data])
+			var rid := rd.texture_create(color_formats[tex_id], view, [data])
 			if rid.is_valid():
 				textures[tex_id] = rid
 			else:
 				push_error("❌ Échec création texture " + tex_id)
 	
-	PGLog.debug("Textures biomes créées (2x R32UI + 2x RGBA8)", LOG_TAG)
+	PGLog.debug("Textures biomes créées (2x R32UI + RGBA8 + RGBA16F)", LOG_TAG)
 
 # === CRÉATION DES TEXTURES FINAL MAP (Étape 6) ===
 func initialize_final_map_textures() -> void:
