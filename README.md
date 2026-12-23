@@ -20,6 +20,8 @@ Planet Generator ships in two forms that run **exactly the same code**, kept in 
 
 To use the add-on in your own project, see [Godot add-on](#godot-add-on). To run the standalone from source, see [Running the standalone project](#running-the-standalone-project).
 
+Release files are covered by the [code signing policy](CODE_SIGNING_POLICY.md).
+
 > A GPU and driver with Vulkan compute support are required. The Godot **Compatibility** renderer (OpenGL) has no `RenderingDevice` and cannot generate planets.
 
 ---
@@ -799,6 +801,12 @@ When modifying the generator:
 8. run the full regression suite before release-oriented changes;
 9. compare deterministic hashes for optimization-only work;
 10. distinguish **static validation** from actual Godot/Vulkan runtime validation.
+
+---
+
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/). The application is in preparation: Windows files are not signed yet. What will be signed, team roles and privacy: [code signing policy](CODE_SIGNING_POLICY.md).
 
 ---
 

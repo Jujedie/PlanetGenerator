@@ -28,13 +28,29 @@ Le workflow crée une **release en brouillon** avec le standalone Windows, Linux
 
 ### Signature des fichiers
 
+#### Attestation d'origine (tous les fichiers)
+
 Sur un tag ou un lancement manuel, le workflow atteste l'origine de chaque archive (signature Sigstore, `actions/attest`), sans clé ni secret à gérer. Pour vérifier un fichier téléchargé, avec GitHub CLI :
 
 ```bash
 gh attestation verify PlanetGenerator-X.Y.Z-windows-x86_64.zip --repo Jujedie/PlanetGenerator
 ```
 
-Cette attestation n'est pas une signature Authenticode : Windows l'ignore et SmartScreen affiche toujours « éditeur inconnu ». Les releases antérieures n'en ont pas.
+Cette attestation n'est pas une signature Authenticode : Windows l'ignore. Les releases antérieures n'en ont pas.
+
+#### Signature Windows (SignPath)
+
+`PlanetGenerator.exe` et `pgnative.windows.x86_64.dll` (standalone et add-on) sont signés par SignPath sur un tag, si le compte est configuré. Sinon les étapes sont sautées et les fichiers partent non signés.
+
+Une fois pour toutes :
+
+1. Déposer le dossier sur <https://signpath.org/apply> et attendre l'accord. La politique demandée est dans `CODE_SIGNING_POLICY.md`, liée depuis le README et le site ; l'ajouter aussi à la page itch.io.
+2. Dans SignPath : activer la double authentification, installer l'application GitHub de SignPath sur le dépôt, relier le projet au système de build « GitHub.com ».
+3. Créer le projet de slug `PlanetGenerator`, une politique de signature de slug `release-signing` et la configuration d'artefact par défaut avec `tools/release/signpath/artifact-configuration.xml`.
+4. Dans le dépôt : variable `SIGNPATH_ORGANIZATION_ID` et secret `SIGNPATH_API_TOKEN` (jeton d'un utilisateur autorisé à soumettre des demandes).
+5. Retirer la mention « in preparation » de `CODE_SIGNING_POLICY.md` et du README à la première version signée.
+
+À chaque tag, approuver la demande sur <https://app.signpath.io> dans l'heure. Passé ce délai le job échoue, sans rien publier : le relancer depuis l'onglet Actions. SmartScreen peut encore alerter tant que le fichier signé n'a pas assez de téléchargements.
 
 ## 3. itch.io
 
