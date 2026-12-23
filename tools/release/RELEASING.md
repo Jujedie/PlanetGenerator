@@ -26,6 +26,16 @@ git push origin v4.0.0
 
 Le workflow crée une **release en brouillon** avec le standalone Windows, Linux x86_64 et Linux ARM64, l'archive de l'add-on, `SHA256SUMS.txt` et les notes tirées du changelog. Relire le brouillon, puis cliquer sur *Publish release*.
 
+### Signature des fichiers
+
+Sur un tag ou un lancement manuel, le workflow atteste l'origine de chaque archive (signature Sigstore, `actions/attest`), sans clé ni secret à gérer. Pour vérifier un fichier téléchargé, avec GitHub CLI :
+
+```bash
+gh attestation verify PlanetGenerator-X.Y.Z-windows-x86_64.zip --repo Jujedie/PlanetGenerator
+```
+
+Cette attestation n'est pas une signature Authenticode : Windows l'ignore et SmartScreen affiche toujours « éditeur inconnu ». Les releases antérieures n'en ont pas.
+
 ## 3. itch.io
 
 Une fois pour toutes :

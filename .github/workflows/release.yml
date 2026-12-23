@@ -103,6 +103,11 @@ jobs:
     needs: native
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+      artifact-metadata: write
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
@@ -255,6 +260,16 @@ jobs:
           sha256sum * > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
+      # Signature Sigstore de chaque fichier listé dans SHA256SUMS.txt : elle
+      # prouve qu'il sort de ce workflow et de ce commit. Vérification :
+      # gh attestation verify FICHIER --repo Jujedie/PlanetGenerator
+      # Pas sur une pull request : un essai n'a pas à être attesté.
+      - name: Attester l'origine des fichiers
+        if: github.event_name != 'pull_request'
+        uses: actions/attest@v4
+        with:
+          subject-checksums: dist/SHA256SUMS.txt
+
       - uses: actions/upload-artifact@v4
         with:
           name: release-${{ steps.version.outputs.version }}
@@ -291,6 +306,8 @@ jobs:
 
           - `PlanetGenerator-*-windows-x86_64.zip`, `PlanetGenerator-*-linux-x86_64.tar.gz`, `PlanetGenerator-*-linux-arm64.tar.gz` : application standalone (la bibliothèque native est à côté de l'exécutable).
           - `planet-generator-addon-*.zip` : add-on Godot (`addons/planet_generator/`, avec la bibliothèque native Windows, Linux x86_64 et Linux ARM64), à décompresser à la racine d'un projet Godot 4.7.
+
+          Chaque archive est signée par GitHub (attestation d'origine) : `gh attestation verify <fichier> --repo Jujedie/PlanetGenerator`.
           EOF
           cat notes.md
 
