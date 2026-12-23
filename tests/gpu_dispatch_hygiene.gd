@@ -27,7 +27,7 @@ const FORBIDDEN_IN_PHASES := [
 ## Shaders des phases migrées : leurs paramètres sont des push constants.
 const PUSH_CONSTANT_SHADERS := [
 	"atmosphere_climat/ice_caps.glsl", "atmosphere_climat/clouds.glsl",
-	"biome/biome_classify.glsl", "biome/biome_smooth.glsl",
+	"biome/biome_classify.glsl", "biome/biome_compete.glsl",
 	"ocean_region/ocean_region_finalize.glsl", "ocean_region/ocean_region_seed_placement.glsl",
 	"region/region_finalize.glsl", "region/region_seed_placement.glsl",
 	"final_map.glsl", "topographie/base_elevation.glsl", "topographie/cratering.glsl",

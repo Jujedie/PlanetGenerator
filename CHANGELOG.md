@@ -4,9 +4,19 @@ All notable changes to Planet Generator (standalone application and Godot add-on
 
 ## Unreleased
 
-- **Standalone: the five physical climate settings now work.** Obliquity, rotation period, mean-temperature mode, stellar flux and greenhouse factor were never sent to the generator, so their sliders did nothing. **A standalone preset where one of them was moved now gives a different planet**, the one the add-on already gave. With the default values, planets are unchanged. Presets saved earlier hold an obliquity of 23.5° instead of 23.44° (slider rounding): their planet changes very slightly (0.04 °C at most and 0.12 % of biome cells on the reference planet). The obliquity slider now moves in steps of 0.01°.
+- **Standalone: the five physical climate settings now work.** Obliquity, rotation period, mean-temperature mode, stellar flux and greenhouse factor were never sent to the generator, so their sliders did nothing. **A standalone preset where one of them was moved now gives a different planet**, the one the add-on already gave. With the default values, planets are unchanged. Presets saved earlier hold an obliquity of 23.5° instead of 23.44° (slider rounding): their planet changes very slightly (0.04 °C at most and 0.14 % of biome cells on the reference planet). The obliquity slider now moves in steps of 0.01°.
 - **A tiled generation that fails now ends.** Above a radius of about 1630 km, a failure (full disk, read-only folder, missing GPU memory) left the job running forever, blocked the planet cache and kept the standalone buttons disabled. The failure is now reported with its cause.
 - **CI:** a failing command piped to `tee` now fails its step, so the performance check can block a regression. Its reference was reset to the counts of 4.2.0: 4.0.1 and 4.2.0 had each added a little GPU work without the check reporting it.
+
+## 4.3.0 — Natural selection of biomes
+
+**Biomes are no longer those of 4.2.0 for the same seed** (`PGPlanetDescriptor.OUTPUT_REVISION` = 4). Relief, climate, water and regions are unchanged; the final map only changes through its light biome tint. Biome ids and names are unchanged.
+
+- **The terrain draws the borders, not a noise field.** Each cell gets its own habitat: hollows and valley floors are wetter, ridges and steep slopes drier, slopes facing the equator warmer. Forests now climb up the valley network and grassland stays on the divides. At equal rainfall, woodland covers 47 % of hollows and 26 % of ridges on the reference planet (29 % and 37 % before).
+- **Neighbouring biomes compete.** Each biome present around a cell tries to settle there; the one best suited to the habitat wins, and neighbours tip close calls. Cliffs and ridges slow the spread.
+- **Riverbanks follow the river.** The riparian strip of constant width is gone: it widens with the flow, stops at the foot of the slopes and blends into the forest in wet climates.
+- **Beaches only by the sea.** “Littoral / Plage” no longer covers low plains far inland.
+- **Rainforest no longer stops at 30 °C.** That limit drew smooth outlines on hot planets; the rainfall it needs now rises with temperature.
 
 ## 4.2.0 — Realistic rain, lakes and rivers
 
