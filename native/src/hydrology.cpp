@@ -460,7 +460,7 @@ Dictionary hydrology_solve_surface_and_water(const PackedByteArray &geo_data, co
 	const int64_t outlet_frontier_cells = pending_count;
 	priority_keys.resize(priority_key_count);
 	const int64_t priority_sort_start_usec = now_usec();
-	std::sort(priority_keys.begin(), priority_keys.end());
+	sort_priority_keys(priority_keys);
 	const double priority_sort_ms = elapsed_ms(priority_sort_start_usec);
 
 	std::vector<int32_t> pit_queue(pixel_count);
