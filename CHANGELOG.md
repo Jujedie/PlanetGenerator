@@ -6,7 +6,7 @@ All notable changes to Planet Generator (standalone application and Godot add-on
 
 - **Standalone: the five physical climate settings now work.** Obliquity, rotation period, mean-temperature mode, stellar flux and greenhouse factor were never sent to the generator, so their sliders did nothing. **A standalone preset where one of them was moved now gives a different planet**, the one the add-on already gave. With the default values, planets are unchanged. Presets saved earlier hold an obliquity of 23.5° instead of 23.44° (slider rounding): their planet changes very slightly (0.04 °C at most and 0.12 % of biome cells on the reference planet). The obliquity slider now moves in steps of 0.01°.
 - **A tiled generation that fails now ends.** Above a radius of about 1630 km, a failure (full disk, read-only folder, missing GPU memory) left the job running forever, blocked the planet cache and kept the standalone buttons disabled. The failure is now reported with its cause.
-- **CI:** a failing command piped to `tee` now fails its step, so the performance check can block a regression.
+- **CI:** a failing command piped to `tee` now fails its step, so the performance check can block a regression. Its reference was reset to the counts of 4.2.0: 4.0.1 and 4.2.0 had each added a little GPU work without the check reporting it.
 
 ## 4.2.0 — Realistic rain, lakes and rivers
 
