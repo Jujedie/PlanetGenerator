@@ -8,7 +8,7 @@ Nuages réalistes. API publique inchangée.
 - `clouds.glsl` : couverture tirée de la circulation générale et de 14 dépressions qui enroulent leurs fronts. Les systèmes ont une taille angulaire fixe.
 - `cloud_step.glsl` : les ondes des latitudes moyennes ont une composante zonale tirée de la même fonction de courant, le vent tourne donc autour des dépressions.
 - La carte de nuages change pour une même graine. `PGPlanetDescriptor.OUTPUT_REVISION` reste 4 : aucune autre sortie ne change, les planètes sauvegardées restent valides.
-- Un rendu plus grand que la simulation (`render_size`) ajoute du détail ; son coût suit le nombre de pixels.
+- Un rendu plus grand que la simulation (`render_size`) ajoute du détail ; son coût suit le nombre de pixels. À 1024×512, un dessin prend 48 ms sur GPU logiciel, contre 26 ms en 4.4.0.
 - `detail_gain` = 0 affiche la seule eau nuageuse simulée ; les valeurs entre 0 et 1 règlent l'irrégularité des contours.
 
 ## 4.4.0

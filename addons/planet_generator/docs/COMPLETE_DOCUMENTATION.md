@@ -13,7 +13,7 @@ The addon runs the generation core directly inside the consuming Godot project. 
 ## 0. What changed in 4.5.0
 
 - **Realistic clouds**, on the generated cloud map and in `PGCloudSimulator`: broken cumulus, frontal decks, cirrus veils, lows that wind up their fronts. The cloud map of a given seed changes; no other output does (`PGPlanetDescriptor.OUTPUT_REVISION` stays 4) and saved planets stay valid.
-- Rendering the runtime clouds takes about four times more GPU work per image than in 4.4.0. Lower `render_size` if needed.
+- Drawing the runtime clouds takes about twice the computation per image of 4.4.0 (26 → 48 ms at 1024×512 on a software GPU). Lower `render_size` if needed.
 - The public API and the native library are unchanged.
 
 ## 0.0. What changed in 4.4.0

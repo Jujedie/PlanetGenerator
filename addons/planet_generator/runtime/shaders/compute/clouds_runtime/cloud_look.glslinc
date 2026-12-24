@@ -28,25 +28,101 @@ const float PGC_MASS_FREQUENCY = 7.0;
 const float PGC_CELL_FREQUENCY = 26.0;
 const float PGC_PUFF_FREQUENCY = 44.0;
 const float PGC_CIRRUS_FREQUENCY = 22.0;
-const int PGC_CIRRUS_TAPS = 7;
+const int PGC_CIRRUS_TAPS = 5;
+// En dessous de cette couverture, une couche ne donne presque aucun pixel
+// visible : on ne la calcule pas.
+const float PGC_MIN_COVER = 0.05;
+// Au-delà de cette épaisseur optique, un cirrus posé dessus ne se voit plus.
+const float PGC_OPAQUE_DEPTH = 3.0;
 
 // Plus haute fréquence visible (cycles par radian) sur une carte de largeur `w`.
 float pgc_max_frequency(uint w) {
     return float(w) / PG_TAU * 0.55;
 }
 
-// Bruit fractal dont les octaves plus fines que `f_max` s'effacent (valeur
-// moyenne 0,5) au lieu de scintiller. `q` : point de la sphère unité.
+// --- Bruit de valeur économe ---------------------------------------------------
+// Une multiplication par axe, partagée par les huit coins, puis un seul mélange
+// par coin. Les coins sont rangés (x0 x1) pour y0z0, y1z0, y0z1, y1z1.
+void pgc_corner_hashes(vec3 cell, uint seed_offset, out uvec4 low, out uvec4 high) {
+    uvec3 c = uvec3(ivec3(cell + 10000.0));
+    uvec2 x = (uvec2(c.x, c.x + 1u) + seed_offset) * 0x9E3779B1u;
+    uvec2 y = uvec2(c.y, c.y + 1u) * 0x85EBCA77u;
+    uvec2 z = uvec2(c.z, c.z + 1u) * 0xC2B2AE3Du;
+    uvec4 plane = uvec4(x.x ^ y.x, x.y ^ y.x, x.x ^ y.y, x.y ^ y.y);
+    low = plane ^ z.x;
+    high = plane ^ z.y;
+    low = (low ^ (low >> 15)) * 0x2C1B3C6Du;
+    high = (high ^ (high >> 15)) * 0x2C1B3C6Du;
+    low ^= low >> 13;
+    high ^= high >> 13;
+}
+
+// Bruit (x) et sa dérivée (yzw) par rapport à `p`.
+vec4 pgc_noise_gradient(vec3 p, uint seed_offset) {
+    vec3 i = floor(p);
+    vec3 f = p - i;
+    vec3 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+    vec3 du = 30.0 * f * f * (f * (f - 2.0) + 1.0);
+    uvec4 lo, hi;
+    pgc_corner_hashes(i, seed_offset, lo, hi);
+    vec4 a = vec4(lo) * (1.0 / 4294967295.0);
+    vec4 b = vec4(hi) * (1.0 / 4294967295.0);
+    vec4 along_z = mix(a, b, u.z);
+    vec2 along_y = mix(along_z.xy, along_z.zw, u.y);
+    vec4 dz = b - a;
+    vec2 dz_y = mix(dz.xy, dz.zw, u.y);
+    vec2 dy = along_z.zw - along_z.xy;
+    return vec4(mix(along_y.x, along_y.y, u.x), du * vec3(
+        along_y.y - along_y.x,
+        mix(dy.x, dy.y, u.x),
+        mix(dz_y.x, dz_y.y, u.x)));
+}
+
+float pgc_noise(vec3 p, uint seed_offset) {
+    vec3 i = floor(p);
+    vec3 f = p - i;
+    vec3 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+    uvec4 lo, hi;
+    pgc_corner_hashes(i, seed_offset, lo, hi);
+    vec4 along_z = mix(vec4(lo), vec4(hi), u.z) * (1.0 / 4294967295.0);
+    vec2 along_y = mix(along_z.xy, along_z.zw, u.y);
+    return mix(along_y.x, along_y.y, u.x);
+}
+
+// Trois bruits indépendants pour le prix d'un tirage : 10 bits de hash chacun.
+vec3 pgc_noise_vec3(vec3 p, uint seed_offset) {
+    vec3 i = floor(p);
+    vec3 f = p - i;
+    vec3 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+    uvec4 lo, hi;
+    pgc_corner_hashes(i, seed_offset, lo, hi);
+    vec3 result;
+    for (int k = 0; k < 3; k++) {
+        uint shift = uint(k) * 11u;
+        vec4 along_z = mix(vec4((lo >> shift) & 1023u), vec4((hi >> shift) & 1023u), u.z);
+        vec2 along_y = mix(along_z.xy, along_z.zw, u.y);
+        result[k] = mix(along_y.x, along_y.y, u.x) * (1.0 / 1023.0);
+    }
+    return result;
+}
+
+// Une octave plus fine que `f_max` s'efface au lieu de scintiller.
+float pgc_octave_visibility(float f, float f_max) {
+    return 1.0 - smoothstep(0.6, 1.2, f / f_max);
+}
+
+// Bruits fractals de moyenne 0,5. `q` : point de la sphère unité. Les octaves
+// invisibles comptent dans la norme : le contraste ne dépend pas de la grille.
 float pgc_fbm_lod(vec3 q, float f0, float gain, int octaves, float f_max, uint seed_offset) {
     float value = 0.0;
     float norm = 0.0;
     float amplitude = 1.0;
     float f = f0;
     for (int i = 0; i < octaves; i++) {
-        float visible = 1.0 - smoothstep(0.6, 1.2, f / f_max);
+        float visible = pgc_octave_visibility(f, f_max);
         if (visible > 0.0) {
-            float s = pgc_value_noise(q * f + float(i) * 3.71, seed_offset + uint(i) * 1000u);
-            value += amplitude * visible * (s - 0.5);
+            value += amplitude * visible
+                * (pgc_noise(q * f + float(i) * 3.71, seed_offset + uint(i) * 1000u) - 0.5);
         }
         norm += amplitude;
         amplitude *= gain;
@@ -55,29 +131,71 @@ float pgc_fbm_lod(vec3 q, float f0, float gain, int octaves, float f_max, uint s
     return 0.5 + value / norm;
 }
 
-// Cellules bourgeonnantes : plis du bruit, vifs en leur centre et creux aux joints.
-float pgc_billow(vec3 q, float f0, float f_max, uint seed_offset) {
-    float a = abs(2.0 * pgc_fbm_lod(q, f0, 0.55, 2, f_max, seed_offset) - 1.0);
-    float b = abs(2.0 * pgc_fbm_lod(q, f0 * 2.3, 0.55, 2, f_max, seed_offset + 5000u) - 1.0);
-    return clamp(1.0 - 1.9 * (0.62 * a + 0.38 * b), 0.0, 1.0);
+vec3 pgc_fbm_lod_vec3(vec3 q, float f0, float gain, int octaves, float f_max, uint seed_offset) {
+    vec3 value = vec3(0.0);
+    float norm = 0.0;
+    float amplitude = 1.0;
+    float f = f0;
+    for (int i = 0; i < octaves; i++) {
+        float visible = pgc_octave_visibility(f, f_max);
+        if (visible > 0.0) {
+            value += amplitude * visible
+                * (pgc_noise_vec3(q * f + float(i) * 3.71, seed_offset + uint(i) * 1000u) - 0.5);
+        }
+        norm += amplitude;
+        amplitude *= gain;
+        f *= 2.07;
+    }
+    return 0.5 + value / norm;
+}
+
+vec4 pgc_fbm_lod_gradient(vec3 q, float f0, float gain, int octaves, float f_max, uint seed_offset) {
+    vec4 value = vec4(0.0);
+    float norm = 0.0;
+    float amplitude = 1.0;
+    float f = f0;
+    for (int i = 0; i < octaves; i++) {
+        float visible = pgc_octave_visibility(f, f_max);
+        if (visible > 0.0) {
+            vec4 s = pgc_noise_gradient(q * f + float(i) * 3.71, seed_offset + uint(i) * 1000u);
+            value += amplitude * visible * vec4(s.x - 0.5, s.yzw * f);
+        }
+        norm += amplitude;
+        amplitude *= gain;
+        f *= 2.07;
+    }
+    return vec4(0.5, 0.0, 0.0, 0.0) + value / norm;
+}
+
+// Cellules bourgeonnantes : plis du bruit, vifs en leur centre et creux aux
+// joints. Valeur (x) et dérivée (yzw).
+vec4 pgc_billow(vec3 q, float f0, float f_max, uint seed_offset) {
+    vec4 a = pgc_fbm_lod_gradient(q, f0, 0.55, 2, f_max, seed_offset);
+    vec4 b = pgc_fbm_lod_gradient(q, f0 * 2.3, 0.55, 2, f_max, seed_offset + 5000u);
+    float va = 2.0 * a.x - 1.0;
+    float vb = 2.0 * b.x - 1.0;
+    float value = 1.0 - 1.9 * (0.62 * abs(va) + 0.38 * abs(vb));
+    if (value <= 0.0) {
+        return vec4(0.0);
+    }
+    return vec4(value, -3.8 * (0.62 * sign(va) * a.yzw + 0.38 * sign(vb) * b.yzw));
 }
 
 // Déplacement du point de lecture de la couverture : les contours lisses d'une
 // grille grossière deviennent des contours fractals.
 vec3 pgc_edge_warp(vec3 q, float f_max, uint seed) {
-    return vec3(
-        pgc_fbm_lod(q, 9.0, 0.6, 5, f_max, seed + 61000u),
-        pgc_fbm_lod(q, 9.0, 0.6, 5, f_max, seed + 62000u),
-        pgc_fbm_lod(q, 9.0, 0.6, 5, f_max, seed + 63000u)) - 0.5;
+    return pgc_fbm_lod_vec3(q, 9.0, 0.6, 5, f_max, seed + 61000u) - 0.5;
 }
 
-// Relief du nuage (0 à 1, réparti à peu près uniformément), porté par `q`.
-// `q_cells` porte les cellules bourgeonnantes (même point, ou moins entraîné par
-// le vent pour que les petits cumulus restent ronds).
-float pgc_mass_field(vec3 q, vec3 q_cells, float f_max, uint seed) {
-    float mass = pgc_fbm_lod(q, PGC_MASS_FREQUENCY, 0.72, 7, f_max, seed + 7000u);
-    float cells = pgc_billow(q_cells, PGC_CELL_FREQUENCY, f_max, seed + 9000u);
-    return clamp(0.5 + (mass - 0.5) * 2.5 + (cells - 0.5) * 0.46, 0.0, 1.0);
+// Relief du nuage (x : 0 à 1, réparti à peu près uniformément) et sa dérivée
+// (yzw), qui donne la pente éclairée sans second calcul. `q_cells` porte les
+// cellules bourgeonnantes (même point, ou moins entraîné par le vent pour que
+// les petits cumulus restent ronds).
+vec4 pgc_mass_field(vec3 q, vec3 q_cells, float f_max, uint seed) {
+    vec4 mass = pgc_fbm_lod_gradient(q, PGC_MASS_FREQUENCY, 0.72, 7, f_max, seed + 7000u);
+    vec4 cells = pgc_billow(q_cells, PGC_CELL_FREQUENCY, f_max, seed + 9000u);
+    float value = 0.5 + (mass.x - 0.5) * 2.5 + (cells.x - 0.5) * 0.46;
+    return vec4(clamp(value, 0.0, 1.0), mass.yzw * 2.5 + cells.yzw * 0.46);
 }
 
 // Champs de petits cumulus : grains fins, groupés en grappes par une octave large.
@@ -88,18 +206,19 @@ float pgc_puff_field(vec3 q, float f_max, uint seed) {
 }
 
 // Filaments de cirrus : bruit fin moyenné le long du vent (`flow`, vecteur
-// unité tangent), ce qui l'étire sans déformer la sphère.
+// unité tangent), ce qui l'étire sans déformer la sphère. Deux octaves suffisent :
+// la moyenne effacerait les suivantes.
 float pgc_cirrus_field(vec3 q, vec3 flow, float f_max, uint seed) {
     float total = 0.0;
     float norm = 0.0;
     for (int i = 0; i < PGC_CIRRUS_TAPS; i++) {
         float t = float(i) / float(PGC_CIRRUS_TAPS - 1) * 2.0 - 1.0;
         float weight = 1.0 - 0.75 * t * t;
-        total += weight * pgc_fbm_lod(normalize(q + flow * t * 0.07), PGC_CIRRUS_FREQUENCY, 0.62, 3,
+        total += weight * pgc_fbm_lod(normalize(q + flow * t * 0.07), PGC_CIRRUS_FREQUENCY, 0.62, 2,
             f_max, seed + 15000u);
         norm += weight;
     }
-    return clamp(0.5 + (total / norm - 0.5) * 3.4, 0.0, 1.0);
+    return clamp(0.5 + (total / norm - 0.5) * 2.75, 0.0, 1.0);
 }
 
 // Épaisseur optique des nuages bas et moyens. `cover` : part de ciel couverte
