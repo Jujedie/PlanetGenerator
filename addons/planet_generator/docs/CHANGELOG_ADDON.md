@@ -1,6 +1,6 @@
 # Planet Generator Addon — Changelog
 
-## Non publié
+## 4.5.1
 
 Érosion native plus rapide. Toutes les sorties sont identiques à l'octet, `PGPlanetDescriptor.OUTPUT_REVISION` reste 4.
 

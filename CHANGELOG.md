@@ -2,11 +2,11 @@
 
 All notable changes to Planet Generator (standalone application and Godot add-on, which share one code base under `addons/planet_generator/`). The add-on keeps a more detailed, lot-by-lot history in [`addons/planet_generator/docs/CHANGELOG_ADDON.md`](addons/planet_generator/docs/CHANGELOG_ADDON.md).
 
-## Unreleased
+## 4.5.1 — Faster erosion, same planets
 
 Generated planets are unchanged, byte for byte (`PGPlanetDescriptor.OUTPUT_REVISION` stays 4).
 
-- **Faster erosion.** The native erosion now runs on several threads (one per physical core, 8 at most) and only sorts the cells that lie in a depression, instead of all the land at every step. Filling the small hollows afterwards is lighter too. The result does not depend on the number of threads.
+- **Faster erosion.** The native erosion now runs on several threads (one per physical core, 8 at most) and only sorts the cells that lie in a depression, instead of all the land at every step. Filling the small hollows afterwards is lighter too. The result does not depend on the number of threads. Measured on an RTX 4060: full simulation 1.43 → 0.91 s at 2048×1024 and 6.1 → 3.4 s at 4096×2048.
 
 ## 4.5.0 — Realistic clouds
 
