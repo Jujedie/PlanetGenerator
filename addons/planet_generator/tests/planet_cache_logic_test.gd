@@ -97,6 +97,13 @@ func _test_descriptor() -> void:
 	old.output_revision = 0
 	_check(old.check_version()["status"] == PGPlanetDescriptor.STATUS_OUTPUTS_CHANGED and not old.check_version()["compatible"],
 		"older output revision is reported as changed")
+	# La révision 5 ne change que les mondes sans air et stériles.
+	for planet_type in [0, 1, 2, 3, 4, 5, 6]:
+		var previous := _descriptor(1001)
+		previous.values["planet_type"] = planet_type
+		previous.output_revision = 4
+		_check(previous.check_version()["compatible"] == not planet_type in [3, 5],
+			"revision 4 compatibility follows the planet type (%d)" % planet_type)
 	var other_version := _descriptor(1001)
 	other_version.generator_version = "0.0.1"
 	_check(other_version.check_version()["status"] == PGPlanetDescriptor.STATUS_COMPATIBLE and other_version.check_version()["compatible"],

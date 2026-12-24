@@ -22,6 +22,8 @@ const COARSE_TEXTURES: Array[String] = [
 ]
 ## Largeur maximale de la grille atmosphérique grossière (cellules).
 const COARSE_MAX_WIDTH := 256
+## Sans eau, aucune cellule n'est sous la mer, même à une altitude négative.
+const DRY_SEA_LEVEL_M := -1.0e5
 ## Vent maximal attendu (m/s), pour le pas de temps semi-lagrangien.
 const MAX_WIND_MS := 12.0
 ## Durée simulée pour atteindre l'état stationnaire de l'humidité (s).
@@ -91,7 +93,7 @@ func run(params: Dictionary, w: int, h: int) -> void:
 	var init_set := ctx.gpu.get_image_set("climate_coarse_init", "climate_coarse_init",
 		{0: "geo", 1: "climate_coarse_geo"})
 	ctx.gpu.dispatch("climate_coarse_init", init_set, PGGPUContext.pack_push_constants([
-		w, h, coarse.x, coarse.y, sea_level, 0.0, 0.0, 0.0
+		w, h, coarse.x, coarse.y, DRY_SEA_LEVEL_M if airless else sea_level, 0.0, 0.0, 0.0
 	]), coarse_groups)
 	var coarse_geo := ctx.gpu.readback_texture_raw("climate_coarse_geo").to_float32_array()
 	var mean_altitude := 0.0
@@ -104,7 +106,8 @@ func run(params: Dictionary, w: int, h: int) -> void:
 	water_fraction /= float(cells)
 	# Refroidissement moyen dû au relief : la moyenne de surface inclut les
 	# montagnes, le profil zonal est donc résolu au niveau de la mer.
-	var lapse_offset := -0.0065 * mean_altitude
+	# Sans air, le sol ne se refroidit pas avec l'altitude.
+	var lapse_offset := 0.0 if airless else -0.0065 * mean_altitude
 
 	# === 2. BILAN D'ÉNERGIE ZONAL ===
 	var model_params := params.duplicate()

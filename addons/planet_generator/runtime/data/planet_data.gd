@@ -139,11 +139,11 @@ static var BIOMES = [
 	# Couleur 1 (vive) = identification carte | Couleur 2 (réaliste) = surface grise lunaire
 	# ==========================================================================
 
-	PGBiome.new("Mare (Mer Lunaire - Basalte)", Color.hex(0x303040FF), Color.hex(0x292d33FF), [-200, 200], [0.0, 1.0], [-ALTITUDE_MAX, -1000], false, [TYPE_NO_ATMOS]),
-	PGBiome.new("Régolithe Gris", Color.hex(0x888890FF), Color.hex(0x77736dFF), [-200, 200], [0.0, 1.0], [-1000, 1000], false, [TYPE_NO_ATMOS]),
-	PGBiome.new("Cratère d'Impact", Color.hex(0x505058FF), Color.hex(0x57595cFF), [-200, 200], [0.0, 1.0], [-2000, -500], false, [TYPE_NO_ATMOS]),
-	PGBiome.new("Hauts Plateaux Lunaires", Color.hex(0xc0c0c8FF), Color.hex(0x96938bFF), [-200, 200], [0.0, 1.0], [1000, ALTITUDE_MAX], false, [TYPE_NO_ATMOS]),
-	PGBiome.new("Glace de Cratère Polaire", Color.hex(0xd8f0ffFF), Color.hex(0xc8d8e0FF), [-273, -150], [0.0, 1.0], [-2000, 0], false, [TYPE_NO_ATMOS]),
+	PGBiome.new("Mare (Mer Lunaire - Basalte)", Color.hex(0x303040FF), Color.hex(0x292d33FF), [-200, 200], [0.0, 1.0], [-ALTITUDE_MAX, ALTITUDE_MAX], false, [TYPE_NO_ATMOS]),
+	PGBiome.new("Régolithe Gris", Color.hex(0x888890FF), Color.hex(0x77736dFF), [-200, 200], [0.0, 1.0], [-ALTITUDE_MAX, 400], false, [TYPE_NO_ATMOS]),
+	PGBiome.new("Cratère d'Impact", Color.hex(0x505058FF), Color.hex(0x57595cFF), [-200, 200], [0.0, 1.0], [-ALTITUDE_MAX, ALTITUDE_MAX], false, [TYPE_NO_ATMOS]),
+	PGBiome.new("Hauts Plateaux Lunaires", Color.hex(0xc0c0c8FF), Color.hex(0x96938bFF), [-200, 200], [0.0, 1.0], [400, ALTITUDE_MAX], false, [TYPE_NO_ATMOS]),
+	PGBiome.new("Glace de Cratère Polaire", Color.hex(0xd8f0ffFF), Color.hex(0xc8d8e0FF), [-273, -150], [0.0, 1.0], [-ALTITUDE_MAX, ALTITUDE_MAX], false, [TYPE_NO_ATMOS]),
 
 	# ==========================================================================
 	# TYPE 4 : MORT / POST-APOCALYPTIQUE (Fallout / Mars terraformé échoué)
@@ -173,14 +173,14 @@ static var BIOMES = [
 	# Couleur 1 (vive) = identification carte | Couleur 2 (réaliste) = roche grise/brune
 	# ==========================================================================
 
-	PGBiome.new("Désert Stérile", Color.hex(0x909080FF), Color.hex(0xb49270FF), [50, 200], [0.0, 1.0], [-500, 500], false, [TYPE_STERILE]),
-	PGBiome.new("Plaine Rocheuse", Color.hex(0x686860FF), Color.hex(0x7b6c5eFF), [-50, 50], [0.0, 1.0], [-500, 500], false, [TYPE_STERILE]),
-	PGBiome.new("Montagnes Rocheuses", Color.hex(0x585050FF), Color.hex(0x5c5450FF), [-200, 200], [0.0, 1.0], [1000, ALTITUDE_MAX], false, [TYPE_STERILE]),
-	PGBiome.new("Vallées Profondes", Color.hex(0x484040FF), Color.hex(0x574a43FF), [-200, 200], [0.0, 1.0], [-ALTITUDE_MAX, -500], false, [TYPE_STERILE]),
-	PGBiome.new("Désert de Pierre", Color.hex(0x787068FF), Color.hex(0x78665aFF), [-150, 0], [0.0, 1.0], [-ALTITUDE_MAX, ALTITUDE_MAX], false, [TYPE_STERILE]),
-	PGBiome.new("Glaciers Stériles", Color.hex(0xd0d0d8FF), Color.hex(0xd9e2e5FF), [-200, -50], [0.0, 1.0], [0, ALTITUDE_MAX], false, [TYPE_STERILE]),
-	PGBiome.new("Plateaux Érodés", Color.hex(0x706860FF), Color.hex(0x8d745fFF), [-200, 200], [0.0, 1.0], [500, 1000], false, [TYPE_STERILE]),
-	PGBiome.new("Cratères Secs", Color.hex(0x605858FF), Color.hex(0x68584fFF), [50, 150], [0.0, 1.0], [-ALTITUDE_MAX, ALTITUDE_MAX], false, [TYPE_STERILE]),
+	PGBiome.new("Désert Stérile", Color.hex(0x909080FF), Color.hex(0xb49270FF), [50, 200], [0.0, 1.0], [-ALTITUDE_MAX, 900], false, [TYPE_STERILE]),
+	PGBiome.new("Plaine Rocheuse", Color.hex(0x686860FF), Color.hex(0x7b6c5eFF), [-85, 50], [0.0, 1.0], [-ALTITUDE_MAX, -1000], false, [TYPE_STERILE]),
+	PGBiome.new("Montagnes Rocheuses", Color.hex(0x585050FF), Color.hex(0x5c5450FF), [-85, 200], [0.0, 1.0], [2600, ALTITUDE_MAX], false, [TYPE_STERILE]),
+	PGBiome.new("Vallées Profondes", Color.hex(0x484040FF), Color.hex(0x574a43FF), [-85, 200], [0.0, 1.0], [-ALTITUDE_MAX, ALTITUDE_MAX], false, [TYPE_STERILE]),
+	PGBiome.new("Désert de Pierre", Color.hex(0x787068FF), Color.hex(0x78665aFF), [-85, 50], [0.0, 1.0], [-1000, 900], false, [TYPE_STERILE]),
+	PGBiome.new("Glaciers Stériles", Color.hex(0xd0d0d8FF), Color.hex(0xd9e2e5FF), [-200, -85], [0.0, 1.0], [-ALTITUDE_MAX, ALTITUDE_MAX], false, [TYPE_STERILE]),
+	PGBiome.new("Plateaux Érodés", Color.hex(0x706860FF), Color.hex(0x8d745fFF), [-85, 200], [0.0, 1.0], [900, 2600], false, [TYPE_STERILE]),
+	PGBiome.new("Cratères Secs", Color.hex(0x605858FF), Color.hex(0x68584fFF), [-85, 200], [0.0, 1.0], [-ALTITUDE_MAX, ALTITUDE_MAX], false, [TYPE_STERILE]),
 
 	# ==========================================================================
 	# MERS GELÉES (banquise permanente). Ajoutées en fin de liste pour ne pas
@@ -220,6 +220,12 @@ const CLIMATE_FLAG_MEDITERRANEAN := 512  # subsidence subtropicale, Tc >= -3 °C
 const CLIMATE_FLAG_OASIS := 1024     # petit point d'eau douce en climat BW, Tw >= 18 °C
 const CLIMATE_FLAG_COASTAL := 2048   # rivage marin proche
 const CLIMATE_FLAG_HUMID := 4096     # P >= 1,7 Pth : la chaleur relève le besoin en eau
+# Mondes sans vie : le biome suit la province géologique écrite par le relief
+# (dry_geology.glslinc), pas un seuil d'altitude.
+const CLIMATE_FLAG_LAVA_PLAIN := 8192   # bassin rempli de lave refroidie
+const CLIMATE_FLAG_CRATER := 16384      # intérieur d'un cratère bien conservé
+const CLIMATE_FLAG_CANYON := 32768      # grand fossé
+const CLIMATE_FLAG_COLD_TRAP := 65536   # ombre permanente au fond d'un cratère polaire
 
 static var BIOME_CLIMATE_FLAGS: Dictionary = {
 	"Littoral / Plage": CLIMATE_FLAG_COASTAL,
@@ -247,6 +253,11 @@ static var BIOME_CLIMATE_FLAGS: Dictionary = {
 	"Oasis": CLIMATE_FLAG_HYPERARID | CLIMATE_FLAG_OASIS,
 	"Ripisylve": CLIMATE_FLAG_RIPARIAN,
 	"Plaine Inondable": CLIMATE_FLAG_WETLAND,
+	"Mare (Mer Lunaire - Basalte)": CLIMATE_FLAG_LAVA_PLAIN,
+	"Cratère d'Impact": CLIMATE_FLAG_CRATER,
+	"Glace de Cratère Polaire": CLIMATE_FLAG_COLD_TRAP,
+	"Vallées Profondes": CLIMATE_FLAG_CANYON,
+	"Cratères Secs": CLIMATE_FLAG_CRATER,
 }
 
 

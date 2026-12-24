@@ -76,7 +76,7 @@ void main() {
     uint resident = imageLoad(biome_id_in, pixel).r;
     uint winner = resident;
     
-    const uint AZONAL = FLAG_RIPARIAN | FLAG_WETLAND | FLAG_OASIS;
+    const uint AZONAL = FLAG_RIPARIAN | FLAG_WETLAND | FLAG_OASIS | GEOLOGY_FLAGS;
     bool settled = resident >= biome_count
         || (biomes[resident].climate_flags & AZONAL) != 0u;
     if (!settled) {

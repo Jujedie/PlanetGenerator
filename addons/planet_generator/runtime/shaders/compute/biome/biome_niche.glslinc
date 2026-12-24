@@ -74,6 +74,12 @@ const uint FLAG_MEDITERRANEAN = 512u;
 const uint FLAG_OASIS = 1024u;
 const uint FLAG_COASTAL = 2048u;
 const uint FLAG_HUMID = 4096u;
+// Provinces géologiques des mondes sans vie (dry_geology.glslinc).
+const uint FLAG_LAVA_PLAIN = 8192u;
+const uint FLAG_CRATER = 16384u;
+const uint FLAG_CANYON = 32768u;
+const uint FLAG_COLD_TRAP = 65536u;
+const uint GEOLOGY_FLAGS = FLAG_LAVA_PLAIN | FLAG_CRATER | FLAG_CANYON | FLAG_COLD_TRAP;
 // Une oasis est un point d'eau : au-delà de cette largeur (km), c'est un lac.
 const float OASIS_MAX_WIDTH_KM = 6.0;
 
@@ -89,10 +95,14 @@ struct ClimateContext {
     bool use_seasons;     // false sans atmosphère ou hors type terrestre
     bool coastal;         // rivage marin à moins de BEACH_REACH_KM
     bool mediterranean;   // subsidence d'été, vents d'ouest, hivers doux
+    uint geology;         // FLAG_* de la province géologique (mondes sans vie)
 };
 
 // Retourne false si le biome viole une contrainte saisonnière de Köppen.
 bool climate_flags_allow(uint flags, ClimateContext ctx) {
+    if ((flags & GEOLOGY_FLAGS) != 0u) {
+        return (flags & ctx.geology) != 0u;
+    }
     if (flags == 0u || !ctx.use_seasons) {
         return (flags & (FLAG_RIPARIAN | FLAG_WETLAND)) == 0u || ctx.use_seasons;
     }
@@ -127,6 +137,16 @@ const uint HABITAT_WETLAND = 2u;
 const uint HABITAT_POND = 4u;
 const uint HABITAT_COASTAL = 8u;
 const uint HABITAT_MEDITERRANEAN = 16u;
+const uint HABITAT_GEOLOGY_SHIFT = 5u;   // drapeaux DRY_* décalés de 5 bits
+
+// Du plus récent au plus ancien : la glace recouvre le cratère, qui entame le
+// fossé ou la plaine de lave.
+float geology_priority(uint flags) {
+    if ((flags & FLAG_COLD_TRAP) != 0u) return 90.0;
+    if ((flags & FLAG_CRATER) != 0u) return 80.0;
+    if ((flags & FLAG_CANYON) != 0u) return 75.0;
+    return 70.0;
+}
 
 // Contexte saisonnier d'un habitat. `amplitude` = demi-amplitude annuelle (°C).
 ClimateContext habitat_context(float temperature, float humidity, float amplitude,
@@ -145,6 +165,8 @@ ClimateContext habitat_context(float temperature, float humidity, float amplitud
     ctx.small_pond = (habitat_flags & HABITAT_POND) != 0u;
     ctx.coastal = (habitat_flags & HABITAT_COASTAL) != 0u;
     ctx.mediterranean = (habitat_flags & HABITAT_MEDITERRANEAN) != 0u;
+    // DRY_LAVA, _CRATER, _CANYON, _COLD_TRAP (bits 0 à 3) vers FLAG_* (bits 13 à 16).
+    ctx.geology = ((habitat_flags >> HABITAT_GEOLOGY_SHIFT) & 15u) << 13;
     return ctx;
 }
 
@@ -171,6 +193,14 @@ float biome_fitness(
     }
     if (!climate_flags_allow(biome.climate_flags, climate_ctx)) {
         return 0.0;
+    }
+    // Provinces géologiques : elles priment sur le biome d'altitude, sauf hors
+    // de leur plage de température (un cratère englacé reste un glacier).
+    if ((biome.climate_flags & GEOLOGY_FLAGS) != 0u) {
+        if (temperature < biome.temp_min || temperature > biome.temp_max) {
+            return 0.0;
+        }
+        return geology_priority(biome.climate_flags);
     }
     // Ripisylves et plaines inondables : milieux azonaux qui priment sur le
     // biome zonal dès que le réseau fluvial les justifie.

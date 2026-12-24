@@ -2,6 +2,7 @@
 #version 450
 
 #include "res://addons/planet_generator/runtime/shaders/common/planet_geometry.glslinc"
+#include "res://addons/planet_generator/runtime/shaders/common/dry_geology.glslinc"
 #include "res://addons/planet_generator/runtime/shaders/compute/atmosphere_climat/climate_common.glslinc"
 
 // ============================================================================
@@ -227,9 +228,12 @@ void main() {
         return;
     }
 
-    float height = imageLoad(geo_texture, pixel).r;
-    bool is_below_sea = height < params.sea_level;
-    float altitude = max(height - params.sea_level, 0.0);
+    vec4 geo = imageLoad(geo_texture, pixel);
+    float height = geo.r;
+    // Sans air ni mer, l'altitude ne refroidit pas et rien n'est immergé.
+    bool dry = dry_world(params.atmosphere_type);
+    bool is_below_sea = !dry && height < params.sea_level;
+    float altitude = dry ? 0.0 : max(height - params.sea_level, 0.0);
 
     // Profil zonal (bandes d'aire égale, interpolation linéaire en sin(lat)).
     float sin_lat = pg_cell_sin_latitude(pixel, params.width, params.height);
@@ -252,6 +256,16 @@ void main() {
         + PGC_LAPSE_RATE * altitude
         + anomaly
         + coarseBilinear(pixel, true).a;
+    if (dry && (dry_units(geo.b) & DRY_COLD_TRAP) != 0u) {
+        // Ombre permanente : 40 à 100 K sur la Lune comme sur Mercure.
+        temp = min(temp, -190.0);
+    }
+    if (params.atmosphere_type == 5u) {
+        // Calottes de type martien : au-delà de 75 à 80 degrés, le givre de la
+        // nuit polaire (CO2 et eau) réfléchit le soleil le reste de l'année.
+        float polar = smoothstep(0.955, 0.985, abs(sin_lat) + 0.012 * regional);
+        temp -= 25.0 * polar * (1.0 - smoothstep(-55.0, -40.0, temp));
+    }
     temp = clamp(temp, -200.0, 550.0);
 
     // Cycle saisonnier : océan (couche de mélange) ou continent, mélangés
