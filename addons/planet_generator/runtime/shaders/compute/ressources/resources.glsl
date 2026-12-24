@@ -127,7 +127,11 @@ void main() {
     uint water_type = imageLoad(water_mask_texture, pixel).r;
 
     float elevation = geo.r;
+    // Les contextes attendent des terres au-dessus de la mer. Les mondes sans
+    // vie comptent l'altitude depuis la surface moyenne : on la ramène au-dessus
+    // de leurs basses terres.
     float rel = elevation - params.sea_level;
+    if (params.planet_type == 3u || params.planet_type == 5u) rel = max(rel + 1200.0, 0.0);
     bool ocean = rc_is_ocean(water_type);
     float depth = ocean ? max(params.sea_level - elevation, 0.0) : 0.0;
 

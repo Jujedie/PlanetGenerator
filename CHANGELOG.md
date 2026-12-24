@@ -2,6 +2,15 @@
 
 All notable changes to Planet Generator (standalone application and Godot add-on, which share one code base under `addons/planet_generator/`). The add-on keeps a more detailed, lot-by-lot history in [`addons/planet_generator/docs/CHANGELOG_ADDON.md`](addons/planet_generator/docs/CHANGELOG_ADDON.md).
 
+## 4.6.0 — Airless and sterile worlds with a geology of their own
+
+**Airless (Moon, Mercury) and sterile (Mars) planets are no longer those of 4.5.1 for the same seed** (`PGPlanetDescriptor.OUTPUT_REVISION` = 5). Every other planet type is unchanged, byte for byte.
+
+- **Relief shaped by impacts instead of plate tectonics.** Airless worlds get impact basins, basalt seas gathered on the side where the crust is thin, and thousands of craters, from worn to fresh with bright ejecta rays. Sterile worlds get low smooth plains facing old cratered highlands, a volcanic rise, giant basins and canyons.
+- **Biomes follow the geology.** Lunar seas, impact craters, deep valleys and polar crater ice used to wait for altitudes that were almost never reached (under 1 % of the land). They now sit where the lava, crater, canyon or shadow is: about 13 % seas and 9–16 % craters on airless worlds, 0.4 % canyons on sterile ones.
+- **Polar ice from real shadow.** Ice settles in craters whose floor the Sun never reaches, computed from the obliquity of the planet. It covers about 0.1 % of a Moon-like world, as on the real one.
+- **No more fake oceans.** `ocean_ratio` is ignored on these two types; altitude 0 is now their mean surface.
+
 ## 4.5.1 — Faster erosion, same planets
 
 Generated planets are unchanged, byte for byte (`PGPlanetDescriptor.OUTPUT_REVISION` stays 4).

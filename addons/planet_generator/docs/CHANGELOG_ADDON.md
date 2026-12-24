@@ -1,5 +1,16 @@
 # Planet Generator Addon — Changelog
 
+## 4.6.0
+
+Mondes sans air (type 3) et stériles (type 5) : relief d'impacts au lieu de la tectonique des plaques. `PGPlanetDescriptor.OUTPUT_REVISION` passe à 5 : pour une même graine, ces deux types changent ; les autres restent identiques à l'octet. API publique, identifiants et noms de biomes inchangés.
+
+- `dry_relief.glsl` et `gpu/phases/dry_relief.gd` : bassins d'impact, mers de basalte, volcans, canyons et contraste entre plaines basses et hauts plateaux. Les formes sont tirées sur le CPU en kilomètres, puis posées par le shader avant les cratères.
+- `cratering_phase.gd` : jusqu'à 16 000 cratères sur ces mondes, posés du plus vieux au plus jeune. Une liste par bande de 16 lignes évite de parcourir tous les cratères pour chaque case.
+- `common/dry_geology.glslinc` : sur ces mondes, `geo.B` porte la province géologique (lave 1, cratère 2, canyon 4, ombre permanente 8) et, en partie décimale, l'éclat des éjectas récents. Les biomes suivent ces provinces et non plus des seuils d'altitude.
+- Glace polaire : seulement là où le Soleil n'entre jamais, d'après l'obliquité. Aucune si `ice_probability` vaut 0.
+- `ocean_ratio` est ignoré ; l'altitude 0 est la surface moyenne, donc environ la moitié du sol est à une altitude négative.
+- Test : `tests/dry_world_relief`.
+
 ## 4.5.1
 
 Érosion native plus rapide. Toutes les sorties sont identiques à l'octet, `PGPlanetDescriptor.OUTPUT_REVISION` reste 4.

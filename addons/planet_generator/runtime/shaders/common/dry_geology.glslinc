@@ -1,0 +1,34 @@
+// ============================================================================
+// PROVINCES GÉOLOGIQUES DES MONDES SANS VIE (types 3 et 5)
+// ============================================================================
+// Ces mondes n'ont ni eau ni sédiments : le canal B de geo y porte la nature du
+// terrain, écrite par dry_relief.glsl et cratering.glsl, lue par la
+// température, les biomes et la carte finale.
+//   partie entière : drapeaux DRY_* ; partie décimale : éclat des éjectas frais.
+// ============================================================================
+
+#ifndef PG_DRY_GEOLOGY_GLSLINC
+#define PG_DRY_GEOLOGY_GLSLINC
+
+const uint DRY_LAVA = 1u;        // plaine de lave refroidie (mer lunaire)
+const uint DRY_CRATER = 2u;      // intérieur d'un cratère bien conservé
+const uint DRY_CANYON = 4u;      // grand fossé
+const uint DRY_COLD_TRAP = 8u;   // ombre permanente : le soleil n'y entre jamais
+
+bool dry_world(uint planet_type) {
+    return planet_type == 3u || planet_type == 5u;
+}
+
+float dry_encode(uint units, float rays) {
+    return float(units) + clamp(rays, 0.0, 1.0) * 0.875;
+}
+
+uint dry_units(float encoded) {
+    return uint(max(encoded, 0.0));
+}
+
+float dry_rays(float encoded) {
+    return fract(max(encoded, 0.0)) / 0.875;
+}
+
+#endif

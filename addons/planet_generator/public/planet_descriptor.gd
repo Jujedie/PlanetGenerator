@@ -24,7 +24,7 @@ const FORMAT_VERSION := 1
 ## (relief, climat, hydrologie, palettes de la carte finale, etc.).
 ## Historique : 1 = version 4.0.0 (première version avec descripteurs, après les lots L1 à L13 et le rendu).
 ## 2 = version 4.0.1 (fonds marins : début de talus plus doux sous le plateau).
-const OUTPUT_REVISION := 4
+const OUTPUT_REVISION := 5
 
 ## Clés du template qui n'influencent pas les sorties : exclues de l'identifiant.
 const NON_IDENTITY_KEYS := ["planet_name", "export_worker_count"]

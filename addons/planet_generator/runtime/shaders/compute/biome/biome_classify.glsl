@@ -2,6 +2,7 @@
 #version 450
 
 #include "res://addons/planet_generator/runtime/shaders/common/planet_geometry.glslinc"
+#include "res://addons/planet_generator/runtime/shaders/common/dry_geology.glslinc"
 #include "res://addons/planet_generator/runtime/shaders/compute/biome/biome_niche.glslinc"
 
 // ============================================================================
@@ -182,10 +183,12 @@ void main() {
     // === LECTURE DES DONNÉES D'ENTRÉE ===
     vec4 climate = imageLoad(climate_texture, pixel);
     vec4 physics = imageLoad(climate_physics, pixel);
-    float elevation = imageLoad(geo_texture, pixel).r;   // m
+    vec4 geo = imageLoad(geo_texture, pixel);
+    float elevation = geo.r;                             // m
     float habitat_temp = climate.r;                      // °C
     float habitat_humid = climate.g;                     // indice 0-1
-    uint habitat_flags = 0u;
+    uint habitat_flags = dry_world(atmosphere_type)
+        ? dry_units(geo.b) << HABITAT_GEOLOGY_SHIFT : 0u;
     
     // water_mask fait foi après l'hydrologie : 0 terre, 1 eau salée, 2 eau
     // douce. Ni eau liquide ni humidité sur un monde sans atmosphère.
@@ -357,7 +360,7 @@ void main() {
             if ((biome.planet_type_mask & planet_bit) == 0u) continue;
             
             // Les milieux azonaux ne servent jamais de repli.
-            if ((biome.climate_flags & (FLAG_RIPARIAN | FLAG_WETLAND)) != 0u) continue;
+            if ((biome.climate_flags & (FLAG_RIPARIAN | FLAG_WETLAND | GEOLOGY_FLAGS)) != 0u) continue;
             // Les contraintes saisonnières restent prioritaires en repli,
             // sauf si aucun biome ne les satisfait (évalué ci-dessous).
             if (strict_pass == 1 && !climate_flags_allow(biome.climate_flags, climate_ctx)) continue;

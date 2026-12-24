@@ -6,6 +6,25 @@ extends RefCounted
 ## l'enchaînement, le minutage et l'annulation. Une instance est créée pour
 ## chaque exécution, elle ne conserve donc aucune référence durable.
 
+const _DryRelief := preload("res://addons/planet_generator/runtime/gpu/phases/dry_relief.gd")
+
+## Cratères par km² à densité 1. Un monde mort a une atmosphère et des pluies
+## qui en effacent la plupart. Sans air, les hautes terres sont saturées : la
+## Lune compte environ 5 200 cratères de plus de 20 km de diamètre, soit
+## 0,0014 par km² à une échelle dix fois plus petite.
+const CRATERS_PER_KM2 := 0.00035
+const CRATERS_PER_KM2_NO_ATMOS := 0.0036
+const CRATERS_PER_KM2_STERILE := 0.0018
+const MAX_CRATERS := 3000
+const MAX_CRATERS_DRY := 16000
+const SIZE_EXPONENT := 2.8
+## Hauteur d'une bande de tri (lignes), égale à celle d'un groupe du shader.
+const BAND_ROWS := 16
+## Portée des traînées d'éjectas (rayons) et âge sous lequel elles existent,
+## comme RAY_EXTENT et RAY_FRESH_AGE dans cratering.glsl.
+const RAY_EXTENT := 6.0
+const RAY_FRESH_AGE := 0.10
+
 var ctx: PGGPUOrchestrator
 
 
@@ -20,7 +39,8 @@ func _init(context: PGGPUOrchestrator) -> void:
 ## - Profil réaliste (bowl + rim + ejecta)
 ## - Variation azimutale pour éviter les cercles parfaits
 ##
-## N'est exécutée QUE si atmosphere_type == 3 (sans atmosphère).
+## N'est exécutée que pour les types 3, 4 et 5. Les mondes sans vie (3 et 5)
+## reçoivent d'abord un relief sans tectonique des plaques (dry_relief.gd).
 ##
 ## @param params: Dictionnaire contenant seed, planet_type, crater_density, etc.
 ## @param w: Largeur de la texture
@@ -37,6 +57,13 @@ func run(params: Dictionary, w: int, h: int) -> void:
 		return
 
 	print("[Orchestrator] ☄️ Phase 0.6 : Génération des cratères d'impact (type=", atmosphere_type, ")")
+
+	var dry: bool = atmosphere_type != PGPlanetData.TYPE_DEAD
+	var dry_relief: _DryRelief = null
+	if dry:
+		dry_relief = _DryRelief.new(ctx)
+		if not dry_relief.run(params, w, h):
+			dry_relief = null
 
 	var groups_x = ceili(float(w) / 16.0)
 	var groups_y = ceili(float(h) / 16.0)
@@ -66,12 +93,17 @@ func run(params: Dictionary, w: int, h: int) -> void:
 	# craters on a 150 km-radius body, while larger bodies naturally have more
 	# impacts without making individual craters larger.
 	var surface_area_km2 = 4.0 * PI * planet_radius_km * planet_radius_km
-	var craters_per_km2_at_density_one = 0.00035
-	var num_craters = clampi(
-		roundi(surface_area_km2 * craters_per_km2_at_density_one * crater_density),
-		8,
-		3000
-	)
+	var craters_per_km2_at_density_one := CRATERS_PER_KM2
+	if dry:
+		craters_per_km2_at_density_one = (CRATERS_PER_KM2_NO_ATMOS
+			if atmosphere_type == PGPlanetData.TYPE_NO_ATMOS else CRATERS_PER_KM2_STERILE)
+	var wanted_craters := roundi(surface_area_km2 * craters_per_km2_at_density_one * crater_density)
+	var num_craters := clampi(wanted_craters, 8, MAX_CRATERS_DRY if dry else MAX_CRATERS)
+	if dry and wanted_craters > num_craters:
+		# Grande planète : garder tous les grands cratères et renoncer aux plus
+		# petits, plutôt que d'éclaircir toutes les tailles.
+		min_radius_km = minf(max_radius_km * 0.5,
+			min_radius_km * pow(float(wanted_craters) / float(num_craters), 1.0 / (SIZE_EXPONENT - 1.0)))
 
 	# Simple-to-complex crater transition scales approximately as 1/g. This is
 	# ~18 km diameter on the Moon, ~8 km on Mars and ~3 km on Earth. Small low-g
@@ -91,8 +123,10 @@ func run(params: Dictionary, w: int, h: int) -> void:
 		h,
 		num_craters,
 		min_radius_km,
-		max_radius_km
+		max_radius_km,
+		dry_relief
 	)
+	num_craters = crater_data.size() / 48
 	var crater_buffer = ctx.rd.storage_buffer_create(crater_data.size(), crater_data)
 	if not crater_buffer.is_valid():
 		push_error("[Orchestrator] ❌ Failed to create crater descriptor buffer")
@@ -104,7 +138,7 @@ func run(params: Dictionary, w: int, h: int) -> void:
 	print("  Transition simple/complexe: ", snappedf(complex_transition_diameter_km, 0.1), " km de diamètre")
 	print("  Éjectas: ", ejecta_extent, "× rayon")
 
-	# Bloc push_constant, 48 octets : 4 uints + 8 floats. Les centres et tailles
+	# Bloc push_constant, 64 octets : 4 uints + 8 floats, puis mondes sans vie. Les centres et tailles
 	# des cratères vivent dans un SSBO std430 compact (set 1), généré une seule
 	# fois côté CPU plutôt que re-haché pour chaque couple pixel/cratère.
 	var push := PGGPUContext.pack_push_constants([
@@ -112,12 +146,18 @@ func run(params: Dictionary, w: int, h: int) -> void:
 		depth_ratio, rim_height_ratio, ejecta_extent, ejecta_decay,
 		azimuth_variation, meters_per_pixel_x, meters_per_pixel_y,
 		complex_transition_diameter_km,
+		1 if dry else 0, _max_sun_tilt(params) if dry else -1.0, 0.0, 0.0,
 	])
-	var crater_uniform := PGGPUContext.storage_buffer_uniform(0, crater_buffer)
-	var crater_set := ctx.rd.uniform_set_create([crater_uniform], ctx.gpu.shaders["cratering"], 1)
+	var band_data := _build_row_bands(crater_data, h, planet_radius_km, ejecta_extent, dry)
+	var band_buffer := ctx.rd.storage_buffer_create(band_data.size(), band_data)
+	var crater_set := ctx.rd.uniform_set_create([
+		PGGPUContext.storage_buffer_uniform(0, crater_buffer),
+		PGGPUContext.storage_buffer_uniform(1, band_buffer),
+	], ctx.gpu.shaders["cratering"], 1)
 	if not crater_set.is_valid():
 		push_error("[Orchestrator] ❌ Failed to create cratering crater set")
 		ctx.gpu.release_rid(crater_buffer)
+		ctx.gpu.release_rid(band_buffer)
 		return
 
 	ctx.gpu.dispatch("cratering", [ctx.gpu.uniform_sets["cratering_textures"], crater_set],
@@ -125,8 +165,49 @@ func run(params: Dictionary, w: int, h: int) -> void:
 
 	ctx.gpu.release_rid(crater_set)
 	ctx.gpu.release_rid(crater_buffer)
+	ctx.gpu.release_rid(band_buffer)
 
 	print("[Orchestrator] ✅ Phase 0.6 : Cratères générés")
+
+
+## Inclinaison maximale du soleil (rad), pour les ombres permanentes des pôles.
+## Négative si l'utilisateur ne veut pas de glace.
+func _max_sun_tilt(params: Dictionary) -> float:
+	if float(params.get("ice_probability", 0.9)) <= 0.0:
+		return -1.0
+	return deg_to_rad(clampf(float(params.get("obliquity_deg", 23.44)), 0.0, 90.0))
+
+
+## Indices des cratères à portée de chaque bande de lignes, dans l'ordre de la
+## liste : d'abord le début de chaque bande, puis les indices.
+func _build_row_bands(crater_data: PackedByteArray, h: int, planet_radius_km: float,
+		ejecta_extent: float, dry: bool) -> PackedByteArray:
+	var craters := crater_data.to_float32_array()
+	var band_count := ceili(float(h) / float(BAND_ROWS))
+	var bands: Array[PackedInt32Array] = []
+	bands.resize(band_count)
+	for crater_idx in craters.size() / 12:
+		var base := crater_idx * 12
+		var extent := ejecta_extent
+		if dry and craters[base + 3] <= RAY_FRESH_AGE:
+			extent = maxf(extent, RAY_EXTENT)
+		# Distance mesurée dans le plan tangent (sinus de l'angle), avec marge.
+		var reach := asin(minf(craters[base + 2] * extent / planet_radius_km, 1.0)) + 0.002
+		var latitude := asin(clampf(craters[base + 10], -1.0, 1.0))
+		var north := sin(minf(latitude + reach, PI * 0.5))
+		var south := sin(maxf(latitude - reach, -PI * 0.5))
+		var first := clampi(floori(((1.0 - north) * 0.5 * float(h) - 1.0) / float(BAND_ROWS)), 0, band_count - 1)
+		var last := clampi(floori(((1.0 - south) * 0.5 * float(h) + 1.0) / float(BAND_ROWS)), 0, band_count - 1)
+		for band in range(first, last + 1):
+			bands[band].append(crater_idx)
+	var header := PackedInt32Array()
+	var indices := PackedInt32Array()
+	for band in bands:
+		header.append(band_count + 1 + indices.size())
+		indices.append_array(band)
+	header.append(band_count + 1 + indices.size())
+	header.append_array(indices)
+	return header.to_byte_array()
 
 
 func _build_crater_descriptor_bytes(
@@ -135,7 +216,8 @@ func _build_crater_descriptor_bytes(
 	h: int,
 	num_craters: int,
 	min_radius_km: float,
-	max_radius_km: float
+	max_radius_km: float,
+	dry_relief: _DryRelief = null
 ) -> PackedByteArray:
 	# Three vec4 values per crater (48 bytes):
 	#   A = center_x_px, center_y_px, physical_radius_km, degradation_age
@@ -148,7 +230,7 @@ func _build_crater_descriptor_bytes(
 	# was actually log-uniform despite its "power-law" comment and produced far
 	# too many giant craters. This exponent yields many small impacts and only a
 	# few large basins, which is much closer to observed crater populations.
-	var size_exponent = 2.8
+	var size_exponent = SIZE_EXPONENT
 	var inverse_exponent = 1.0 - size_exponent
 	var min_power = pow(min_radius_km, inverse_exponent)
 	var max_power = pow(max_radius_km, inverse_exponent)
@@ -203,7 +285,22 @@ func _build_crater_descriptor_bytes(
 		values[base + 10] = sin_latitude
 		values[base + 11] = cos_latitude * sin(longitude)
 
-	return values.to_byte_array()
+	if dry_relief == null:
+		return values.to_byte_array()
+	# Mondes sans vie : moins de cratères sur les terrains jeunes, et liste
+	# rangée du plus ancien au plus récent (le dernier efface les autres).
+	var order: Array = []
+	for crater_idx in range(num_craters):
+		var base = crater_idx * 12
+		var direction := Vector3(values[base + 9], values[base + 10], values[base + 11])
+		var draw := _crater_rand01(_crater_hash32(crater_idx * 7 + seed_val + 991))
+		if draw < dry_relief.crater_survival(direction):
+			order.append([values[base + 3], crater_idx])
+	order.sort_custom(func(a, b): return a[0] > b[0] if a[0] != b[0] else a[1] < b[1])
+	var sorted := PackedFloat32Array()
+	for entry in order:
+		sorted.append_array(values.slice(entry[1] * 12, entry[1] * 12 + 12))
+	return sorted.to_byte_array()
 
 
 func _crater_hash32(value: int) -> int:

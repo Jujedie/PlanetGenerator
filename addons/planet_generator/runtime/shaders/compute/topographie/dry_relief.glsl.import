@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://lf31yjv5bido"
+path="res://.godot/imported/dry_relief.glsl-2a37060a7e0f91b519096b9784e3cad5.res"
+
+[deps]
+
+source_file="res://addons/planet_generator/runtime/shaders/compute/topographie/dry_relief.glsl"
+dest_files=["res://.godot/imported/dry_relief.glsl-2a37060a7e0f91b519096b9784e3cad5.res"]
+
+[params]
+

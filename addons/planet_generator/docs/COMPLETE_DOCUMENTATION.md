@@ -10,29 +10,35 @@ This is the complete integration manual for the Godot addon edition of Planet Ge
 The addon runs the generation core directly inside the consuming Godot project. It does not require the standalone Planet Generator UI.
 
 
-## 0. What changed in 4.5.1
+## 0. What changed in 4.6.0
+
+- **Airless (type 3) and sterile (type 5) worlds changed on purpose** (`PGPlanetDescriptor.OUTPUT_REVISION` = 5): impact basins, basalt seas, canyons and thousands of craters replace plate-tectonic relief. Other types are byte for byte those of 4.5.1.
+- On these two types `ocean_ratio` is ignored and altitude 0 is the mean surface, so expect negative altitudes on dry land.
+- Biome ids and names, the public API and the native library are unchanged.
+
+## 0.0. What changed in 4.5.1
 
 - **Same planets, faster erosion.** Outputs are byte for byte those of 4.5.0 (`PGPlanetDescriptor.OUTPUT_REVISION` stays 4). The native erosion now uses several threads (one per physical core, 8 at most).
 - The public API is unchanged. The gain comes from the native library: update it too.
 
-## 0.0. What changed in 4.5.0
+## 0.0.0. What changed in 4.5.0
 
 - **Realistic clouds**, on the generated cloud map and in `PGCloudSimulator`: broken cumulus, frontal decks, cirrus veils, lows that wind up their fronts. The cloud map of a given seed changes; no other output does (`PGPlanetDescriptor.OUTPUT_REVISION` stays 4) and saved planets stay valid.
 - Drawing the runtime clouds takes about twice the computation per image of 4.4.0 (26 → 48 ms at 1024×512 on a software GPU). Lower `render_size` if needed.
 - The public API and the native library are unchanged.
 
-## 0.0.0. What changed in 4.4.0
+## 0.0.0.0. What changed in 4.4.0
 
 - **Same planets, generated faster.** Outputs are byte for byte those of 4.3.0 (`PGPlanetDescriptor.OUTPUT_REVISION` stays 4): saved planets stay valid. Only runtime clouds on planets wider than 1024 cells differ, imperceptibly.
 - `PlanetGenerationSpec.runtime_query_layers` lists the typed-query layers to write (empty = all); the phases none of them needs are skipped.
 - The `PlanetGeneratorServiceRuntime` autoload loads the generator on the first call. Methods and signals are unchanged.
 - Update the native library too: an older one still works, without the faster erosion and integrity check.
 
-## 0.0.0.0. What changed in 4.3.0
+## 0.0.0.0.0. What changed in 4.3.0
 
 - **Biome maps changed on purpose** (`PGPlanetDescriptor.OUTPUT_REVISION` = 4): borders now follow valleys, ridges and shores, and neighbouring biomes compete for each cell. Relief, climate, water and regions are identical to 4.2.0. Biome ids, names and the public API are unchanged.
 
-## 0.0.0.0.0. What changed in 4.2.0
+## 0.0.0.0.0.0. What changed in 4.2.0
 
 - **Outputs changed on purpose** (`PGPlanetDescriptor.OUTPUT_REVISION` = 3): rain within Earth-like records, no river flowing uphill, lakes sized by a water balance, “Oasis” limited to small desert ponds. Regenerate saved planets to benefit; already exported planets still load.
 - The public API is unchanged. Rebuild or update the native library: an older one is ignored and the slower GDScript path is used.

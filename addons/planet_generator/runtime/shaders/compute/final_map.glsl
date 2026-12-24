@@ -2,6 +2,7 @@
 #version 450
 
 #include "res://addons/planet_generator/runtime/shaders/common/planet_geometry.glslinc"
+#include "res://addons/planet_generator/runtime/shaders/common/dry_geology.glslinc"
 #include "res://addons/planet_generator/runtime/shaders/common/surface_lighting.glslinc"
 
 // ============================================================================
@@ -747,6 +748,27 @@ vec3 terranWaterHypsometry(float depth, vec3 source_water) {
     return mix(color, source_water, 0.03);
 }
 
+// Provinces des mondes sans vie, moyennées sur 3x3 cellules pour adoucir le pas
+// d'un pixel : x = plaine de lave, y = éjectas frais, z = fossé.
+vec3 dryContext(ivec2 pos, int w, int h) {
+    vec3 total = vec3(0.0);
+    float weight_sum = 0.0;
+    for (int oy = -1; oy <= 1; ++oy) {
+        for (int ox = -1; ox <= 1; ++ox) {
+            float weight = (ox == 0 && oy == 0) ? 4.0 : ((ox == 0 || oy == 0) ? 2.0 : 1.0);
+            float encoded = imageLoad(geo_texture, wrappedPosition(pos + ivec2(ox, oy), w, h)).b;
+            uint units = dry_units(encoded);
+            total += weight * vec3(
+                (units & DRY_LAVA) != 0u ? 1.0 : 0.0,
+                dry_rays(encoded),
+                (units & DRY_CANYON) != 0u ? 1.0 : 0.0
+            );
+            weight_sum += weight;
+        }
+    }
+    return total / weight_sum;
+}
+
 vec3 planetaryLandSurface(
     vec3 biome_material,
     float temperature,
@@ -754,7 +776,8 @@ vec3 planetaryLandSurface(
     float relative_height,
     float biome_vegetation_capacity,
     uint atmosphere_type,
-    vec4 soil_context
+    vec4 soil_context,
+    vec3 dry_context
 ) {
     if (atmosphere_type == 0u) {
         return terranClimateSurface(
@@ -816,10 +839,13 @@ vec3 planetaryLandSurface(
         vec3 mare = vec3(0.21, 0.21, 0.21);
         vec3 regolith = vec3(0.42, 0.41, 0.40);
         vec3 highland = vec3(0.60, 0.59, 0.56);
-        float basin = smoothstep(-0.2, 0.55, -geology) * (1.0 - smoothstep(300.0, 1500.0, relative_height));
-        physical_surface = mix(regolith, highland, smoothstep(300.0, 3500.0, relative_height));
-        physical_surface = mix(physical_surface, mare, basin * 0.85);
+        physical_surface = mix(regolith, highland, smoothstep(-1800.0, 1600.0, relative_height + 500.0 * geology));
+        // Mers : la lave réellement déposée par dry_relief.glsl. Les coulées
+        // successives n'ont pas toutes la même teinte.
+        physical_surface = mix(physical_surface, mare * (1.0 + 0.16 * geology), dry_context.x * 0.92);
         physical_surface += vec3(steepness * 0.07);
+        // Éjectas frais : régolithe pas encore noirci par l'espace.
+        physical_surface = mix(physical_surface, vec3(0.80, 0.79, 0.76), dry_context.y * 0.55);
         biome_identity = 0.08;
     } else if (atmosphere_type == 4u) {
         // Monde mort / irradié : cendres gris-brun, sols rouille, forêts
@@ -851,6 +877,9 @@ vec3 planetaryLandSurface(
         float dark_region = smoothstep(0.15, 0.60, -geology + soil_context.w * 0.20 + mottle * 0.04);
         physical_surface = mix(bright_dust, dark_basalt, dark_region);
         physical_surface = mix(physical_surface, highland, height_factor * 0.35);
+        // Fonds de fossé et de cratère : sable basaltique piégé.
+        physical_surface = mix(physical_surface, dark_basalt, dry_context.z * 0.45);
+        physical_surface = mix(physical_surface, bright_dust * 1.08, dry_context.y * 0.35);
         physical_surface = mix(physical_surface, slope_rock, steepness * 0.55);
         biome_identity = 0.10;
     } else {
@@ -929,6 +958,8 @@ float landCryosphereCoverage(
         dry_deposition = coldness * 0.46; // dépôts dans les pièges froids
     } else if (atmosphere_type == 5u) {
         dry_deposition = coldness * 0.34; // givre polaire / CO2
+        // Calotte permanente (plateaux polaires de Mars).
+        dry_deposition = max(dry_deposition, 1.0 - smoothstep(-92.0, -82.0, temperature));
     } else if (temperature < -14.0) {
         dry_deposition = 0.08;
     }
@@ -1117,6 +1148,12 @@ void main() {
         );
     }
     
+    // Les mondes sans vie comptent l'altitude depuis la surface moyenne : leurs
+    // creux gardent leur altitude négative.
+    bool is_dry_world = dry_world(params.atmosphere_type);
+    vec3 dry_context = is_dry_world ? dryContext(pos, w, h) : vec3(0.0);
+    float land_height = is_dry_world ? relative_height : max(relative_height, 0.0);
+
     // === STEP 1: Base physique + modulation écologique ===
     vec3 color = biome.rgb;
     vec3 vegetation_color = biome.rgb;
@@ -1175,10 +1212,11 @@ void main() {
             land_material,
             display_temperature,
             display_humidity,
-            max(relative_height, 0.0),
+            land_height,
             smoothed_vegetation_capacity,
             params.atmosphere_type,
-            soil_context
+            soil_context,
+            dry_context
         );
     } else if (params.atmosphere_type == 0u) {
         // Conserver exactement le fallback historique du type par défaut.
@@ -1194,10 +1232,11 @@ void main() {
             biome.rgb,
             display_temperature,
             display_humidity,
-            max(relative_height, 0.0),
+            land_height,
             1.0,
             params.atmosphere_type,
-            soil_context
+            soil_context,
+            dry_context
         );
     }
 
@@ -1266,9 +1305,11 @@ void main() {
     } else if (params.atmosphere_type == 2u) {
         effective_strength *= 1.18;
     } else if (params.atmosphere_type == 3u) {
-        effective_strength *= 1.28;
+        effective_strength *= 2.4;
     } else if (params.atmosphere_type == 4u) {
         effective_strength *= 1.15;
+    } else if (params.atmosphere_type == 5u) {
+        effective_strength *= 1.25;
     }
     
     // Une variation additive reste perceptible avec la même intensité sur une

@@ -84,6 +84,9 @@ func run(params: Dictionary, w: int, h: int) -> void:
 	# d'une plaque, pour que la part des reliefs ne dépende pas du rayon.
 	var chain_width_km = clampf(0.03 * planet_radius_km * sqrt(4.0 * PI / float(active_plate_count)), 6.0, 60.0)
 	var ocean_ratio = clampf(float(params.get("ocean_ratio", 55.0)), 0.0, 100.0)
+	if int(params.get("planet_type", 0)) in [PGPlanetData.TYPE_NO_ATMOS, PGPlanetData.TYPE_STERILE]:
+		# Monde sans eau : ni océan ni côte. Son relief est refait par dry_relief.gd.
+		ocean_ratio = 0.0
 	var cell_count := w * h
 	var ocean_cells := clampi(int(round(float(cell_count) * ocean_ratio / 100.0)), 0, cell_count)
 	

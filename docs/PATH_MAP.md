@@ -96,7 +96,7 @@ Le préfixe `PG` vient de l'add-on : il vit dans l'espace de noms global des pro
 |---|---|---|
 | base_elevation | `runtime/gpu/phases/base_elevation_phase.gd` | `run_base_elevation_phase`, `_percentage_to_threshold` |
 | crust_age | `runtime/gpu/phases/crust_age_phase.gd` | `run_crust_age_phase`, `_dispatch_jfa_pass`, `_dispatch_crust_age_finalize` |
-| cratering | `runtime/gpu/phases/cratering_phase.gd` | `run_cratering_phase`, `_build_crater_descriptor_bytes`, `_crater_hash32`, `_crater_rand01` |
+| cratering | `runtime/gpu/phases/cratering_phase.gd` | `run_cratering_phase`, `_build_crater_descriptor_bytes`, `_crater_hash32`, `_crater_rand01` ; relief des mondes sans air et stériles dans `runtime/gpu/phases/dry_relief.gd` |
 | pre_erosion_climate | `runtime/gpu/phases/pre_erosion_climate_phase.gd` | `run_pre_erosion_climate_phase` |
 | erosion | `runtime/gpu/phases/erosion_phase.gd` | `run_erosion_phase`, `_dispatch_erosion_rainfall`, `_dispatch_erosion_flow`, `_dispatch_erosion_sediment`, `_dispatch_erosion_flux_accumulation` |
 | final_climate | `runtime/gpu/phases/atmosphere_phase.gd` | `run_atmosphere_phase`, `_dispatch_temperature`, `_dispatch_precipitation`, `_dispatch_clouds` |
