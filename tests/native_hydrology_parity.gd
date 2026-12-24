@@ -121,6 +121,26 @@ func _check_case(case: Dictionary) -> void:
 		_compare(sub + " erode_geo", func():
 			return PGFluvialErosion.erode_geo(geo, w, h, geometry[0], geometry[1], config)
 		)
+		_check_threads(sub, heights, bedrock, w, h, geometry, config)
+
+
+## L'érosion native répartit le travail sur plusieurs fils : leur nombre ne doit
+## rien changer au relief.
+func _check_threads(sub: String, heights: PackedFloat32Array, bedrock: PackedFloat32Array,
+		w: int, h: int, geometry: Array, config: Dictionary) -> void:
+	var expected: PackedFloat32Array
+	for threads in [1, 2, 5]:
+		var threaded := config.duplicate()
+		threaded["threads"] = threads
+		var eroded: Dictionary = PGNative.hydrology().erode(
+			heights, bedrock, w, h, geometry[0], geometry[1], threaded
+		)
+		if threads == 1:
+			expected = eroded["heights"]
+			continue
+		_checks += 1
+		if eroded["heights"].to_byte_array() != expected.to_byte_array():
+			_failures.append("%s : relief différent avec %d fils" % [sub, threads])
 
 
 ## Bassins fermés : comblement (avec et sans sédiments), bilan d'eau des lacs,

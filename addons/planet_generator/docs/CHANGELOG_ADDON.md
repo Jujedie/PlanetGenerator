@@ -1,5 +1,12 @@
 # Planet Generator Addon — Changelog
 
+## 4.5.1
+
+Érosion native plus rapide. Toutes les sorties sont identiques à l'octet, `PGPlanetDescriptor.OUTPUT_REVISION` reste 4.
+
+- `PGNativeHydrology.erode()` et `erode_geo()` : le calcul passe dans `native/src/fluvial_core.cpp`, réparti sur plusieurs fils (un par cœur physique, 8 au plus, un seul sous 65 536 cases). Seules les cases en dépression passent encore par un Priority-Flood. Le relief ne dépend pas du nombre de fils ; la clé facultative `threads` de la configuration le fixe, pour les tests.
+- `condition_relief()` et `find_closed_lakes()` : les petites étendues d'eau et les rivages sont repérés ligne par ligne au lieu d'être parcourus case à case.
+
 ## 4.5.0
 
 Nuages réalistes. API publique inchangée.

@@ -28,7 +28,18 @@ else:
     # Pas de FMA implicite : les sommes doivent rester celles du GDScript.
     env.Append(CCFLAGS=["-ffp-contract=off"])
 
-sources = Glob("src/*.cpp")
+# L'érosion tient ses gains de boucles vectorisées : -O3 pour ce seul fichier
+# (sans -ffast-math, les résultats ne changent pas ; MSVC vectorise déjà en /O2).
+sources = [source for source in Glob("src/*.cpp") if source.name != "fluvial_core.cpp"]
+# Les exceptions y sont permises : créer un fil peut échouer, on s'en passe alors.
+core_env = env.Clone()
+if env.get("is_msvc", False):
+    core_env["CPPDEFINES"] = [d for d in core_env["CPPDEFINES"] if "_HAS_EXCEPTIONS" not in str(d)]
+    core_env.Append(CXXFLAGS=["/EHsc"])
+else:
+    core_env.Append(CCFLAGS=["-O3", "-pthread"], CXXFLAGS=["-fexceptions"])
+    env.Append(LINKFLAGS=["-pthread"])
+sources += core_env.SharedObject("src/fluvial_core.cpp")
 out_dir = os.path.join("..", "addons", "planet_generator", "bin")
 platform = env["platform"]
 arch = env["arch"]
