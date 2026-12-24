@@ -24,7 +24,15 @@ const FORMAT_VERSION := 1
 ## (relief, climat, hydrologie, palettes de la carte finale, etc.).
 ## Historique : 1 = version 4.0.0 (première version avec descripteurs, après les lots L1 à L13 et le rendu).
 ## 2 = version 4.0.1 (fonds marins : début de talus plus doux sous le plateau).
+## 3 = version 4.2.0 (pluies, creux, lacs, rivières). 4 = version 4.3.0 (biomes).
+## 5 = version 4.6.0 (relief des mondes sans air et stériles).
 const OUTPUT_REVISION := 5
+
+## Révisions qui n'ont changé que certains types de planète. Une révision absente
+## de cette table a changé tous les types.
+const REVISION_PLANET_TYPES := {
+	5: [PGPlanetData.TYPE_NO_ATMOS, PGPlanetData.TYPE_STERILE],
+}
 
 ## Clés du template qui n'influencent pas les sorties : exclues de l'identifiant.
 const NON_IDENTITY_KEYS := ["planet_name", "export_worker_count"]
@@ -159,6 +167,15 @@ func validate() -> Dictionary:
 	return {"ok": true, "errors": []}
 
 
+## Vrai si une révision plus récente que celle du descripteur a changé les sorties
+## de son type de planète.
+func _outputs_changed() -> bool:
+	for revision in range(output_revision + 1, OUTPUT_REVISION + 1):
+		if get_planet_type() in REVISION_PLANET_TYPES.get(revision, [get_planet_type()]):
+			return true
+	return false
+
+
 ## Compare la version du générateur du descripteur à celle de l'add-on
 ## installé. `compatible` est faux quand la planète régénérée serait différente
 ## ou quand le descripteur vient d'un générateur plus récent.
@@ -171,12 +188,12 @@ func check_version() -> Dictionary:
 		compatible = false
 		message = "Descripteur créé par un générateur plus récent (%s, révision %d) que celui installé (%s, révision %d)." % [
 			generator_version, output_revision, PGAddonInfo.VERSION, OUTPUT_REVISION]
-	elif output_revision < OUTPUT_REVISION:
+	elif _outputs_changed():
 		status = STATUS_OUTPUTS_CHANGED
 		compatible = false
 		message = "Les sorties du générateur ont changé depuis %s (révision %d, courante %d) : cette graine donne maintenant une autre planète." % [
 			generator_version, output_revision, OUTPUT_REVISION]
-	elif generator_version != PGAddonInfo.VERSION:
+	elif generator_version != PGAddonInfo.VERSION or output_revision != OUTPUT_REVISION:
 		status = STATUS_COMPATIBLE
 		message = "Créé avec l'add-on %s ; mêmes sorties que la version %s installée." % [
 			generator_version, PGAddonInfo.VERSION]

@@ -9,6 +9,7 @@ Mondes sans air (type 3) et stériles (type 5) : relief d'impacts au lieu de la 
 - `common/dry_geology.glslinc` : sur ces mondes, `geo.B` porte la province géologique (lave 1, cratère 2, canyon 4, ombre permanente 8) et, en partie décimale, l'éclat des éjectas récents. Les biomes suivent ces provinces et non plus des seuils d'altitude.
 - Glace polaire : seulement là où le Soleil n'entre jamais, d'après l'obliquité. Aucune si `ice_probability` vaut 0.
 - `ocean_ratio` est ignoré ; l'altitude 0 est la surface moyenne, donc environ la moitié du sol est à une altitude négative.
+- `PGPlanetDescriptor.check_version()` tient compte du type : un descripteur de révision 4 reste compatible, sauf pour les types 3 et 5.
 - Test : `tests/dry_world_relief`.
 
 ## 4.5.1
