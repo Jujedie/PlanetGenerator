@@ -1,0 +1,153 @@
+// ============================================================================
+// CLOUD LOOK - aspect des nuages vus de l'orbite
+// ============================================================================
+// Partagé par la carte de nuages de la génération (clouds.glsl) et par le rendu
+// de la simulation runtime (cloud_render.glsl) : les deux ont le même aspect,
+// seule change l'origine de la couverture (procédurale ou simulée).
+//
+// Trois familles de nuages se superposent, comme sur une image satellite :
+//   - les nuages bas et moyens, en amas morcelés : la couverture locale fixe la
+//     part du bruit fractal qui dépasse le seuil, donc un ciel peu couvert donne
+//     de petits cumulus isolés et un ciel couvert des masses trouées ;
+//   - les nappes épaisses des fronts et des orages, presque opaques ;
+//   - les cirrus, voiles translucides étirés le long du vent.
+// L'opacité suit la loi de Beer-Lambert (1 - exp(-épaisseur optique)) : les bords
+// s'amincissent d'eux-mêmes et les cœurs saturent vers le blanc.
+//
+// Le bruit descend jusqu'à la taille du pixel et s'arrête là : une carte plus
+// grande montre plus de détail, pas des taches agrandies.
+//
+// Prérequis : inclure planet_geometry.glslinc et cloud_runtime_common.glslinc.
+// ============================================================================
+
+#ifndef PG_CLOUD_LOOK_GLSLINC
+#define PG_CLOUD_LOOK_GLSLINC
+
+// Fréquences de base, en cycles par radian.
+const float PGC_MASS_FREQUENCY = 7.0;
+const float PGC_CELL_FREQUENCY = 26.0;
+const float PGC_PUFF_FREQUENCY = 44.0;
+const float PGC_CIRRUS_FREQUENCY = 22.0;
+const int PGC_CIRRUS_TAPS = 7;
+
+// Plus haute fréquence visible (cycles par radian) sur une carte de largeur `w`.
+float pgc_max_frequency(uint w) {
+    return float(w) / PG_TAU * 0.55;
+}
+
+// Bruit fractal dont les octaves plus fines que `f_max` s'effacent (valeur
+// moyenne 0,5) au lieu de scintiller. `q` : point de la sphère unité.
+float pgc_fbm_lod(vec3 q, float f0, float gain, int octaves, float f_max, uint seed_offset) {
+    float value = 0.0;
+    float norm = 0.0;
+    float amplitude = 1.0;
+    float f = f0;
+    for (int i = 0; i < octaves; i++) {
+        float visible = 1.0 - smoothstep(0.6, 1.2, f / f_max);
+        if (visible > 0.0) {
+            float s = pgc_value_noise(q * f + float(i) * 3.71, seed_offset + uint(i) * 1000u);
+            value += amplitude * visible * (s - 0.5);
+        }
+        norm += amplitude;
+        amplitude *= gain;
+        f *= 2.07;
+    }
+    return 0.5 + value / norm;
+}
+
+// Cellules bourgeonnantes : plis du bruit, vifs en leur centre et creux aux joints.
+float pgc_billow(vec3 q, float f0, float f_max, uint seed_offset) {
+    float a = abs(2.0 * pgc_fbm_lod(q, f0, 0.55, 2, f_max, seed_offset) - 1.0);
+    float b = abs(2.0 * pgc_fbm_lod(q, f0 * 2.3, 0.55, 2, f_max, seed_offset + 5000u) - 1.0);
+    return clamp(1.0 - 1.9 * (0.62 * a + 0.38 * b), 0.0, 1.0);
+}
+
+// Déplacement du point de lecture de la couverture : les contours lisses d'une
+// grille grossière deviennent des contours fractals.
+vec3 pgc_edge_warp(vec3 q, float f_max, uint seed) {
+    return vec3(
+        pgc_fbm_lod(q, 9.0, 0.6, 5, f_max, seed + 61000u),
+        pgc_fbm_lod(q, 9.0, 0.6, 5, f_max, seed + 62000u),
+        pgc_fbm_lod(q, 9.0, 0.6, 5, f_max, seed + 63000u)) - 0.5;
+}
+
+// Relief du nuage (0 à 1, réparti à peu près uniformément), porté par `q`.
+// `q_cells` porte les cellules bourgeonnantes (même point, ou moins entraîné par
+// le vent pour que les petits cumulus restent ronds).
+float pgc_mass_field(vec3 q, vec3 q_cells, float f_max, uint seed) {
+    float mass = pgc_fbm_lod(q, PGC_MASS_FREQUENCY, 0.72, 7, f_max, seed + 7000u);
+    float cells = pgc_billow(q_cells, PGC_CELL_FREQUENCY, f_max, seed + 9000u);
+    return clamp(0.5 + (mass - 0.5) * 2.5 + (cells - 0.5) * 0.46, 0.0, 1.0);
+}
+
+// Champs de petits cumulus : grains fins, groupés en grappes par une octave large.
+float pgc_puff_field(vec3 q, float f_max, uint seed) {
+    float grain = pgc_fbm_lod(q, PGC_PUFF_FREQUENCY, 0.7, 4, f_max, seed + 21000u);
+    float cluster = pgc_fbm_lod(q, 11.0, 0.55, 2, f_max, seed + 23000u);
+    return clamp(0.5 + (grain - 0.5) * 2.1 + (cluster - 0.5) * 1.5, 0.0, 1.0);
+}
+
+// Filaments de cirrus : bruit fin moyenné le long du vent (`flow`, vecteur
+// unité tangent), ce qui l'étire sans déformer la sphère.
+float pgc_cirrus_field(vec3 q, vec3 flow, float f_max, uint seed) {
+    float total = 0.0;
+    float norm = 0.0;
+    for (int i = 0; i < PGC_CIRRUS_TAPS; i++) {
+        float t = float(i) / float(PGC_CIRRUS_TAPS - 1) * 2.0 - 1.0;
+        float weight = 1.0 - 0.75 * t * t;
+        total += weight * pgc_fbm_lod(normalize(q + flow * t * 0.07), PGC_CIRRUS_FREQUENCY, 0.62, 3,
+            f_max, seed + 15000u);
+        norm += weight;
+    }
+    return clamp(0.5 + (total / norm - 0.5) * 3.4, 0.0, 1.0);
+}
+
+// Épaisseur optique des nuages bas et moyens. `cover` : part de ciel couverte
+// localement (0 à 1) ; `deep` : 0 = cumulus, 1 = nappe épaisse de front ou d'orage.
+float pgc_mass_depth(float field, float cover, float deep) {
+    float excess = field - (1.0 - cover);
+    return max(excess, 0.0) * mix(2.6, 6.0, deep);
+}
+
+// Épaisseur optique des cirrus.
+float pgc_cirrus_depth(float field, float cover) {
+    return max(field - (1.0 - cover), 0.0) * 1.5;
+}
+
+// Teintes par atmosphère : base ombrée et sommet éclairé.
+void pgc_cloud_palette(uint atmosphere_type, out vec3 shadow, out vec3 top) {
+    shadow = vec3(0.62, 0.67, 0.73);
+    top = vec3(0.985, 0.99, 0.995);
+    if (atmosphere_type == 1u) {
+        shadow = vec3(0.60, 0.58, 0.43);
+        top = vec3(0.94, 0.89, 0.69);
+    } else if (atmosphere_type == 2u) {
+        shadow = vec3(0.42, 0.37, 0.34);
+        top = vec3(0.76, 0.71, 0.66);
+    } else if (atmosphere_type == 4u) {
+        shadow = vec3(0.49, 0.52, 0.50);
+        top = vec3(0.85, 0.86, 0.82);
+    } else if (atmosphere_type == 5u) {
+        shadow = vec3(0.56, 0.49, 0.42);
+        top = vec3(0.87, 0.82, 0.75);
+    }
+}
+
+// Couleur en alpha droit. `slope` : pente éclairée (> 0 = face au soleil).
+vec4 pgc_shade_cloud(float mass_depth, float cirrus_depth, float slope, float dark,
+        float density, uint atmosphere_type) {
+    float strength = mix(0.45, 1.05, clamp(density, 0.0, 1.0));
+    float mass_alpha = 1.0 - exp(-mass_depth * strength);
+    float cirrus_alpha = 1.0 - exp(-cirrus_depth * strength);
+    float alpha = 1.0 - (1.0 - mass_alpha) * (1.0 - cirrus_alpha);
+    // Un seuil franc garantit de vrais pixels transparents dans le ciel clair.
+    if (alpha < 0.025) {
+        return vec4(0.0);
+    }
+    vec3 shadow, top;
+    pgc_cloud_palette(atmosphere_type, shadow, top);
+    float lum = 0.70 + 0.30 * mass_alpha + slope * mass_alpha - dark;
+    return vec4(mix(shadow, top, clamp(lum, 0.0, 1.0)), alpha);
+}
+
+#endif
