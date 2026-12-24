@@ -87,9 +87,15 @@ void main() {
         * smoothstep(-1.6, 0.6, st.w);
     float cover = 1.0 - (1.0 - system_cover) * (1.0 - 0.7 * fair_cover);
 
-    float field = pgc_mass_field(q, q_fine, f_max, params.seed);
-    float depth = pgc_mass_depth(field, cover, deep)
-        + pgc_mass_depth(pgc_puff_field(q_fine, f_max, params.seed), 0.85 * fair_cover, 0.4);
+    vec4 field = vec4(0.0);
+    float depth = 0.0;
+    if (cover > PGC_MIN_COVER) {
+        field = pgc_mass_field(q, q_fine, f_max, params.seed);
+        depth = pgc_mass_depth(field.x, cover, deep);
+    }
+    if (0.85 * fair_cover > PGC_MIN_COVER) {
+        depth += pgc_mass_depth(pgc_puff_field(q_fine, f_max, params.seed), 0.85 * fair_cover, 0.4);
+    }
 
     // Cirrus : enclume et voile en aval des ascendances, étirés dans le sens du
     // vent. Une étiquette est le lieu d'origine de l'air : son écart à la
@@ -103,24 +109,19 @@ void main() {
         params.sim_w, params.sim_h);
     float cirrus_cover = max(0.78 * (1.0 - exp(-(0.35 * st.x + 0.65 * st_up.x) / 0.8)),
         0.36 * smoothstep(-0.8, 0.8, st_up.w));
-    float cirrus = pgc_cirrus_depth(
-        pgc_cirrus_field(q, pg_noise_rotate(flow), f_max, params.seed), cirrus_cover);
+    float cirrus = cirrus_cover > PGC_MIN_COVER && depth < PGC_OPAQUE_DEPTH ? pgc_cirrus_depth(
+        pgc_cirrus_field(q, pg_noise_rotate(flow), f_max, params.seed), cirrus_cover) : 0.0;
     if (depth <= 0.0 && cirrus <= 0.0) {
         imageStore(cloud_out, pixel, vec4(0.0));
         return;
     }
 
-    // Relief éclairé par le soleil conventionnel de la carte (nord-ouest) : le
-    // même champ, décalé vers le soleil, donne la pente éclairée.
-    float slope = 0.0;
-    if (depth > 0.0) {
-        vec2 toward_sun = pg_light_horizontal(PG_SUN_AZIMUTH_DEG);
-        vec3 sun3 = pg_east_at(n) * toward_sun.x - pg_north_at(n) * toward_sun.y;
-        float step_rad = 1.6 * PG_TAU / float(params.out_w);
-        float field_sun = pgc_mass_field(normalize(q + pg_noise_rotate(sun3) * step_rad),
-            normalize(q_fine + pg_noise_rotate(sun3) * step_rad), f_max, params.seed);
-        slope = clamp((field - field_sun) * 0.8, -0.24, 0.14);
-    }
+    // Relief éclairé par le soleil conventionnel de la carte (nord-ouest) : la
+    // dérivée du champ vers le soleil donne la pente éclairée.
+    vec2 toward_sun = pg_light_horizontal(PG_SUN_AZIMUTH_DEG);
+    vec3 sun3 = pg_east_at(n) * toward_sun.x - pg_north_at(n) * toward_sun.y;
+    float step_rad = 1.6 * PG_TAU / float(params.out_w);
+    float slope = clamp(-dot(field.yzw, pg_noise_rotate(sun3)) * step_rad * 0.65, -0.24, 0.14);
     float rain_dark = smoothstep(3.0, 40.0, st.z) * 0.10;
     imageStore(cloud_out, pixel, pgc_shade_cloud(depth, cirrus, slope, rain_dark,
         params.density, params.atmosphere_type));

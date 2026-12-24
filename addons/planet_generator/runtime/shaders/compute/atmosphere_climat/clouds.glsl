@@ -97,10 +97,7 @@ void main() {
     vec3 q_still = pg_noise_rotate(n);
     vec3 warp = pgc_edge_warp(q_still, f_max, seed);
     // Méandres à grande échelle : aucune bande ne suit un parallèle.
-    vec3 meander = vec3(
-        pgc_fbm_lod(q_still, 1.9, 0.5, 3, f_max, seed + 41000u),
-        pgc_fbm_lod(q_still, 1.9, 0.5, 3, f_max, seed + 42000u),
-        pgc_fbm_lod(q_still, 1.9, 0.5, 3, f_max, seed + 43000u)) - 0.5;
+    vec3 meander = pgc_fbm_lod_vec3(q_still, 1.9, 0.5, 3, f_max, seed + 41000u) - 0.5;
     vec3 bent = normalize(n + meander * 0.75 + warp * 0.20);
 
     float front = 0.0;
@@ -130,16 +127,22 @@ void main() {
 
     // --- Aspect --------------------------------------------------------------
     vec3 q_fine = pg_noise_rotate(normalize(mix(n, origin, 0.45)));
-    float field = pgc_mass_field(q, q_fine, f_max, seed);
-    float depth = pgc_mass_depth(field, cover, deep)
-        + pgc_mass_depth(pgc_puff_field(q_fine, f_max, seed), 0.85 * fair_cover, 0.4);
+    float field = 0.0;
+    float depth = 0.0;
+    if (cover > PGC_MIN_COVER) {
+        field = pgc_mass_field(q, q_fine, f_max, seed).x;
+        depth = pgc_mass_depth(field, cover, deep);
+    }
+    if (0.85 * fair_cover > PGC_MIN_COVER) {
+        depth += pgc_mass_depth(pgc_puff_field(q_fine, f_max, seed), 0.85 * fair_cover, 0.4);
+    }
 
     vec3 east = pg_east_at(n);
     vec3 north = pg_north_at(n);
     vec3 flow = normalize(east + north * clamp(meander.x * 5.0, -1.2, 1.2));
     float cirrus_cover = 0.72 * smoothstep(0.34, 0.80, humid + 0.6 * meander.z);
-    float cirrus = pgc_cirrus_depth(
-        pgc_cirrus_field(q_still, pg_noise_rotate(flow), f_max, seed), cirrus_cover);
+    float cirrus = cirrus_cover > PGC_MIN_COVER && depth < PGC_OPAQUE_DEPTH ? pgc_cirrus_depth(
+        pgc_cirrus_field(q_still, pg_noise_rotate(flow), f_max, seed), cirrus_cover) : 0.0;
     if (depth <= 0.0 && cirrus <= 0.0) {
         imageStore(clouds_texture, pixel, vec4(0.0));
         return;
