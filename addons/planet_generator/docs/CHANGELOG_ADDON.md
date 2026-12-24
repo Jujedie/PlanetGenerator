@@ -1,6 +1,6 @@
 # Planet Generator Addon — Changelog
 
-## Non publié
+## 4.5.0
 
 Nuages réalistes. API publique inchangée.
 
