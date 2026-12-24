@@ -30,17 +30,6 @@ constexpr uint8_t DONE = 3;
 
 enum BasinState { FULL, TERMINAL, SPILLS_INSIDE };
 
-inline int64_t priority_key(float level, int64_t index) {
-	uint32_t raw_bits;
-	std::memcpy(&raw_bits, &level, sizeof(uint32_t));
-	if ((raw_bits & 0x7FFFFFFFu) == 0) {
-		raw_bits = 0;
-	}
-	uint32_t ordered_bits = (raw_bits & 0x80000000u) != 0 ? ~raw_bits : (raw_bits ^ 0x80000000u);
-	int64_t signed_order = int64_t(ordered_bits) - 0x80000000LL;
-	return int64_t(uint64_t(signed_order) << 32) | index;
-}
-
 inline float texel(const uint8_t *bytes, int64_t index, int64_t channel) {
 	float value;
 	std::memcpy(&value, bytes + index * 16 + channel * 4, sizeof(float));
@@ -78,31 +67,85 @@ public:
 		}
 	}
 
+	// Étendues d'exutoires 8-connexes trop petites, relevées au-dessus de la mer.
+	// Repérées par segments de ligne réunis, sans parcourir l'océan case à case.
 	int64_t raise_small_pockets(std::vector<uint8_t> &outlets, double sea) {
-		const int64_t count = w_ * h_;
-		std::vector<uint8_t> seen(count, 0);
-		std::vector<int32_t> queue;
-		int64_t raised = 0;
-		for (int64_t start = 0; start < count; start++) {
-			if (outlets[start] == 0 || seen[start] != 0) {
-				continue;
+		struct Segment {
+			int32_t from;
+			int32_t to; // Exclu.
+			int32_t root;
+			int64_t cells;
+		};
+		std::vector<Segment> segments;
+		const auto find = [&](int32_t id) {
+			while (segments[id].root != id) {
+				segments[id].root = segments[segments[id].root].root;
+				id = segments[id].root;
 			}
-			queue.assign(1, int32_t(start));
-			seen[start] = 1;
-			for (size_t head = 0; head < queue.size(); head++) {
-				int32_t around[8];
-				neighbors(queue[head], around);
-				for (int32_t other : around) {
-					if (outlets[other] != 0 && seen[other] == 0) {
-						seen[other] = 1;
-						queue.push_back(other);
+			return id;
+		};
+		const auto join = [&](int32_t a, int32_t b) {
+			a = find(a);
+			b = find(b);
+			if (a != b) {
+				segments[b].root = a;
+				segments[a].cells += segments[b].cells;
+			}
+		};
+		int32_t above_from = 0;
+		int32_t above_to = 0;
+		for (int32_t row = 0; row < int32_t(w_ * h_); row += int32_t(w_)) {
+			const int32_t row_end = row + int32_t(w_);
+			const int32_t row_from = int32_t(segments.size());
+			for (int32_t cell = row; cell < row_end; cell++) {
+				if (outlets[cell] == 0) {
+					continue;
+				}
+				const int32_t from = cell;
+				while (cell < row_end && outlets[cell] != 0) {
+					cell++;
+				}
+				const int32_t id = int32_t(segments.size());
+				segments.push_back({ from, cell, id, cell - from });
+			}
+			const int32_t row_to = int32_t(segments.size());
+			int32_t above = above_from;
+			for (int32_t id = row_from; id < row_to; id++) {
+				// Voisins de la ligne du dessus, diagonales comprises.
+				const int32_t from = segments[id].from - int32_t(w_) - 1;
+				const int32_t to = segments[id].to - int32_t(w_) + 1;
+				while (above < above_to && segments[above].to <= from) {
+					above++;
+				}
+				for (int32_t other = above; other < above_to && segments[other].from < to; other++) {
+					join(other, id);
+				}
+			}
+			if (row_from < row_to) {
+				// Raccord est-ouest, sur la même ligne et en diagonale.
+				const bool west = segments[row_from].from == row;
+				const bool east = segments[row_to - 1].to == row_end;
+				if (west && east) {
+					join(row_from, row_to - 1);
+				}
+				if (above_from < above_to) {
+					if (west && segments[above_to - 1].to == row) {
+						join(above_to - 1, row_from);
+					}
+					if (east && segments[above_from].from == row - int32_t(w_)) {
+						join(above_from, row_to - 1);
 					}
 				}
 			}
-			if (int64_t(queue.size()) >= min_cells_) {
+			above_from = row_from;
+			above_to = row_to;
+		}
+		int64_t raised = 0;
+		for (int32_t id = 0; id < int32_t(segments.size()); id++) {
+			if (segments[find(id)].cells >= min_cells_) {
 				continue;
 			}
-			for (int32_t cell : queue) {
+			for (int32_t cell = segments[id].from; cell < segments[id].to; cell++) {
 				outlets[cell] = 0;
 				heights[cell] = float(sea + 1.0 / (1.0 + (sea - double(heights[cell]))));
 				raised++;
@@ -113,33 +156,44 @@ public:
 
 	std::vector<int32_t> flood_map(const uint8_t *outlets, int64_t polar_rows) {
 		const int64_t count = w_ * h_;
-		for (int64_t index = 0; index < count; index++) {
-			const int64_t y = index / w_;
-			const bool open = outlets[index] != 0 || y < polar_rows || y >= h_ - polar_rows;
-			state_[index] = open ? DONE : WAITING;
-			level_[index] = heights[index];
+		for (int64_t y = 0; y < h_; y++) {
+			const bool polar = y < polar_rows || y >= h_ - polar_rows;
+			for (int64_t index = y * w_; index < (y + 1) * w_; index++) {
+				state_[index] = polar || outlets[index] != 0 ? DONE : WAITING;
+			}
 		}
+		std::copy(heights.begin(), heights.end(), level_.begin());
 		std::vector<int64_t> keys;
 		keys.reserve(count);
 		int64_t pending = 0;
-		for (int64_t index = 0; index < count; index++) {
-			if (state_[index] == DONE) {
-				int32_t around[8];
-				neighbors(int32_t(index), around);
-				bool frontier = false;
-				for (int32_t other : around) {
-					if (state_[other] == WAITING) {
-						frontier = true;
-						break;
-					}
-				}
-				if (!frontier) {
-					continue;
-				}
-				state_[index] = QUEUED;
-				pending++;
+		// Colonnes qui ont une case en attente sur la ligne ou ses deux voisines.
+		std::vector<uint8_t> waiting(w_);
+		std::vector<int32_t> frontier;
+		for (int64_t y = 0; y < h_; y++) {
+			const uint8_t *here = state_.data() + y * w_;
+			const uint8_t *above = y > 0 ? here - w_ : here;
+			const uint8_t *below = y + 1 < h_ ? here + w_ : here;
+			uint8_t *column = waiting.data();
+			for (int64_t x = 0; x < w_; x++) {
+				column[x] = uint8_t((here[x] == WAITING) | (above[x] == WAITING) | (below[x] == WAITING));
 			}
-			keys.push_back(priority_key(heights[index], index));
+			for (int64_t x = 0; x < w_; x++) {
+				const int64_t index = y * w_ + x;
+				if (here[x] == DONE) {
+					const int64_t left = x > 0 ? x - 1 : w_ - 1;
+					const int64_t right = x + 1 < w_ ? x + 1 : 0;
+					if ((column[left] | column[x] | column[right]) == 0) {
+						continue;
+					}
+					frontier.push_back(int32_t(index));
+					pending++;
+				}
+				keys.push_back(priority_key(heights[index], index));
+			}
+		}
+		// Après la passe : elle ne doit voir que les états de départ.
+		for (int32_t cell : frontier) {
+			state_[cell] = QUEUED;
 		}
 		return flood(keys, pending);
 	}
@@ -225,20 +279,22 @@ private:
 	std::vector<double> demand_;
 
 	inline void neighbors(int32_t cell, int32_t *out) const {
-		const int64_t x = cell % w_;
-		const int64_t row = cell - x;
-		const int64_t up = row >= w_ ? row - w_ : row;
-		const int64_t down = row + w_ < w_ * h_ ? row + w_ : row;
-		const int64_t left = x > 0 ? x - 1 : w_ - 1;
-		const int64_t right = x + 1 < w_ ? x + 1 : 0;
-		out[0] = int32_t(up + left);
-		out[1] = int32_t(up + x);
-		out[2] = int32_t(up + right);
-		out[3] = int32_t(row + left);
-		out[4] = int32_t(row + right);
-		out[5] = int32_t(down + left);
-		out[6] = int32_t(down + x);
-		out[7] = int32_t(down + right);
+		// Divisions sur 32 bits, nettement moins chères que sur 64.
+		const int32_t width = int32_t(w_);
+		const int32_t x = cell % width;
+		const int32_t row = cell - x;
+		const int32_t up = row >= width ? row - width : row;
+		const int32_t down = row + width < int32_t(w_ * h_) ? row + width : row;
+		const int32_t left = x > 0 ? x - 1 : width - 1;
+		const int32_t right = x + 1 < width ? x + 1 : 0;
+		out[0] = up + left;
+		out[1] = up + x;
+		out[2] = up + right;
+		out[3] = row + left;
+		out[4] = row + right;
+		out[5] = down + left;
+		out[6] = down + x;
+		out[7] = down + right;
 	}
 
 	void flood_basin(int32_t id) {

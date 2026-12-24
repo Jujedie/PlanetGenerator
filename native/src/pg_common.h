@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <utility>
 #include <vector>
 
@@ -64,6 +65,18 @@ inline uint64_t hash_id(Id key) {
 	z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
 	z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
 	return z ^ (z >> 31);
+}
+
+// Clé de Priority-Flood : altitude ordonnée sur 32 bits, puis numéro de case.
+inline int64_t priority_key(float level, int64_t index) {
+	uint32_t raw_bits;
+	std::memcpy(&raw_bits, &level, sizeof(uint32_t));
+	if ((raw_bits & 0x7FFFFFFFu) == 0) {
+		raw_bits = 0;
+	}
+	const uint32_t ordered_bits = (raw_bits & 0x80000000u) != 0 ? ~raw_bits : (raw_bits ^ 0x80000000u);
+	const int64_t signed_order = int64_t(ordered_bits) - 0x80000000LL;
+	return int64_t(uint64_t(signed_order) << 32) | index;
 }
 
 // Trie des clés « altitude sur 32 bits, puis numéro de case sur 32 bits ».
