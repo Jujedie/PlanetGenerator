@@ -209,12 +209,7 @@ func run(params: Dictionary, w: int, h: int) -> void:
 
 	var cloud_coverage = float(params.get("cloud_coverage", 0.5))
 	var cloud_density = float(params.get("cloud_density", 0.8))
-	var cylinder_radius = float(w) / (2.0 * PI)
-	# Échelle des nuages fixée par la taille physique (largeur logique au rayon
-	# donné), pas par la grille de calcul : la grille grossière du pipeline
-	# tuilé (L8) garde ainsi les mêmes structures que la grille 1 km².
-	var logical_width := float(PGPlanetGridContract.logical_dimensions(radius_km).x)
-	_dispatch_clouds(w, h, groups.x, groups.y, seed_val, cloud_coverage, cloud_density, cylinder_radius, atmosphere_type, logical_width)
+	_dispatch_clouds(w, h, groups.x, groups.y, seed_val, cloud_coverage, cloud_density, atmosphere_type)
 	_mark("nuages")
 
 	# NOTE: la banquise (ice_caps) est calculée après la phase eau. La neige et
@@ -271,7 +266,7 @@ func _ensure_rgba32f(tex_name: String, size: Vector2i) -> void:
 
 
 ## Dispatch le shader de nuages
-func _dispatch_clouds(w: int, h: int, groups_x: int, groups_y: int, seed_val: int, cloud_coverage: float, cloud_density: float, cylinder_radius: float, atmosphere_type: int, logical_width: float = 0.0) -> void:
+func _dispatch_clouds(w: int, h: int, groups_x: int, groups_y: int, seed_val: int, cloud_coverage: float, cloud_density: float, atmosphere_type: int) -> void:
 	if not ctx.gpu.shaders.has("clouds") or not ctx.gpu.shaders["clouds"].is_valid():
 		push_warning("[Orchestrator] ⚠️ clouds shader non disponible")
 		return
@@ -282,10 +277,10 @@ func _dispatch_clouds(w: int, h: int, groups_x: int, groups_y: int, seed_val: in
 	print("  • Nuages (coverage: ", cloud_coverage, ", density: ", cloud_density, ")")
 	
 	# Bloc push_constant (32 octets) : seed, width, height, cloud_coverage,
-	# cylinder_radius, atmosphere_type, cloud_density, logical_width (largeur
-	# logique 1 km² au rayon réel).
+	# atmosphere_type, cloud_density, 2 flottants de bourrage. Le shader place
+	# les systèmes nuageux en angle sur la sphère : la grille grossière du
+	# pipeline tuilé (L8) garde les mêmes structures que la grille 1 km².
 	ctx.gpu.dispatch("clouds", ctx.gpu.uniform_sets["clouds_textures"],
 		PGGPUContext.pack_push_constants([
-			seed_val, w, h, cloud_coverage, cylinder_radius, atmosphere_type,
-			cloud_density, logical_width,
+			seed_val, w, h, cloud_coverage, atmosphere_type, cloud_density, 0.0, 0.0,
 		]), Vector3i(groups_x, groups_y, 1))

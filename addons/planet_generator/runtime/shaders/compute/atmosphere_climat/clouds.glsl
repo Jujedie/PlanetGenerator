@@ -2,258 +2,149 @@
 #version 450
 
 #include "res://addons/planet_generator/runtime/shaders/common/planet_geometry.glslinc"
+#include "res://addons/planet_generator/runtime/shaders/compute/clouds_runtime/cloud_runtime_common.glslinc"
+#include "res://addons/planet_generator/runtime/shaders/compute/clouds_runtime/cloud_look.glslinc"
 
 // ============================================================================
-// CLOUDS SHADER - Génération de Nuages Procéduraux
+// CLOUDS SHADER - carte de nuages de la génération
 // ============================================================================
-// Génère des amas nuageux stylisés et seamless basés sur du bruit fBm.
-// Sortie : texture RGBA en alpha droit (RGB=blanc nuage, A=opacité), avec
-// RGBA=(0,0,0,0) dans le ciel clair, directement exploitable dans le jeu.
-// Pas de nuages si atmosphere_type == 3 (sans atmosphère)
+// Une situation météo plausible, figée : la couverture suit la circulation
+// générale (convergence équatoriale, subtropiques dégagés, rails dépressionnaires)
+// et des dépressions qui enroulent les fronts en virgule dans le sens de leur
+// hémisphère. L'aspect (amas, cirrus, bords) vient de cloud_look.glslinc,
+// partagé avec les nuages animés. Tout est évalué sur la sphère : ni couture en
+// longitude, ni pincement aux pôles, et les systèmes gardent la même taille
+// angulaire quelle que soit la grille de calcul.
+//
+// Sortie : texture RGBA en alpha droit (A = opacité), avec RGBA = (0,0,0,0) dans
+// le ciel clair. Pas de nuages si atmosphere_type == 3 (sans atmosphère).
 // ============================================================================
 
 layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
 
-// === BINDINGS ===
-
 // Texture de sortie : Nuages (RGBA8) - RGB=couleur, A=opacité
 layout(set = 0, binding = 0, rgba8) uniform writeonly image2D clouds_texture;
 
-// Uniform Buffer
 layout(push_constant, std430) uniform CloudsParams {
     uint seed;
     uint width;
     uint height;
     float cloud_coverage;    // Couverture nuageuse [0, 1] (0.5 = 50%)
-    float cylinder_radius;   // Pour bruit seamless
     uint atmosphere_type;    // 0=Terre, 1=Toxique, 2=Volcanique, 3=Sans atm
     float cloud_density;     // Densité des nuages [0, 1]
-    float logical_width;     // Largeur logique (cellules de 1 km²) au rayon réel, 0 = width
+    float pad0;
+    float pad1;
 } params;
 
-// ============================================================================
-// CONSTANTES
-// ============================================================================
+const uint LOWS_PER_HEMISPHERE = 7u;
 
-const float PI = 3.14159265359;
-const float TAU = 6.28318530718;
-
-// ============================================================================
-// FONCTIONS DE BRUIT
-// ============================================================================
-
-uint hash(uint x) {
-    x ^= x >> 16;
-    x *= 0x85ebca6bu;
-    x ^= x >> 13;
-    x *= 0xc2b2ae35u;
-    x ^= x >> 16;
-    return x;
+float hash_unit(uint index, uint salt) {
+    return pgc_rand(pgc_hash(params.seed ^ pgc_hash(index * 977u + salt)));
 }
 
-float rand(uint h) {
-    return float(h) / 4294967295.0;
+vec3 rotate_about(vec3 v, vec3 axis, float angle) {
+    float c = cos(angle);
+    return v * c + cross(axis, v) * sin(angle) + axis * dot(axis, v) * (1.0 - c);
 }
 
-float fade(float t) {
-    return t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
-}
+// Dépressions des latitudes moyennes. Renvoie le point d'où vient l'air (`n`
+// enroulé autour de chaque centre) et ajoute à `front` le front en virgule.
+vec3 wind_up_lows(vec3 n, float wobble, inout float front, inout float dry) {
+    vec3 origin = n;
+    for (uint i = 0u; i < 2u * LOWS_PER_HEMISPHERE; i++) {
+        float hemi = i < LOWS_PER_HEMISPHERE ? 1.0 : -1.0;
+        uint k = i % LOWS_PER_HEMISPHERE;
+        float lon = (float(k) + 0.75 * hash_unit(i, 11u)) / float(LOWS_PER_HEMISPHERE) * PG_TAU
+            + hash_unit(uint(hemi > 0.0), 13u) * PG_TAU;
+        float lat = hemi * radians(mix(38.0, 62.0, hash_unit(i, 17u)));
+        float radius = mix(0.13, 0.27, hash_unit(i, 19u));
+        float strength = mix(0.45, 1.0, hash_unit(i, 23u));
+        vec3 centre = vec3(cos(lat) * cos(lon), sin(lat), cos(lat) * sin(lon));
+        float d = length(n - centre) / radius;
+        if (d > 3.2) {
+            continue;
+        }
+        float inside = exp(-d * d * 0.55);
+        // Le repère (est, nord, zénith) de la grille est gaucher : le sens
+        // antihoraire vu d'en haut correspond à un angle négatif autour du centre.
+        origin = rotate_about(origin, centre, hemi * strength * 2.4 * inside);
 
-float valueNoise3D(vec3 p, uint seed_offset) {
-    vec3 i = floor(p);
-    vec3 f = fract(p);
-    vec3 u = vec3(fade(f.x), fade(f.y), fade(f.z));
-    
-    const float BIG_OFFSET = 10000.0;
-    ivec3 ii = ivec3(i + BIG_OFFSET);
-    uint ix = uint(ii.x) + seed_offset;
-    uint iy = uint(ii.y);
-    uint iz = uint(ii.z);
-    
-    float c000 = rand(hash(ix ^ hash(iy ^ hash(iz))));
-    float c100 = rand(hash((ix+1u) ^ hash(iy ^ hash(iz))));
-    float c010 = rand(hash(ix ^ hash((iy+1u) ^ hash(iz))));
-    float c110 = rand(hash((ix+1u) ^ hash((iy+1u) ^ hash(iz))));
-    float c001 = rand(hash(ix ^ hash(iy ^ hash(iz+1u))));
-    float c101 = rand(hash((ix+1u) ^ hash(iy ^ hash(iz+1u))));
-    float c011 = rand(hash(ix ^ hash((iy+1u) ^ hash(iz+1u))));
-    float c111 = rand(hash((ix+1u) ^ hash((iy+1u) ^ hash(iz+1u))));
-    
-    float x00 = mix(c000, c100, u.x);
-    float x10 = mix(c010, c110, u.x);
-    float x01 = mix(c001, c101, u.x);
-    float x11 = mix(c011, c111, u.x);
-    
-    float xy0 = mix(x00, x10, u.y);
-    float xy1 = mix(x01, x11, u.y);
-    
-    return mix(xy0, xy1, u.z);
-}
-
-/// fBm multi-octave pour nuages réalistes
-float fbm(vec3 p, int octaves, float gain, float lacunarity, uint seed_offset) {
-    float value = 0.0;
-    float amplitude = 0.5;
-    float frequency = 1.0;
-    float maxValue = 0.0;
-    
-    for (int i = 0; i < octaves; i++) {
-        value += amplitude * valueNoise3D(p * frequency, seed_offset + uint(i) * 1000u);
-        maxValue += amplitude;
-        amplitude *= gain;
-        frequency *= lacunarity;
+        // Front : un bras de spirale qui part du centre et s'étire vers l'équateur.
+        vec3 v = n - dot(n, centre) * centre;
+        float theta = atan(dot(v, pg_north_at(centre)), dot(v, pg_east_at(centre))) * hemi;
+        float arm = theta + 1.45 * log(max(d, 0.06)) + 0.6 + 1.6 * wobble;
+        float reach = smoothstep(3.0, 1.1, d);
+        front = max(front, strength * reach * smoothstep(0.30, 0.95, cos(arm)));
+        // Intrusion d'air sec juste derrière le front.
+        dry = max(dry, strength * reach * smoothstep(0.55, 1.0, cos(arm - 1.5)));
     }
-    
-    return value / maxValue;
+    return normalize(origin);
 }
-
-// ============================================================================
-// MAIN
-// ============================================================================
 
 void main() {
     ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
-    
     if (pixel.x >= int(params.width) || pixel.y >= int(params.height)) {
         return;
     }
-    
-    // Pas de nuages si pas d'atmosphère
     if (params.atmosphere_type == 3u) {
         imageStore(clouds_texture, pixel, vec4(0.0));
         return;
     }
-    
-    // Coordonnées pour bruit seamless. La fréquence est exprimée dans l'espace
-    // de la planète : une exportation plus grande révèle davantage de détail
-    // au lieu d'agrandir les mêmes taches cotonneuses.
-    vec3 coords = pg_cell_sphere_point(pixel, params.width, params.height, params.cylinder_radius);
-    // Taille physique de la planète (largeur logique 1 km²), indépendante de
-    // la grille de calcul : une grille grossière (pipeline tuilé) ou une
-    // grille fine donnent les mêmes systèmes nuageux.
-    float physical_width = params.logical_width > 0.0 ? params.logical_width : float(params.width);
-    float resolution_scale = clamp(
-        sqrt(physical_width / 2048.0),
-        0.82,
-        2.4
-    );
-    float noise_scale = (9.5 * resolution_scale) / max(params.cylinder_radius, 1.0);
-    
-    // Latitude réelle normalisée [-1, 1] pour la variation des nuages
-    float latitude = pg_cell_latitude_norm(pixel, params.width, params.height);
-    float lat = abs(latitude);
 
-    // Deux déformations emboîtées donnent aux fronts leurs crochets et leurs
-    // spirales. Toutes les coordonnées restent sur la sphère, donc la couture
-    // longitudinale demeure continue.
-    vec3 p = coords * noise_scale;
-    vec3 broad_warp = vec3(
-        fbm(p * 0.18, 3, 0.55, 2.0, params.seed + 41000u),
-        fbm(p * 0.18, 3, 0.55, 2.0, params.seed + 42000u),
-        fbm(p * 0.18, 3, 0.55, 2.0, params.seed + 43000u)
-    );
-    p += (broad_warp - 0.5) * 2.25;
-    vec3 curl_warp = vec3(
-        fbm(p * 0.46, 3, 0.56, 2.03, params.seed + 51000u),
-        fbm(p * 0.46, 3, 0.56, 2.03, params.seed + 52000u),
-        fbm(p * 0.46, 3, 0.56, 2.03, params.seed + 53000u)
-    );
-    p += (curl_warp - 0.5) * 0.92;
+    vec3 n = pg_cell_unit_vector(pixel, params.width, params.height);
+    float f_max = pgc_max_frequency(params.width);
+    uint seed = params.seed;
+    vec3 q_still = pg_noise_rotate(n);
+    vec3 warp = pgc_edge_warp(q_still, f_max, seed);
+    // Méandres à grande échelle : aucune bande ne suit un parallèle.
+    vec3 meander = vec3(
+        pgc_fbm_lod(q_still, 1.9, 0.5, 3, f_max, seed + 41000u),
+        pgc_fbm_lod(q_still, 1.9, 0.5, 3, f_max, seed + 42000u),
+        pgc_fbm_lod(q_still, 1.9, 0.5, 3, f_max, seed + 43000u)) - 0.5;
+    vec3 bent = normalize(n + meander * 0.75 + warp * 0.20);
 
-    // Les systèmes frontaux sont étirés zonalement et cisaillés en sens
-    // opposés dans chaque hémisphère (circulation générale simplifiée).
-    vec3 front_p = p;
-    front_p.y *= 1.35;
-    front_p.xz *= 0.90;
-    front_p.x += latitude * 0.80;
-    
-    // === Couche 1 : Grandes structures nuageuses ===
-    float synoptic_moisture = fbm(p * 0.44, 5, 0.52, 2.0, params.seed);
-    
-    // === Couche 2 : Détails moyens ===
-    float frontal_field = fbm(front_p * 0.92, 5, 0.55, 2.08, params.seed + 10000u);
-    
-    // === Couche 3 : Petits détails (wisps) ===
-    float fine_details = fbm(p * 5.6, 3, 0.58, 2.0, params.seed + 20000u);
-    float cellular_field = fbm(p * 2.25, 4, 0.54, 2.1, params.seed + 26000u);
-    
-    // Les bandes principales suivent des lignes de niveau étroites du champ
-    // frontal. Le champ synoptique décide où elles peuvent se développer ; le
-    // bruit cellulaire les brise en systèmes distincts au lieu de continents.
-    float front_distance = abs(frontal_field - 0.51);
-    float frontal_filaments = 1.0 - smoothstep(0.035, 0.235, front_distance);
-    float secondary_filaments = 1.0 - smoothstep(
-        0.025,
-        0.135,
-        abs(frontal_field + (fine_details - 0.5) * 0.16 - 0.37)
-    );
-    float moisture_gate = smoothstep(0.31, 0.69, synoptic_moisture);
-    float broken_cells = smoothstep(0.34, 0.72, cellular_field);
-    float cloud_noise = synoptic_moisture * 0.45
-        + frontal_filaments * 0.16
-        + secondary_filaments * 0.04
-        + broken_cells * 0.24
-        + fine_details * 0.11;
-    cloud_noise *= mix(0.58, 1.08, moisture_gate);
-    
-    // === Modulation par latitude (plus de nuages aux latitudes moyennes) ===
-    // Équateur : quelques nuages (ITCZ)
-    // Subtropicaux (0.3) : moins de nuages (haute pression)
-    // Latitudes moyennes (0.5-0.7) : plus de nuages (fronts)
-    // Pôles : moins de nuages (air froid sec)
-    
-    float itcz = exp(-pow(lat / 0.11, 2.0));
-    float subtropical_dry = exp(-pow((lat - 0.28) / 0.11, 2.0));
-    float storm_tracks = exp(-pow((lat - 0.56) / 0.16, 2.0));
-    float polar_dry = smoothstep(0.78, 1.0, lat);
-    float circulation = itcz * 0.08 - subtropical_dry * 0.10
-        + storm_tracks * 0.08 - polar_dry * 0.10;
-    cloud_noise += circulation;
-    
-    // === Seuillage pour créer des nuages distincts ===
-    // Le seuil dépend de la couverture nuageuse souhaitée
-    float threshold = mix(0.68, 0.16, clamp(params.cloud_coverage, 0.0, 1.0));
-    
-    // Appliquer le seuil avec transition douce
-    float cloud_alpha = smoothstep(threshold - 0.055, threshold + 0.115, cloud_noise);
-    float textured_edge = smoothstep(0.23, 0.76, fine_details * 0.55 + broken_cells * 0.45);
-    cloud_alpha *= mix(0.34, 1.0, textured_edge);
-    
-    // Moduler par la densité
-    cloud_alpha *= mix(0.28, 0.92, clamp(params.cloud_density, 0.0, 1.0));
-    
-    // Ajouter variation de densité interne aux nuages
-    if (cloud_alpha > 0.0) {
-        float density_variation = fbm(p * 3.4, 3, 0.5, 2.0, params.seed + 30000u);
-        cloud_alpha *= 0.58 + density_variation * 0.42;
+    float front = 0.0;
+    float dry = 0.0;
+    vec3 origin = wind_up_lows(normalize(n + warp * 0.07), warp.x + meander.y, front, dry);
+    vec3 q = pg_noise_rotate(normalize(origin + meander * 0.25));
+
+    // --- Couverture ----------------------------------------------------------
+    float lat = degrees(asin(clamp(bent.y, -1.0, 1.0)));
+    float alat = abs(lat);
+    float itcz = exp(-pow((lat - 5.0) / 7.5, 2.0));
+    float subtropics = exp(-pow((alat - 24.0) / 9.0, 2.0));
+    float storm_track = exp(-pow((alat - 52.0) / 14.0, 2.0));
+    float polar = smoothstep(68.0, 85.0, alat);
+    float circulation = 0.20 * itcz - 0.24 * subtropics + 0.12 * storm_track - 0.12 * polar;
+
+    // Systèmes : grandes zones humides, puis amas de moyenne échelle.
+    float synoptic = 0.5 + (pgc_fbm_lod(q, 2.6, 0.55, 4, f_max, seed) - 0.5) * 2.2;
+    float cluster = 0.5 + (pgc_fbm_lod(q, 8.0, 0.6, 4, f_max, seed + 10000u) - 0.5) * 2.2;
+    float coverage = clamp(params.cloud_coverage, 0.0, 1.0);
+    float humid = 0.62 * synoptic + 0.38 * cluster + circulation
+        + 0.42 * front - 0.30 * dry + (coverage - 0.5) * 0.85;
+    float system_cover = 0.92 * smoothstep(0.42, 0.86, humid);
+    float deep = smoothstep(0.62, 1.0, humid);
+    float fair_cover = mix(0.10, 0.62, coverage) * smoothstep(0.12, 0.55, humid);
+    float cover = 1.0 - (1.0 - system_cover) * (1.0 - 0.7 * fair_cover);
+
+    // --- Aspect --------------------------------------------------------------
+    vec3 q_fine = pg_noise_rotate(normalize(mix(n, origin, 0.45)));
+    float field = pgc_mass_field(q, q_fine, f_max, seed);
+    float depth = pgc_mass_depth(field, cover, deep)
+        + pgc_mass_depth(pgc_puff_field(q_fine, f_max, seed), 0.85 * fair_cover, 0.4);
+
+    vec3 east = pg_east_at(n);
+    vec3 north = pg_north_at(n);
+    vec3 flow = normalize(east + north * clamp(meander.x * 5.0, -1.2, 1.2));
+    float cirrus_cover = 0.72 * smoothstep(0.34, 0.80, humid + 0.6 * meander.z);
+    float cirrus = pgc_cirrus_depth(
+        pgc_cirrus_field(q_still, pg_noise_rotate(flow), f_max, seed), cirrus_cover);
+    if (depth <= 0.0 && cirrus <= 0.0) {
+        imageStore(clouds_texture, pixel, vec4(0.0));
+        return;
     }
-    
-    // Un seuil franc garantit de vrais pixels transparents dans le ciel clair.
-    cloud_alpha = clamp(cloud_alpha, 0.0, 1.0);
-    if (cloud_alpha < 0.025) cloud_alpha = 0.0;
-    
-    // Vue orbitale : les bords fins sont gris bleuté et les noyaux optiquement
-    // épais approchent le blanc. Les autres atmosphères gardent une légère
-    // signature sans modifier l'alpha physique du nuage.
-    float optical_depth = smoothstep(0.06, 0.78, cloud_alpha);
-    vec3 cloud_shadow = vec3(0.66, 0.70, 0.73);
-    vec3 cloud_top = vec3(0.97, 0.98, 0.985);
-    if (params.atmosphere_type == 1u) {
-        cloud_shadow = vec3(0.62, 0.61, 0.48);
-        cloud_top = vec3(0.91, 0.86, 0.66);
-    } else if (params.atmosphere_type == 2u) {
-        cloud_shadow = vec3(0.39, 0.34, 0.32);
-        cloud_top = vec3(0.70, 0.66, 0.61);
-    } else if (params.atmosphere_type == 4u) {
-        cloud_shadow = vec3(0.52, 0.55, 0.53);
-        cloud_top = vec3(0.82, 0.83, 0.79);
-    } else if (params.atmosphere_type == 5u) {
-        cloud_shadow = vec3(0.59, 0.53, 0.47);
-        cloud_top = vec3(0.84, 0.79, 0.72);
-    }
-    float cloud_luminance = clamp(optical_depth * 0.82 + fine_details * 0.18, 0.0, 1.0);
-    vec3 cloud_rgb = cloud_alpha > 0.0
-        ? mix(cloud_shadow, cloud_top, cloud_luminance)
-        : vec3(0.0);
-    imageStore(clouds_texture, pixel, vec4(cloud_rgb, cloud_alpha));
+    imageStore(clouds_texture, pixel, pgc_shade_cloud(depth, cirrus,
+        clamp((field - 0.5) * 0.16, -0.08, 0.05), 0.0,
+        params.cloud_density, params.atmosphere_type));
 }

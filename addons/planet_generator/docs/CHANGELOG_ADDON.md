@@ -1,5 +1,16 @@
 # Planet Generator Addon — Changelog
 
+## Non publié
+
+Nuages réalistes. API publique inchangée.
+
+- `clouds_runtime/cloud_look.glslinc` : aspect commun à `clouds.glsl` (génération) et à `cloud_render.glsl` (simulation). Amas fractals, petits cumulus et cirrus étirés le long du vent, opacité en loi de Beer-Lambert, octaves arrêtées à la taille du pixel.
+- `clouds.glsl` : couverture tirée de la circulation générale et de 14 dépressions qui enroulent leurs fronts. Les systèmes ont une taille angulaire fixe.
+- `cloud_step.glsl` : les ondes des latitudes moyennes ont une composante zonale tirée de la même fonction de courant, le vent tourne donc autour des dépressions.
+- La carte de nuages change pour une même graine. `PGPlanetDescriptor.OUTPUT_REVISION` reste 4 : aucune autre sortie ne change, les planètes sauvegardées restent valides.
+- Un rendu plus grand que la simulation (`render_size`) ajoute du détail ; son coût suit le nombre de pixels.
+- `detail_gain` = 0 affiche la seule eau nuageuse simulée ; les valeurs entre 0 et 1 règlent l'irrégularité des contours.
+
 ## 4.4.0
 
 Vitesse et mémoire (lot 6 du plan d'optimisation). Toutes les sorties sont identiques à l'octet, `PGPlanetDescriptor.OUTPUT_REVISION` reste 4.

@@ -91,8 +91,10 @@ vec3 back_step(vec3 n, vec2 wind, float dt) {
 // --- Ondes frontales des latitudes moyennes -----------------------------------
 // Deux ondes de Rossby (nombres d'onde 5-6 et 7-8) qui se propagent vers l'est
 // le long du rail dépressionnaire. v_pol : vent méridien vers le pôle (m/s) ;
+// u_east : sa composante zonale, tirée de la même fonction de courant (le vent
+// tourne autour des creux et des crêtes : les fronts s'enroulent en virgule) ;
 // uplift : ascendance (cm/s) d'un front sinueux et de son secteur chaud.
-void frontal_system(float lat, float lon, out float v_pol, out float uplift) {
+void frontal_system(float lat, float lon, out float v_pol, out float u_east, out float uplift) {
     float hemi = lat >= 0.0 ? 1.0 : -1.0;
     float a = abs(lat);
     float centre = radians(47.0);
@@ -107,6 +109,9 @@ void frontal_system(float lat, float lon, out float v_pol, out float uplift) {
     float phase2 = (m1 + 2.0) * (lon - params.wave_shift_2) + ph2;
     float wave = sin(phase1) + 0.45 * sin(phase2);
     v_pol = params.front_strength * 11.0 * g * wave;
+    float wave_int = -cos(phase1) / m1 - 0.45 * cos(phase2) / (m1 + 2.0);
+    u_east = params.front_strength * 11.0 * g * wave_int * cos(lat)
+        * 2.0 * (a - centre) / (radians(13.0) * radians(13.0));
     float line = centre + radians(6.5) * (sin(phase1 - 0.7) + 0.35 * sin(phase2 - 0.7));
     float band = exp(-pow((a - line) / radians(2.3), 2.0));
     uplift = params.front_strength * g * (0.9 * band + 0.25 * wave);
@@ -191,8 +196,9 @@ vec2 wind_at(vec3 n) {
     vec2 wind = sample_env0(pos, params.width, params.height).xy * params.wind_mult;
     float lat = asin(clamp(n.y, -1.0, 1.0));
     float lon = atan(n.z, n.x);
-    float v_pol, up;
-    frontal_system(lat, lon, v_pol, up);
+    float v_pol, u_east, up;
+    frontal_system(lat, lon, v_pol, u_east, up);
+    wind.x += u_east;
     wind.y += (lat >= 0.0 ? 1.0 : -1.0) * v_pol;
     if (params.cyclone_count > 0u) {
         vec3 w3 = cyclone_wind_3d(n) * params.cyclone_gain;
@@ -236,8 +242,8 @@ void main() {
     float vs = params.humidity_gain * w_eq * cc;
 
     // --- Ascendance effective -------------------------------------------------
-    float front_v, front_up;
-    frontal_system(lat, lon, front_v, front_up);
+    float front_v, front_u, front_up;
+    frontal_system(lat, lon, front_v, front_u, front_up);
     float cy_up = 0.0;
     float cy_boost = 0.0;
     if (params.cyclone_count > 0u) {

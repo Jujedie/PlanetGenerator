@@ -675,7 +675,7 @@ func _ensure_rendered() -> void:
 	var push := PGGPUContext.pack_push_constants([
 		_render_size.x, _render_size.y, _sim_size.x, _sim_size.y,
 		int(options["seed"]) & 0x7FFFFFFF, int(options["atmosphere_type"]),
-		0.016 * float(_render_size.x), 0.30, 0.045, detail_gain,
+		float(options["cloud_coverage"]), 0.30, 0.045, detail_gain,
 		float(options["cloud_density"]), 0.0,
 	])
 	_gpu.dispatch("cloud_render", uniform_set, push, PGGPUContext.groups_for(_render_size))

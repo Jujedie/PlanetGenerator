@@ -4,6 +4,7 @@
 #include "res://addons/planet_generator/runtime/shaders/common/planet_geometry.glslinc"
 #include "res://addons/planet_generator/runtime/shaders/common/surface_lighting.glslinc"
 #include "res://addons/planet_generator/runtime/shaders/compute/clouds_runtime/cloud_runtime_common.glslinc"
+#include "res://addons/planet_generator/runtime/shaders/compute/clouds_runtime/cloud_look.glslinc"
 
 // ============================================================================
 // CLOUD RENDER - état de la simulation vers la texture de nuages (lot L17)
@@ -12,11 +13,11 @@
 // clair = 0), même convention que la texture `clouds` de la génération : elle
 // se pose directement sur final_map avec PGSurfaceCompositor.
 //
-// Le nuage lisse de la simulation est durci en bords nets : un bruit de détail
-// évalué sur les étiquettes lagrangiennes (donc entraîné avec le vent, jamais
-// « figé » dans le repère de la carte) module l'épaisseur avant un seuil étroit.
-// Pas de flou rond : le contour du nuage tombe sur un pixel, pas sur un dégradé.
-// Le détail peut être rendu à une résolution supérieure à la simulation.
+// La simulation donne la couverture ; l'aspect vient de cloud_look.glslinc,
+// partagé avec la carte de nuages de la génération. Le bruit de détail est
+// évalué sur les étiquettes lagrangiennes : il est entraîné par le vent, jamais
+// « figé » dans le repère de la carte. Un rendu plus grand que la simulation
+// ajoute du détail.
 // ============================================================================
 
 layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
@@ -32,9 +33,9 @@ layout(push_constant, std430) uniform Params {
     uint sim_h;
     uint seed;
     uint atmosphere_type;
-    float detail_frequency;  // cycles par radian de la première octave
-    float threshold;         // épaisseur (mm) du contour du nuage
-    float edge;              // demi-largeur de la transition du contour (mm)
+    float coverage;          // couverture demandée (0..1)
+    float threshold;         // contour du nuage sans détail (mm)
+    float edge;              // demi-largeur de ce contour (mm)
     float detail_gain;       // 0 = pas de détail
     float density;           // 0..1
     float pad0;
@@ -54,80 +55,73 @@ void main() {
     }
     vec3 n = pg_cell_unit_vector(pixel, params.out_w, params.out_h);
     vec2 pos = pg_unit_vector_to_pos(n, params.sim_w, params.sim_h);
-    vec4 st = sample_state(pos, params.sim_w, params.sim_h);
-    float c = st.x;
-    if (c < 0.02) {
-        imageStore(cloud_out, pixel, vec4(0.0));
+    float gain = clamp(params.detail_gain, 0.0, 1.0);
+    if (gain <= 0.0) {
+        // Sans détail : la seule eau nuageuse simulée, contour net (diagnostic).
+        float c = sample_state(pos, params.sim_w, params.sim_h).x;
+        float body = smoothstep(params.threshold - params.edge, params.threshold + params.edge, c);
+        float depth = body * (0.22 + 2.2 * smoothstep(0.30, 3.0, c));
+        imageStore(cloud_out, pixel,
+            pgc_shade_cloud(depth, 0.0, 0.0, 0.0, params.density, params.atmosphere_type));
         return;
     }
+
     vec3 label = sample_label(pos, params.sim_w, params.sim_h).xyz;
     float label_len = length(label);
     label = label_len > 1e-4 ? label / label_len : n;
+    float f_max = pgc_max_frequency(params.out_w);
+    vec3 q = pg_noise_rotate(label);
+    // Le petit détail suit le vent sans être étiré autant que les masses.
+    vec3 q_fine = pg_noise_rotate(normalize(mix(n, label, 0.45)));
 
-    // Anisotropie des étiquettes : là où le cisaillement les a étirées (cœur des
-    // cyclones, fronts), le bruit de détail se transformerait en fils ; on
-    // atténue alors les fines octaves au lieu de montrer des stries.
-    vec3 lx = sample_label(pos + vec2(1.0, 0.0), params.sim_w, params.sim_h).xyz;
-    vec3 ly = sample_label(pos + vec2(0.0, 1.0), params.sim_w, params.sim_h).xyz;
-    vec3 nx = pg_unit_vector_at(pos + vec2(1.0, 0.0), params.sim_w, params.sim_h);
-    vec3 ny = pg_unit_vector_at(pos + vec2(0.0, 1.0), params.sim_w, params.sim_h);
-    float sx = length(normalize(lx) - label) / max(length(nx - n), 1e-6);
-    float sy = length(normalize(ly) - label) / max(length(ny - n), 1e-6);
-    float aniso = max(sx, sy) / max(min(sx, sy), 0.25);
-    float calm = 1.0 / (1.0 + 0.6 * max(aniso - 1.5, 0.0));
+    // Couverture lue en un point déplacé par le bruit : contours fractals.
+    vec3 warp = pgc_edge_warp(q_fine, f_max, params.seed) * 0.16 * gain;
+    vec2 warped = pg_unit_vector_to_pos(normalize(n + warp), params.sim_w, params.sim_h);
+    vec4 st = sample_state(warped, params.sim_w, params.sim_h);
+    float system_cover = 0.92 * (1.0 - exp(-st.x / 1.1));
+    float deep = smoothstep(0.8, 2.6, st.x);
+    // Cumulus de beau temps et stratocumulus, trop petits pour la grille de la
+    // simulation : fréquents dans l'air humide, rares sous une forte subsidence.
+    float moist = smoothstep(2.0, 16.0, st.y);
+    float fair_cover = mix(0.10, 0.62, params.coverage) * mix(0.25, 1.0, moist)
+        * smoothstep(-1.6, 0.6, st.w);
+    float cover = 1.0 - (1.0 - system_cover) * (1.0 - 0.7 * fair_cover);
 
-    // Détail : fbm sur la sphère, porté par les étiquettes (il dérive avec le
-    // vent). Une grande octave sculpte les bosses du nuage, de fines octaves
-    // rongent le contour (chou-fleur) sans jamais le flouter.
-    vec3 p = pg_noise_rotate(label) * params.detail_frequency;
-    float d = pgc_fbm(p, 4, 0.58, 2.1, params.seed + 7000u);
-    float fine = mix(0.5, pgc_fbm(p * 3.2, 2, 0.5, 2.0, params.seed + 9000u), calm);
-    float shape = mix(1.0, 0.30 + 1.45 * d, params.detail_gain);
-    float c_eff = c * shape + params.detail_gain * 0.28 * (fine - 0.5);
+    float field = pgc_mass_field(q, q_fine, f_max, params.seed);
+    float depth = pgc_mass_depth(field, cover, deep)
+        + pgc_mass_depth(pgc_puff_field(q_fine, f_max, params.seed), 0.85 * fair_cover, 0.4);
 
-    float body = smoothstep(params.threshold - params.edge, params.threshold + params.edge, c_eff);
-    if (body <= 0.0) {
-        imageStore(cloud_out, pixel, vec4(0.0));
-        return;
-    }
-    // Épaisseur optique : les voiles minces restent translucides, seuls les
-    // cœurs de nuage sont opaques.
-    float thick = smoothstep(0.30, 3.0, c_eff);
-    float alpha = body * (0.20 + 0.80 * thick);
-    alpha *= mix(0.55, 1.0, clamp(params.density, 0.0, 1.0));
-    if (alpha < 0.02) {
+    // Cirrus : enclume et voile en aval des ascendances, étirés dans le sens du
+    // vent. Une étiquette est le lieu d'origine de l'air : son écart à la
+    // cellule donne la direction du transport.
+    vec3 drift = n - label;
+    drift -= dot(drift, n) * n;
+    float drift_len = length(drift);
+    vec3 flow = drift_len > 1e-3 ? drift / drift_len : pg_east_at(n);
+    vec3 upstream = normalize(n - flow * 0.05 + warp * 0.6);
+    vec4 st_up = sample_state(pg_unit_vector_to_pos(upstream, params.sim_w, params.sim_h),
+        params.sim_w, params.sim_h);
+    float cirrus_cover = max(0.78 * (1.0 - exp(-(0.35 * st.x + 0.65 * st_up.x) / 0.8)),
+        0.36 * smoothstep(-0.8, 0.8, st_up.w));
+    float cirrus = pgc_cirrus_depth(
+        pgc_cirrus_field(q, pg_noise_rotate(flow), f_max, params.seed), cirrus_cover);
+    if (depth <= 0.0 && cirrus <= 0.0) {
         imageStore(cloud_out, pixel, vec4(0.0));
         return;
     }
 
     // Relief éclairé par le soleil conventionnel de la carte (nord-ouest) : le
-    // même bruit, décalé d'un pixel vers le soleil, donne la pente éclairée.
-    vec2 toward_sun = pg_light_horizontal(PG_SUN_AZIMUTH_DEG);
-    vec3 sun3 = pg_east_at(n) * toward_sun.x - pg_north_at(n) * toward_sun.y;
-    float d_sun = pgc_fbm(p + pg_noise_rotate(sun3) * 0.12, 4, 0.58, 2.1, params.seed + 7000u);
-    float slope = clamp((d - d_sun) * 3.0, -0.35, 0.35);
-    float c_sun = sample_state(pos + toward_sun * 1.4, params.sim_w, params.sim_h).x;
-    float c_away = sample_state(pos - toward_sun * 1.4, params.sim_w, params.sim_h).x;
-    slope += clamp((c_away - c_sun) * 0.25, -0.15, 0.15);
-
-    float optical = smoothstep(0.08, 0.95, alpha);
-    vec3 cloud_shadow = vec3(0.66, 0.70, 0.73);
-    vec3 cloud_top = vec3(0.97, 0.98, 0.985);
-    if (params.atmosphere_type == 1u) {
-        cloud_shadow = vec3(0.62, 0.61, 0.48);
-        cloud_top = vec3(0.91, 0.86, 0.66);
-    } else if (params.atmosphere_type == 2u) {
-        cloud_shadow = vec3(0.39, 0.34, 0.32);
-        cloud_top = vec3(0.70, 0.66, 0.61);
-    } else if (params.atmosphere_type == 4u) {
-        cloud_shadow = vec3(0.52, 0.55, 0.53);
-        cloud_top = vec3(0.82, 0.83, 0.79);
-    } else if (params.atmosphere_type == 5u) {
-        cloud_shadow = vec3(0.59, 0.53, 0.47);
-        cloud_top = vec3(0.84, 0.79, 0.72);
+    // même champ, décalé vers le soleil, donne la pente éclairée.
+    float slope = 0.0;
+    if (depth > 0.0) {
+        vec2 toward_sun = pg_light_horizontal(PG_SUN_AZIMUTH_DEG);
+        vec3 sun3 = pg_east_at(n) * toward_sun.x - pg_north_at(n) * toward_sun.y;
+        float step_rad = 1.6 * PG_TAU / float(params.out_w);
+        float field_sun = pgc_mass_field(normalize(q + pg_noise_rotate(sun3) * step_rad),
+            normalize(q_fine + pg_noise_rotate(sun3) * step_rad), f_max, params.seed);
+        slope = clamp((field - field_sun) * 0.8, -0.24, 0.14);
     }
-    float rain_dark = smoothstep(3.0, 40.0, st.z) * 0.30;
-    float lum = clamp(optical * 0.62 + d * 0.22 + 0.10 + slope - rain_dark, 0.0, 1.0);
-    vec3 rgb = mix(cloud_shadow, cloud_top, lum);
-    imageStore(cloud_out, pixel, vec4(rgb, clamp(alpha, 0.0, 1.0)));
+    float rain_dark = smoothstep(3.0, 40.0, st.z) * 0.10;
+    imageStore(cloud_out, pixel, pgc_shade_cloud(depth, cirrus, slope, rain_dark,
+        params.density, params.atmosphere_type));
 }

@@ -2,6 +2,12 @@
 
 All notable changes to Planet Generator (standalone application and Godot add-on, which share one code base under `addons/planet_generator/`). The add-on keeps a more detailed, lot-by-lot history in [`addons/planet_generator/docs/CHANGELOG_ADDON.md`](addons/planet_generator/docs/CHANGELOG_ADDON.md).
 
+## Unreleased — Realistic clouds
+
+- **Clouds look like satellite imagery**, both on the generated cloud map and in the runtime simulation. Broken cumulus fields, thick frontal and storm decks and wind-drawn cirrus veils replace the flat, hard-edged patches; edges thin out and cores saturate to white. Detail goes down to the pixel, so a larger map shows more of it.
+- **Weather systems.** Mid-latitude lows wind their fronts into commas, in the direction of their hemisphere. The generated map follows the equatorial convergence zone, the clear subtropics and the storm tracks.
+- The cloud map of a given seed changes; relief, climate, water, biomes and the final map do not (`PGPlanetDescriptor.OUTPUT_REVISION` stays 4).
+
 ## 4.4.0 — Faster generation, same planets
 
 Generated planets are unchanged, byte for byte (`PGPlanetDescriptor.OUTPUT_REVISION` stays 4).

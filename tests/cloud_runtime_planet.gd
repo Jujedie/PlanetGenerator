@@ -3,6 +3,7 @@ extends Node
 ##
 ## - la couverture nuageuse moyenne reste stable à ±5 % sur 1000 pas ;
 ## - aucune couture visible au méridien 180° ;
+## - les nuages mêlent voiles translucides et cœurs opaques ;
 ## - get_cloud_cover_at() relit la texture rendue ;
 ## - sur une année simulée, au moins un cyclone naît puis se dissipe, au bon
 ##   hémisphère ; le nombre de naissances est de l'ordre de la cadence demandée ;
@@ -62,6 +63,24 @@ func _seam_ratio(image: Image) -> float:
 	return (seam / float(h)) / maxf(interior / float(interior_count), 1e-6)
 
 
+## Parts des pixels nuageux qui sont translucides (0,1 à 0,75) et opaques (> 0,85).
+func _opacity_shares(image: Image) -> Vector2:
+	var visible := 0
+	var thin := 0
+	var solid := 0
+	for y in range(image.get_height()):
+		for x in range(image.get_width()):
+			var a := image.get_pixel(x, y).a
+			if a <= 0.02:
+				continue
+			visible += 1
+			if a > 0.85:
+				solid += 1
+			elif a > 0.1 and a < 0.75:
+				thin += 1
+	return Vector2(thin, solid) / maxf(float(visible), 1.0)
+
+
 func _run() -> void:
 	var failures: Array[String] = []
 	var data := _generate()
@@ -102,6 +121,14 @@ func _run() -> void:
 	print("  • rapport couture / voisinage : %.2f" % seam)
 	if seam > 1.6:
 		failures.append("couture visible au méridien 180° (rapport %.2f)" % seam)
+
+	# --- Aspect : voiles translucides et cœurs opaques, pas des aplats ------------
+	var shares := _opacity_shares(image)
+	print("  • part translucide %.2f, part opaque %.2f des pixels nuageux" % [shares.x, shares.y])
+	if shares.x < 0.25:
+		failures.append("nuages en aplats : %.0f %% de pixels translucides (>= 25 %% attendus)" % (shares.x * 100.0))
+	if shares.y < 0.15:
+		failures.append("nuages délavés : %.0f %% de pixels opaques (>= 15 %% attendus)" % (shares.y * 100.0))
 
 	# --- get_cloud_cover_at --------------------------------------------------------
 	for probe in [Vector2i(10, 20), Vector2i(130, 60), Vector2i(250, 100), Vector2i(0, 64)]:
